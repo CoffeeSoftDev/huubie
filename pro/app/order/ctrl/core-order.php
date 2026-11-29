@@ -43,6 +43,9 @@ class core extends mdl {
     const CUT_EDIT      = 'editar-corte-cerrado';  // total de un pendiente cuyo corte ya cerró
     const TURN_FIX      = 'reabrir-turno';         // reabrir o recalcular un turno
 
+    // Migración 2026-11-29: vista previa e impresión del corte con el turno abierto (Dueño y Supervisor; el Cajero, al cerrar).
+    const TURN_PREVIEW  = 'ver-corte-turno';
+
     // Estados de sale_status (plantillas de Huubie, iguales en todas las bases).
     const QUOTE     = 1;
     const PENDING   = 2;

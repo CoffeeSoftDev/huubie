@@ -34,6 +34,18 @@ trait DayReport {
                 IFNULL(s.discount_amount, 0)           AS discount,
                 IFNULL(s.total, 0)                     AS total,
                 IFNULL(s.tip_amount, 0)                AS tip,
+                -- Promociones y descuentos por producto: ya van restados del subtotal (informativo).
+                IF(s.promotion_id IS NULL, 0, IFNULL(s.discount_amount, 0)) AS promo_order,
+                (SELECT IFNULL(SUM(d.discount_amount), 0)
+                   FROM {$this->pos}detail_sale d
+                  WHERE d.sale_id = s.id
+                    AND d.promotion_id IS NOT NULL
+                    AND IFNULL(d.active, 1) = 1) AS promo_lines,
+                (SELECT IFNULL(SUM(d.discount_amount), 0)
+                   FROM {$this->pos}detail_sale d
+                  WHERE d.sale_id = s.id
+                    AND d.promotion_id IS NULL
+                    AND IFNULL(d.active, 1) = 1) AS line_off,
                 (SELECT IFNULL(SUM(p.amount), 0)
                    FROM {$this->pos}payment p
                   WHERE p.sale_id = s.id

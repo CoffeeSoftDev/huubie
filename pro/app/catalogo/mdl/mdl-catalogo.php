@@ -330,6 +330,7 @@ class mdl extends CRUD {
                 p.subcategory_id,
                 IFNULL(p.active, 1) AS active,
                 c.name AS category,
+                IFNULL(c.icon, '') AS category_icon,
                 s.name AS subcategory,
                 EXISTS ({$this->qTwinIn('p')}) AS twin_main,
                 (SELECT COUNT(DISTINCT o.branch_id)
@@ -394,6 +395,7 @@ class mdl extends CRUD {
                 p.is_inventoriable,
                 IFNULL(p.active, 1) AS active,
                 c.name AS category,
+                IFNULL(c.icon, '') AS category_icon,
                 s.name AS subcategory
             FROM {$this->pos}product p
             LEFT JOIN {$this->pos}category c    ON c.id = p.category_id
@@ -532,16 +534,19 @@ class mdl extends CRUD {
     // Si la base de Inventarios no existe en ese servidor, la lista sale vacía y el
     // campo queda en «Sin unidad».
 
-    public function qUnitOptions($companyId) {
+    // Las activas con esos códigos y, aunque no lo esté, la que ya tiene el producto ($keepId).
+    public function qUnitOptions($companyId, $codes, $keepId = 0) {
         $this->qSeedUnits($companyId);
 
+        $in = implode(', ', array_fill(0, count($codes), '?'));
+
         return $this->qRows("
-            SELECT id, CONCAT(code, ' · ', name) AS valor
+            SELECT id, code, name
             FROM {$this->inv}unit
             WHERE company_id = ?
-                AND active = 1
+                AND ((active = 1 AND code IN ({$in})) OR id = ?)
             ORDER BY sort_order, name
-        ", [$companyId]);
+        ", array_merge([$companyId], $codes, [$keepId]));
     }
 
     public function qUnitExists($id, $companyId) {
@@ -930,6 +935,17 @@ class mdl extends CRUD {
         ", [$branchId]);
     }
 
+    // Los propios de la sucursal en el orden de la tabla, activos primero (movePaymentMethod).
+    public function qOwnPaymentMethods($branchId) {
+        return $this->qRows("
+            SELECT id, sort, IFNULL(active, 1) AS active
+            FROM {$this->pos}payment_method
+            WHERE branch_id = ?
+                AND company_id IS NOT NULL
+            ORDER BY IFNULL(active, 1) DESC, sort, name, id
+        ", [$branchId]);
+    }
+
     public function qCreatePaymentMethod($array) {
         return $this->qInsertInto('payment_method', $array);
     }
@@ -1001,5 +1017,295 @@ class mdl extends CRUD {
 
     public function qUpdateDiscount($array) {
         return $this->qUpdateIn('discount_reason', $array);
+    }
+
+    // -- Promociones (por empresa; propuesta-promociones.html) --
+    /*  Productos y categorías son por sucursal y la Matriz se comparte por
+        nombre: la promo guarda TODOS los ids de la empresa con ese nombre (A7).
+        Así entra el producto de la Matriz y el «propio» de cada sucursal. Las
+        sucursales donde vale van aparte (all_branches o promotion_branch). */
+
+    public function qListPromotions($companyId) {
+        return $this->qRows("
+            SELECT
+                id, name, kind, scope, IFNULL(code, '') AS code, buy_qty, pay_qty, percent, amount, min_amount,
+                max_discount, max_uses, max_per_customer, weekdays,
+                IFNULL(TIME_FORMAT(start_time, '%H:%i'), '') AS start_time,
+                IFNULL(TIME_FORMAT(end_time, '%H:%i'), '')   AS end_time,
+                IFNULL(start_date, '') AS start_date,
+                IFNULL(end_date, '')   AS end_date,
+                stacks_card, all_branches, active
+            FROM {$this->pos}promotion
+            WHERE company_id = ?
+            ORDER BY active DESC, id DESC
+        ", [$companyId]);
+    }
+
+    public function qGetPromotion($id, $companyId) {
+        return $this->qRow("
+            SELECT
+                id, name, IFNULL(description, '') AS description, kind, scope, IFNULL(code, '') AS code,
+                buy_qty, pay_qty, percent, amount, min_amount, max_discount, max_uses, max_per_customer, weekdays,
+                IFNULL(TIME_FORMAT(start_time, '%H:%i'), '') AS start_time,
+                IFNULL(TIME_FORMAT(end_time, '%H:%i'), '')   AS end_time,
+                IFNULL(start_date, '') AS start_date,
+                IFNULL(end_date, '')   AS end_date,
+                stacks_card, all_branches, active
+            FROM {$this->pos}promotion
+            WHERE id = ?
+                AND company_id = ?
+            LIMIT 1
+        ", [$id, $companyId]);
+    }
+
+    public function qFindPromotionByName($companyId, $name, $exceptId = 0) {
+        return $this->qRow("
+            SELECT id, active
+            FROM {$this->pos}promotion
+            WHERE company_id = ?
+                AND TRIM(name) = ?
+                AND id <> ?
+            LIMIT 1
+        ", [$companyId, $name, $exceptId]);
+    }
+
+    // La clave de cupón no se repite entre las promociones encendidas de la empresa.
+    public function qFindActivePromotionByCode($companyId, $code, $exceptId = 0) {
+        return $this->qRow("
+            SELECT id, name
+            FROM {$this->pos}promotion
+            WHERE company_id = ?
+                AND active = 1
+                AND TRIM(code) = ?
+                AND id <> ?
+            LIMIT 1
+        ", [$companyId, $code, $exceptId]);
+    }
+
+    public function qCountPromotions($companyId) {
+        return $this->qCount("SELECT COUNT(*) FROM {$this->pos}promotion WHERE company_id = ? AND active = 1", [$companyId]);
+    }
+
+    public function qCreatePromotion($array) {
+        return $this->qInsertInto('promotion', $array);
+    }
+
+    public function qUpdatePromotion($array) {
+        return $this->qUpdateIn('promotion', $array);
+    }
+
+    /*  Lo que se elige en el formulario: nombres de producto únicos de la
+        empresa, con su precio (o rango) y las categorías donde está (el
+        ejemplo «Así se ve en caja» de una promo por categoría usa sus productos). */
+    public function qPromoProductOptions($companyId) {
+        return $this->qRows("
+            SELECT
+                MIN(TRIM(p.name))      AS name,
+                MIN(IFNULL(p.price, 0)) AS price_min,
+                MAX(IFNULL(p.price, 0)) AS price_max,
+                GROUP_CONCAT(DISTINCT TRIM(c.name) ORDER BY c.name SEPARATOR '||') AS cats
+            FROM {$this->pos}product p
+            LEFT JOIN {$this->pos}category c ON c.id = p.category_id
+            WHERE p.company_id = ?
+                AND p.kind IN ('product', 'service')
+                AND IFNULL(p.is_custom, 0) = 0
+                AND IFNULL(p.active, 1) = 1
+                AND TRIM(p.name) <> ''
+            GROUP BY LOWER(TRIM(p.name))
+            ORDER BY name
+        ", [$companyId]);
+    }
+
+    // Nombres de categoría únicos entre las sucursales de la empresa.
+    public function qPromoCategoryOptions($companyId) {
+        return $this->qRows("
+            SELECT MIN(TRIM(c.name)) AS name
+            FROM {$this->pos}category c
+            INNER JOIN {$this->bd}branches b ON b.id = c.branch_id
+            WHERE b.company_id = ?
+                AND IFNULL(c.active, 1) = 1
+                AND TRIM(c.name) <> ''
+            GROUP BY LOWER(TRIM(c.name))
+            ORDER BY name
+        ", [$companyId]);
+    }
+
+    public function qCompanyBranches($companyId) {
+        return $this->qRows("
+            SELECT id, name
+            FROM {$this->bd}branches
+            WHERE company_id = ?
+                AND IFNULL(is_active, 1) = 1
+            ORDER BY id
+        ", [$companyId]);
+    }
+
+    // Todos los productos de la empresa con esos nombres (activos o no). La collation ya ignora mayúsculas.
+    public function qProductIdsByNames($companyId, array $names) {
+        if (!$names) return [];
+
+        return array_map('intval', array_column($this->qRows("
+            SELECT id
+            FROM {$this->pos}product
+            WHERE company_id = ?
+                AND kind IN ('product', 'service')
+                AND IFNULL(is_custom, 0) = 0
+                AND TRIM(name) IN ({$this->qIn($names)})
+        ", array_merge([$companyId], $names)), 'id'));
+    }
+
+    public function qCategoryIdsByNames($companyId, array $names) {
+        if (!$names) return [];
+
+        return array_map('intval', array_column($this->qRows("
+            SELECT c.id
+            FROM {$this->pos}category c
+            INNER JOIN {$this->bd}branches b ON b.id = c.branch_id
+            WHERE b.company_id = ?
+                AND TRIM(c.name) IN ({$this->qIn($names)})
+        ", array_merge([$companyId], $names)), 'id'));
+    }
+
+    // Nombres (sin repetir) de lo que aplica: [promotion_id => [nombres]].
+    public function qPromotionProductNames(array $ids) {
+        return $this->qPromotionNames($ids, 'promotion_product', 'product', 'product_id');
+    }
+
+    public function qPromotionCategoryNames(array $ids) {
+        return $this->qPromotionNames($ids, 'promotion_category', 'category', 'category_id');
+    }
+
+    private function qPromotionNames(array $ids, $pivot, $table, $column) {
+        if (!$ids) return [];
+
+        $out = [];
+
+        foreach ($this->qRows("
+            SELECT x.promotion_id, MIN(TRIM(t.name)) AS name
+            FROM {$this->pos}{$pivot} x
+            INNER JOIN {$this->pos}{$table} t ON t.id = x.{$column}
+            WHERE x.promotion_id IN ({$this->qIn($ids)})
+            GROUP BY x.promotion_id, LOWER(TRIM(t.name))
+            ORDER BY name
+        ", $ids) as $r) {
+            $out[(int) $r['promotion_id']][] = $r['name'];
+        }
+
+        return $out;
+    }
+
+    // Sucursales elegidas: [promotion_id => [['id', 'name']]].
+    public function qPromotionBranches(array $ids) {
+        if (!$ids) return [];
+
+        $out = [];
+
+        foreach ($this->qRows("
+            SELECT pb.promotion_id, b.id, b.name
+            FROM {$this->pos}promotion_branch pb
+            INNER JOIN {$this->bd}branches b ON b.id = pb.branch_id
+            WHERE pb.promotion_id IN ({$this->qIn($ids)})
+            ORDER BY b.id
+        ", $ids) as $r) {
+            $out[(int) $r['promotion_id']][] = ['id' => (int) $r['id'], 'name' => $r['name']];
+        }
+
+        return $out;
+    }
+
+    // Pivotes puros (db-rules): se reescriben completos al guardar. Solo dentro de transaction().
+    public function qClearPromotionPivots($promotionId) {
+        foreach (['promotion_product', 'promotion_category', 'promotion_branch'] as $pivot) {
+            if ($this->_CUD("DELETE FROM {$this->pos}{$pivot} WHERE promotion_id = ?", [$promotionId]) !== true) return false;
+        }
+
+        return true;
+    }
+
+    // $column: 'product_id', 'category_id' o 'branch_id'. Ids sin repetir.
+    public function qFillPromotionPivot($pivot, $column, $promotionId, array $ids) {
+        if (!$ids) return true;
+
+        return $this->qInsertInto($pivot, [
+            'values' => ['promotion_id', $column],
+            'data'   => array_map(fn ($id) => [$promotionId, (int) $id], array_values(array_unique($ids)))
+        ]);
+    }
+
+    /*  Ventas que usaron cada promo (vivas, no canceladas): ventas, piezas en la
+        promo y ahorro dado. [promotion_id => [...]]. */
+    public function qPromotionStats(array $ids) {
+        if (!$ids) return [];
+
+        $in  = $this->qIn($ids);
+        $out = [];
+
+        foreach ($this->qRows("
+            SELECT x.promotion_id, COUNT(DISTINCT x.sale_id) AS sales, SUM(x.pieces) AS pieces, SUM(x.saved) AS saved
+            FROM (
+                SELECT d.promotion_id, d.sale_id, d.quantity AS pieces, IFNULL(d.discount_amount, 0) AS saved
+                FROM {$this->pos}detail_sale d
+                WHERE d.promotion_id IN ({$in})
+                    AND IFNULL(d.active, 1) = 1
+                UNION ALL
+                SELECT s.promotion_id, s.id, 0, IFNULL(s.discount_amount, 0)
+                FROM {$this->pos}sale s
+                WHERE s.promotion_id IN ({$in})
+            ) x
+            INNER JOIN {$this->pos}sale s ON s.id = x.sale_id
+            WHERE IFNULL(s.active, 1) = 1
+                AND IFNULL(s.sale_status_id, 0) <> 4
+            GROUP BY x.promotion_id
+        ", array_merge($ids, $ids)) as $r) {
+            $out[(int) $r['promotion_id']] = ['sales' => (int) $r['sales'], 'pieces' => (float) $r['pieces'], 'saved' => (float) $r['saved']];
+        }
+
+        return $out;
+    }
+
+    /*  Resultados de una promo entre dos fechas, por sucursal: ventas, piezas en
+        la promo, ahorro dado y lo que se cobró en esas ventas. $to va excluida. */
+    public function qPromotionResults($promotionId, $from, $to) {
+        return $this->qRows("
+            SELECT
+                t.branch_id,
+                IFNULL(b.name, 'Sin sucursal') AS branch,
+                COUNT(*)      AS sales,
+                SUM(t.pieces) AS pieces,
+                SUM(t.saved)  AS saved,
+                SUM(t.total)  AS sold
+            FROM (
+                SELECT
+                    s.id,
+                    s.branch_id,
+                    IFNULL(s.total, 0) AS total,
+                    (
+                        SELECT IFNULL(SUM(d.quantity), 0)
+                        FROM {$this->pos}detail_sale d
+                        WHERE d.sale_id = s.id AND d.promotion_id = ? AND IFNULL(d.active, 1) = 1
+                    ) AS pieces,
+                    (
+                        SELECT IFNULL(SUM(d.discount_amount), 0)
+                        FROM {$this->pos}detail_sale d
+                        WHERE d.sale_id = s.id AND d.promotion_id = ? AND IFNULL(d.active, 1) = 1
+                    ) + IF(s.promotion_id = ?, IFNULL(s.discount_amount, 0), 0) AS saved
+                FROM {$this->pos}sale s
+                WHERE IFNULL(s.active, 1) = 1
+                    AND IFNULL(s.sale_status_id, 0) <> 4
+                    AND s.created_at >= ?
+                    AND s.created_at < ?
+                    AND (
+                        s.promotion_id = ?
+                        OR EXISTS (
+                            SELECT 1
+                            FROM {$this->pos}detail_sale d
+                            WHERE d.sale_id = s.id AND d.promotion_id = ? AND IFNULL(d.active, 1) = 1
+                        )
+                    )
+            ) t
+            LEFT JOIN {$this->bd}branches b ON b.id = t.branch_id
+            GROUP BY t.branch_id, b.name
+            ORDER BY b.name
+        ", [$promotionId, $promotionId, $promotionId, $from, $to, $promotionId, $promotionId]);
     }
 }

@@ -12,7 +12,8 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
       - Esperado en caja = fondo + pagos en efectivo del turno (payment.turn_id).
       - Vendido = total de pedidos y ventas del turno en Pendiente o Pagado.
       - El corte Z congela el turno: guarda contado, esperado y vendido en turn y
-        rehace sus renglones de turn_payment (por metodo) y turn_status (por estado).
+        rehace sus renglones de turn_payment (por metodo, con lo contado de cada
+        forma de pago en counted) y turn_status (por estado).
       - Un turno de otro dia se puede cerrar; crear y cobrar lo piden cerrado.
       - Reabrir: solo el ultimo turno de la sucursal, abierto HOY, sin otro abierto,
         con motivo. El motivo se acumula en reopen_reason con fecha y hora.
@@ -25,7 +26,9 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
         quien cerro no cambian. La nota queda en reopen_reason con fecha y hora.
 
     Permisos: abrir y cerrar = create (la cajera). Reabrir y recalcular =
-    «Reabrir o recalcular turno» (core::TURN_FIX; hoy Dueño y Supervisor). */
+    «Reabrir o recalcular turno» (core::TURN_FIX; hoy Dueño y Supervisor).
+    El corte de un turno abierto (vista previa e impresión en el módulo) =
+    «Ver corte del turno abierto» (core::TURN_PREVIEW): el Cajero lo ve al cerrar. */
 class ctrl extends core {
     use WhatsAppNotices;
 
@@ -54,7 +57,9 @@ class ctrl extends core {
 
             // company y logo: el encabezado del ticket del corte (formato de alpha).
             // shift: el modo Detallado de ese ticket (lo piden el módulo de cierre y el visor).
-            $shift = $turn && ($this->post('shift') === '1' || $this->post('detail') === '1');
+            // En el módulo, el de un turno abierto solo con TURN_PREVIEW: sin él, el corte sale al cerrar.
+            $preview = $turn && ($turn['status'] !== 'open' || $this->need(self::TURN_PREVIEW) === null);
+            $shift   = $turn && (($this->post('shift') === '1' && $preview) || $this->post('detail') === '1');
 
             return [
                 'status'  => 200,
@@ -186,6 +191,7 @@ class ctrl extends core {
             'orders_count'  => (int) $totals['orders_count'],
             'sales_count'   => (int) $totals['sales_count'],
             'methods'       => $stats['methods'],
+            'counts'        => $this->turnCounts($turn, $stats),
             'statuses'      => $changed ? $cut : $stats['statuses'],
             'changed'       => $changed,
             // Abonos a pedidos de otros turnos: cuántos, cuánto y cuántos quedaron liquidados (ticket de alpha).
@@ -329,6 +335,97 @@ class ctrl extends core {
         ];
     }
 
+    // -- Conteo de caja --
+
+    /*  Un renglón por forma de pago dada de alta en la sucursal (más las que se
+        cobraron en el turno sin estar en la lista), con lo esperado: lo cobrado y,
+        en efectivo, también el fondo. Monedero (PUNTOS) no se cuenta: no es dinero
+        en caja. Un turno cerrado lee lo que guardó su corte (turn_payment.counted);
+        si no se contó nada, [] y el ticket se queda con el esperado de efectivo. */
+    private function turnCounts($turn, $stats) {
+        $opening = round((float) $turn['opening_cash'], 2);
+
+        if ($turn['status'] !== 'open') {
+            $rows = array_values(array_filter($this->qTurnCutPayments((int) $turn['id']), function ($row) {
+                return $row['id'] !== null && $row['code'] !== 'PUNTOS';
+            }));
+
+            $counted = array_filter($rows, function ($row) { return $row['counted'] !== null; });
+
+            return $counted ? $this->countRows($rows, $opening) : [];
+        }
+
+        $list = [];
+
+        foreach ($this->qPaymentMethods($this->branchId()) as $method) {
+            $list[(int) $method['id']] = ['id' => $method['id'], 'name' => $method['name'], 'is_cash' => $method['is_cash'], 'amount' => 0, 'counted' => null];
+        }
+
+        foreach ($stats['methods'] as $method) {
+            if ($method['id'] === null || $method['code'] === 'PUNTOS') continue;
+
+            $id = (int) $method['id'];
+
+            if (!isset($list[$id])) $list[$id] = ['id' => $id, 'name' => $method['name'], 'is_cash' => $method['is_cash'], 'amount' => 0, 'counted' => null];
+
+            $list[$id]['amount'] = (float) $method['amount'];
+        }
+
+        return $this->countRows(array_values($list), $opening);
+    }
+
+    // El fondo va al primer efectivo. difference solo con contado (null = sin contar).
+    private function countRows(array $rows, $opening) {
+        $fund = $opening;
+        $list = [];
+
+        foreach ($rows as $row) {
+            $cash     = (int) $row['is_cash'] === 1;
+            $expected = round((float) $row['amount'] + ($cash ? $fund : 0), 2);
+            $counted  = $row['counted'] === null ? null : round((float) $row['counted'], 2);
+
+            if ($cash) $fund = 0;
+
+            $list[] = [
+                'id'         => (int) $row['id'],
+                'name'       => trim((string) $row['name']),
+                'is_cash'    => $cash,
+                'expected'   => $expected,
+                'counted'    => $counted,
+                'difference' => $counted === null ? null : round($counted - $expected, 2)
+            ];
+        }
+
+        return $list;
+    }
+
+    /*  counts: JSON {id de la forma: "123.45" | ""}. Vacío = sin contar (null).
+        false si algo no es una cantidad de $0 a MAX_CASH. */
+    private function postCounts() {
+        $raw = json_decode($this->post('counts', '{}'), true);
+
+        if (!is_array($raw)) return false;
+
+        $counts = [];
+
+        foreach ($raw as $id => $value) {
+            $text = is_scalar($value) ? trim((string) $value) : '';
+
+            if ($text === '') {
+                $counts[(int) $id] = null;
+                continue;
+            }
+
+            $amount = $this->amountOf($text, null);
+
+            if ($amount === null || $amount > self::MAX_CASH) return false;
+
+            $counts[(int) $id] = $amount;
+        }
+
+        return $counts;
+    }
+
     private function turnCan($turn, $open) {
         $create = $this->need('create') === null;
         $boss   = $this->need(self::TURN_FIX) === null;
@@ -336,10 +433,12 @@ class ctrl extends core {
         $recalc = $boss ? $this->recalcBlock($turn) : 'Tu rol no puede recalcular turnos.';
         $day    = $create && !$open ? $this->dayBlock() : '';
 
+        // preview: el corte (vista previa e impresión) de un turno abierto. Uno cerrado lo ve quien ve el módulo.
         return [
             'open'          => $create && !$open && $day === '',
             'open_reason'   => $day,
             'close'         => $create && $turn && $turn['status'] === 'open',
+            'preview'       => $this->need(self::TURN_PREVIEW) === null,
             'reopen'        => $reopen === '',
             'reopen_reason' => $reopen,
             'recalc'        => $recalc === '',
@@ -433,29 +532,56 @@ class ctrl extends core {
         $again = $this->tokenResult($token);
         if ($again) return $again;
 
-        /*  Lo contado es opcional (como alpha, que no contaba la caja). Sin contar,
-            counted_cash guarda lo esperado y la diferencia queda en $0: la misma
-            regla con la que se migraron los turnos de alpha (foto-cortes-alpha). */
-        $blind   = trim((string) $this->post('counted_cash')) === '';
-        $counted = $blind ? 0 : $this->amountOf($this->post('counted_cash'), null);
+        /*  El conteo de caja va por forma de pago (counts) y es opcional, como alpha,
+            que no contaba la caja. Lo contado queda en turn_payment.counted (NULL =
+            sin contar). counted_cash = el efectivo contado; sin contarlo guarda lo
+            esperado y la diferencia queda en $0: la misma regla con la que se
+            migraron los turnos de alpha (foto-cortes-alpha). */
+        $counts = $this->postCounts();
 
-        if ($id <= 0)                   return $this->fail(422, 'Falta el turno.');
-        if ($counted === null)          return $this->fail(422, 'El efectivo contado no es una cantidad válida.');
-        if ($counted > self::MAX_CASH) return $this->fail(422, 'El efectivo contado no puede pasar de ' . money(self::MAX_CASH) . '.');
+        if ($id <= 0)          return $this->fail(422, 'Falta el turno.');
+        if ($counts === false) return $this->fail(422, 'Revisa el conteo: cada forma de pago lleva una cantidad de $0.00 a ' . money(self::MAX_CASH) . '.');
 
-        $answer = $this->attempt(function () use ($id, $counted, $blind) {
-            return $this->transaction(function () use ($id, $counted, $blind) {
+        $answer = $this->attempt(function () use ($id, $counts) {
+            return $this->transaction(function () use ($id, $counts) {
                 $turn = $this->qLockTurn($id, $this->branchId());
 
                 if (!$turn)                     return $this->fail(404, "El turno {$id} no existe en " . $this->scope()['branch'] . '.');
                 if ($turn['status'] !== 'open') return $this->fail(409, 'El turno ' . $turn['folio'] . ' ya está cerrado.');
 
-                $stats      = $this->turnStats($id, (float) $turn['opening_cash']);
-                $totals     = $stats['totals'];
-                $counted    = $blind ? $stats['expected'] : $counted;
-                $difference = round($counted - $stats['expected'], 2);
+                $stats  = $this->turnStats($id, (float) $turn['opening_cash']);
+                $totals = $stats['totals'];
 
-                $this->saveCutRows($id, $stats);
+                // Solo cuentan las formas de la lista del módulo (turnCounts); lo demás se ignora.
+                // Efectivo: lo contado, y lo esperado de un efectivo que se dejó vacío.
+                $byMethod = [];
+                $cash     = 0;
+                $blind    = true;
+                $gap      = 0;
+                $any      = false;
+
+                foreach ($this->turnCounts($turn, $stats) as $row) {
+                    $value = array_key_exists($row['id'], $counts) ? $counts[$row['id']] : null;
+
+                    $byMethod[$row['id']] = $value;
+
+                    if ($value !== null) {
+                        $any  = true;
+                        $gap += $value - $row['expected'];
+                    }
+
+                    if (!$row['is_cash']) continue;
+
+                    $cash += $value ?? $row['expected'];
+
+                    if ($value !== null) $blind = false;
+                }
+
+                $counted    = $blind ? $stats['expected'] : round($cash, 2);
+                $difference = round($counted - $stats['expected'], 2);
+                $gap        = round($gap, 2);
+
+                $this->saveCutRows($id, $stats, $byMethod);
 
                 $this->must($this->qUpdateTurn([
                     'values' => [
@@ -469,17 +595,24 @@ class ctrl extends core {
                     ]
                 ]), 'closeTurn');
 
-                $text = $blind ? 'Se cerró sin contar la caja.' : $this->differenceText($difference);
+                $text = $any ? $this->differenceText($gap) : 'Se cerró sin contar la caja.';
 
+                // counted: se contó al menos una forma de pago; gap = contado - esperado de las contadas.
+                // difference: la del efectivo (counted_cash - expected_cash).
                 return $this->ok('Turno ' . $turn['folio'] . ' cerrado. ' . $text, [
                     'id'         => $id,
                     'difference' => $difference,
-                    'counted'    => !$blind
+                    'gap'        => $gap,
+                    'counted'    => $any
                 ]);
             });
         }, 'No se pudo cerrar el turno.');
 
-        if ($answer['status'] === 200) $answer['brief'] = $this->turnBrief();
+        // day: cerrar suma un turno cerrado al día y la franja enciende «Cierre del día» (orderTurn.dayReady).
+        if ($answer['status'] === 200) {
+            $answer['brief'] = $this->turnBrief();
+            $answer['day']   = $this->dayBrief();
+        }
 
         $this->rememberToken($token, $answer);
 
@@ -498,8 +631,18 @@ class ctrl extends core {
         return ($difference > 0 ? 'Sobran ' : 'Faltan ') . money(abs($difference)) . '.';
     }
 
-    // Rehace los renglones de la foto: apaga los de antes y escribe por método y por estado.
-    private function saveCutRows($id, $stats) {
+    /*  Rehace los renglones de la foto: apaga los de antes y escribe por método y por estado.
+        $counted: [id de la forma => contado | null]. null (recalcular) = conserva lo
+        contado al cerrar. Una forma contada sin cobros en el turno queda con amount 0. */
+    private function saveCutRows($id, $stats, $counted = null) {
+        if ($counted === null) {
+            $counted = [];
+
+            foreach ($this->qTurnCutPayments($id) as $row) {
+                if ($row['id'] !== null) $counted[(int) $row['id']] = $row['counted'] === null ? null : (float) $row['counted'];
+            }
+        }
+
         $this->must($this->qUpdateTurnPayment([
             'values' => ['active', 'updated_at = NOW()'],
             'where'  => ['turn_id'],
@@ -513,14 +656,23 @@ class ctrl extends core {
         ]), 'saveCutRows turn_status');
 
         $byMethod = [];
+        $seen     = [];
 
         foreach ($stats['methods'] as $method) {
-            $byMethod[] = [$id, $method['id'] !== null ? (int) $method['id'] : null, $method['amount'], 1];
+            $mid = $method['id'] !== null ? (int) $method['id'] : null;
+
+            $byMethod[] = [$id, $mid, $method['amount'], $mid !== null && isset($counted[$mid]) ? $counted[$mid] : null, 1];
+
+            if ($mid !== null) $seen[$mid] = true;
+        }
+
+        foreach ($counted as $mid => $value) {
+            if ($value !== null && !isset($seen[$mid])) $byMethod[] = [$id, (int) $mid, 0, $value, 1];
         }
 
         if ($byMethod) {
             $this->must($this->qCreateTurnPayment([
-                'values' => ['turn_id', 'payment_method_id', 'amount', 'active'],
+                'values' => ['turn_id', 'payment_method_id', 'amount', 'counted', 'active'],
                 'data'   => $byMethod
             ]), 'saveCutRows turn_payment insert');
         }

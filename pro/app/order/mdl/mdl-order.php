@@ -562,9 +562,14 @@ class mdl extends CRUD {
                 IFNULL(p.is_custom, 0)   AS is_custom,
                 IFNULL(p.image, '')      AS image,
                 IFNULL(p.portion_qty, 0) AS portion_qty,
-                IFNULL(p.name, '')       AS product_name
+                IFNULL(p.name, '')       AS product_name,
+                -- Por qué bajó el renglón: su promoción o el motivo del descuento manual (Ventas).
+                IFNULL(pr.name, '')      AS promotion,
+                IFNULL(dr.name, '')      AS discount_reason
             FROM {$this->pos}detail_sale d
-            LEFT JOIN {$this->pos}product p ON p.id = d.product_id
+            LEFT JOIN {$this->pos}product p          ON p.id  = d.product_id
+            LEFT JOIN {$this->pos}promotion pr       ON pr.id = d.promotion_id
+            LEFT JOIN {$this->pos}discount_reason dr ON dr.id = d.discount_reason_id
             WHERE d.sale_id = ?
                 AND IFNULL(d.active, 1) = 1
             ORDER BY d.id
@@ -747,7 +752,7 @@ class mdl extends CRUD {
 
     public function qGetCatalogProduct($id, $companyId, $branchId, $mainId) {
         return $this->qRow("
-            SELECT p.id, p.name, IFNULL(p.price, 0) AS price
+            SELECT p.id, p.name, IFNULL(p.price, 0) AS price, IFNULL(p.category_id, 0) AS category_id
             FROM {$this->pos}product p
             WHERE p.id = ?
                 AND p.company_id = ?
@@ -1021,6 +1026,7 @@ class mdl extends CRUD {
                 pm.id,
                 IFNULL(pm.name, 'Sin método') AS name,
                 IFNULL(pm.is_cash, 0)         AS is_cash,
+                IFNULL(pm.code, '')           AS code,
                 COUNT(p.id)                   AS payments,
                 IFNULL(SUM(p.amount), 0)      AS amount
             FROM {$this->pos}payment p
@@ -1028,8 +1034,28 @@ class mdl extends CRUD {
             WHERE p.turn_id = ?
                 AND IFNULL(p.active, 1) = 1
                 AND p.deleted_at IS NULL
-            GROUP BY pm.id, pm.name, pm.is_cash, pm.sort
+            GROUP BY pm.id, pm.name, pm.is_cash, pm.code, pm.sort
             ORDER BY IFNULL(pm.sort, 99), pm.id
+        ", [$turnId]);
+    }
+
+    /*  El conteo de caja que guardó el corte Z: un renglón por forma de pago con
+        lo cobrado (amount, sin el fondo) y lo contado. counted NULL = no se contó
+        (o el turno es de antes de la migración 2026-11-29). */
+    public function qTurnCutPayments($turnId) {
+        return $this->qRows("
+            SELECT
+                x.payment_method_id           AS id,
+                IFNULL(pm.name, 'Sin método') AS name,
+                IFNULL(pm.is_cash, 0)         AS is_cash,
+                IFNULL(pm.code, '')           AS code,
+                IFNULL(x.amount, 0)           AS amount,
+                x.counted
+            FROM {$this->pos}turn_payment x
+            LEFT JOIN {$this->pos}payment_method pm ON pm.id = x.payment_method_id
+            WHERE x.turn_id = ?
+                AND IFNULL(x.active, 1) = 1
+            ORDER BY IFNULL(pm.sort, 99), x.payment_method_id
         ", [$turnId]);
     }
 

@@ -31,9 +31,10 @@ class ctrl extends core {
         if ($fail) return $fail;
 
         $branch = $this->branchId();
+        $items  = $this->qListPaymentMethods($branch, $this->activeFilter());
         $row    = [];
 
-        foreach ($this->qListPaymentMethods($branch, $this->activeFilter()) as $item) {
+        foreach ($items as $item) {
             $id = (int) $item['id'];
 
             $row[] = [
@@ -41,7 +42,6 @@ class ctrl extends core {
                 'Método'   => $this->methodCell($item),
                 'Tipo'     => $this->kindLabel($item['kind']),
                 'Comisión' => (float) $item['commission'] . '%',
-                'Orden'    => (int) $item['sort'],
                 'Efectivo' => yesNo($item['is_cash']),
                 'Visible'  => yesNo($item['is_visible']),
                 'Puntos'   => yesNo($item['earns_points']),
@@ -130,6 +130,51 @@ class ctrl extends core {
 
             return $this->ok($active === 1 ? 'Método de pago activado.' : 'Método de pago desactivado.');
         }, 'No se pudo cambiar el estado del método de pago.');
+    }
+
+    /*  Orden manual arrastrando la fila (paymentMethods.bindSort). ids: los de
+        la tabla, separados por coma, en el orden en que quedaron. Esos ids se
+        acomodan en los lugares que ya ocupaban y los demás de la sucursal (los
+        del otro estado) no se mueven; luego se renumeran 1, 2, 3…, primero los
+        activos. Ese orden es el que sale al cobrar, en el turno y en los
+        cierres (todos ordenan por sort). */
+    public function orderPaymentMethods() {
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        $given = array_map('intval', array_filter(explode(',', (string) $this->post('ids')), 'strlen'));
+        $rows  = $this->qOwnPaymentMethods($this->branchId());
+        $own   = array_map(fn ($row) => (int) $row['id'], $rows);
+
+        // Solo métodos propios de la sucursal, sin repetir (las plantillas no se ordenan).
+        if (!$given || count(array_unique($given)) !== count($given) || array_diff($given, $own)) {
+            return $this->fail(400, 'El orden no es válido. Recarga la tabla e inténtalo de nuevo.');
+        }
+
+        // Cada lugar que ocupaba uno de la tabla lo toma el siguiente en el orden nuevo.
+        $queue = $given;
+        $ids   = [];
+        foreach ($own as $id) {
+            $ids[] = in_array($id, $given, true) ? array_shift($queue) : $id;
+        }
+
+        $current = array_column($rows, 'sort', 'id');
+
+        return $this->attempt(function () use ($ids, $current) {
+            $this->transaction(function () use ($ids, $current) {
+                foreach ($ids as $i => $methodId) {
+                    if ((int) $current[$methodId] === $i + 1) continue;
+
+                    $this->must($this->qUpdatePaymentMethod([
+                        'values' => ['sort'],
+                        'where'  => ['id'],
+                        'data'   => [$i + 1, $methodId]
+                    ]), 'orderPaymentMethods');
+                }
+            });
+
+            return $this->ok('Orden actualizado.');
+        }, 'No se pudo cambiar el orden.');
     }
 
     // -- Auxiliares --
@@ -255,14 +300,26 @@ class ctrl extends core {
         return isset($byKind[$kind]) ? $byKind[$kind] : 'wallet';
     }
 
-    // Distintivo de color con el icono, y al lado nombre y clave.
+    // Agarradera para ordenar, distintivo de color con el icono, y al lado nombre y clave.
     private function methodCell($item) {
         $color = preg_match('/^#[0-9A-Fa-f]{6}$/', (string) $item['color']) ? strtoupper($item['color']) : self::DEFAULT_COLOR;
 
-        return '<div class="flex items-center gap-3">'
+        return '<div class="flex items-center gap-2">'
+            . $this->sortGrip($item)
             . '<span class="cp-pm-badge" style="--pm-color:' . $color . '">' . $this->iconSvg($this->iconFor($item)) . '</span>'
-            . '<div class="min-w-0">' . cellTitle($item['name'], $item['code']) . '</div>'
+            . '<div class="min-w-0 ml-1">' . cellTitle($item['name'], $item['code']) . '</div>'
             . '</div>';
+    }
+
+    /*  Agarradera para arrastrar la fila (paymentMethods.bindSort la busca por
+        .cp-orden-grip). Las plantillas de Huubie no se arrastran: llevan un
+        hueco del mismo ancho para que los distintivos queden alineados. */
+    private function sortGrip($item) {
+        if ($this->isTemplate($item)) return '<span class="cp-orden-hueco" aria-hidden="true"></span>';
+
+        return '<span class="cp-orden-grip" data-id="' . (int) $item['id'] . '" role="button" aria-label="Arrastra para cambiar el orden">'
+             . $this->lucideSvg('grip-vertical')
+             . '</span>';
     }
 
     private function kindLabel($kind) {

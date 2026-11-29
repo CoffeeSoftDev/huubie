@@ -30,7 +30,7 @@ const ORD_DAY_CSS = `
     html, body { margin: 0; padding: 0; background: #FFFFFF; }
     .z-doc { width: 100%; padding: 24px 26px; background: #FFFFFF; color: #111111; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; line-height: 1.35; font-variant-numeric: tabular-nums; }
     .z-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 10px; border-bottom: 2px solid #111111; }
-    .z-head h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: .02em; line-height: 1; white-space: nowrap; }
+    .z-head h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 14px; font-weight: 800; letter-spacing: .02em; line-height: 1; white-space: nowrap; }   /* como Soft (manual SR 9.5, p. 131): ~1.3× el texto, igual que su «VENTA BRUTA» */
     .z-kind { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #444444; }
     .z-meta { font-size: 10.5px; line-height: 1.55; color: #333333; }
     .z-meta b { font-weight: 600; color: #111111; }
@@ -688,13 +688,17 @@ class OrderClosure extends Templates {
         }
     }
 
+    // El zoom va en la fila de «Vista previa», a la derecha del subtítulo; sin hoja, no hay zoom.
     deskPaper() {
         const data = this.deskData;
         const has  = data && (data.closed || data.turns.length > 0);
+        const bar  = $('#modalOrderClosure .ord-desk-modes');
+
+        bar.find('.ord-z-tools').remove();
 
         if (has && data.hidden) return $('#dc_paper').html(`<div class="ord-viewer-empty"><i data-lucide="eye-off" class="w-7 h-7"></i><p>${esc(data.hidden_reason)}</p></div>`);
 
-        if (has) return this.paintReport($('#dc_paper'), data);
+        if (has) return this.paintReport($('#dc_paper'), data, null, this.mode, bar);
 
         $('#dc_paper').html('<div class="ord-viewer-empty"><i data-lucide="calendar-x" class="w-7 h-7"></i><p>No hubo operación este día.</p></div>');
     }
@@ -1289,30 +1293,35 @@ class OrderClosure extends Templates {
         maximizar (130 %). El alto del iframe sigue al contenido (también al
         cambiar el ancho o el zoom). onRow(id): clic en un pedido o venta del
         día (el visor de Cortes abre su ticket); sin él, las filas no se pulsan.
-        mode: Concentrado o Detallado (el del módulo, salvo que el visor mande el suyo). */
-    paintReport(target, data, onRow, mode = this.mode) {
-        const box = $(target);
+        mode: Concentrado o Detallado (el del módulo, salvo que el visor mande el suyo).
+        bar: dónde va el zoom (el Cierre del día lo pone junto a «Vista previa»); sin él, arriba de la hoja. */
+    paintReport(target, data, onRow, mode = this.mode, bar = null) {
+        const box   = $(target);
+        const tools = $(`
+            <div class="ord-z-tools" role="toolbar" aria-label="Zoom del corte Z">
+                <button type="button" class="ord-z-btn" data-zoom="out" title="Alejar" aria-label="Alejar"><i data-lucide="zoom-out"></i></button>
+                <button type="button" class="ord-z-btn ord-z-pct" data-zoom="reset" title="Restablecer zoom" aria-label="Restablecer zoom">${this.zoom}%</button>
+                <button type="button" class="ord-z-btn" data-zoom="in" title="Acercar" aria-label="Acercar"><i data-lucide="zoom-in"></i></button>
+                <button type="button" class="ord-z-btn ord-z-max" data-zoom="max"></button>
+            </div>`);
 
         box.html(`
             <div class="ord-z-view">
-                <div class="ord-z-tools" role="toolbar" aria-label="Zoom del corte Z">
-                    <button type="button" class="ord-z-btn" data-zoom="out" title="Alejar" aria-label="Alejar"><i data-lucide="zoom-out"></i></button>
-                    <button type="button" class="ord-z-btn ord-z-pct" data-zoom="reset" title="Restablecer zoom" aria-label="Restablecer zoom">${this.zoom}%</button>
-                    <button type="button" class="ord-z-btn" data-zoom="in" title="Acercar" aria-label="Acercar"><i data-lucide="zoom-in"></i></button>
-                    <button type="button" class="ord-z-btn ord-z-max" data-zoom="max"></button>
-                </div>
                 <article class="ord-z-paper" aria-label="Vista previa del corte Z"><iframe class="ord-z-frame" title="Corte Z"></iframe></article>
             </div>`);
 
+        if (bar) $(bar).append(tools);
+        else box.find('.ord-z-view').prepend(tools);
+
         const frame = box.find('iframe.ord-z-frame')[0];
 
-        box.off('click.ordZoom').on('click.ordZoom', 'button[data-zoom]', (e) => {
+        tools.on('click', 'button[data-zoom]', (e) => {
             const step = { out: this.zoom - 10, in: this.zoom + 10, reset: 100, max: this.zoom > 100 ? 100 : 130 }[$(e.currentTarget).attr('data-zoom')];
 
-            this.zoomTo(box, step);
+            this.zoomTo(box, step, tools);
         });
 
-        this.zoomBar(box);
+        this.zoomBar(tools);
 
         frame.addEventListener('load', () => {
             this.fitReport(frame);
@@ -1336,7 +1345,8 @@ class OrderClosure extends Templates {
     // -- Zoom del Corte Z --
 
     // 50 % a 150 %, de 10 en 10, como alpha (setReportZoom). Solo la pantalla: la impresión sale al 100 %.
-    zoomTo(box, value) {
+    // tools: la barra del zoom (puede vivir fuera de box, en la fila de «Vista previa»).
+    zoomTo(box, value, tools = box) {
         this.zoom = Math.min(150, Math.max(50, Number(value) || 100));
 
         const frame = box.find('iframe.ord-z-frame')[0];
@@ -1344,20 +1354,20 @@ class OrderClosure extends Templates {
 
         if (wrap) wrap.style.zoom = String(this.zoom / 100);
 
-        this.zoomBar(box);
+        this.zoomBar(tools);
 
         if (frame) this.fitReport(frame);
     }
 
     // El porcentaje, los topes y el botón de maximizar (minimizar arriba de 100 %).
-    zoomBar(box) {
+    zoomBar(tools) {
         const maxed = this.zoom > 100;
         const label = maxed ? 'Minimizar' : 'Maximizar';
 
-        box.find('button.ord-z-pct').text(`${this.zoom}%`);
-        box.find('button[data-zoom="out"]').prop('disabled', this.zoom <= 50);
-        box.find('button[data-zoom="in"]').prop('disabled', this.zoom >= 150);
-        box.find('button.ord-z-max').attr({ title: label, 'aria-label': label }).html(`<i data-lucide="${maxed ? 'minimize' : 'maximize'}"></i>`);
+        tools.find('button.ord-z-pct').text(`${this.zoom}%`);
+        tools.find('button[data-zoom="out"]').prop('disabled', this.zoom <= 50);
+        tools.find('button[data-zoom="in"]').prop('disabled', this.zoom >= 150);
+        tools.find('button.ord-z-max').attr({ title: label, 'aria-label': label }).html(`<i data-lucide="${maxed ? 'minimize' : 'maximize'}"></i>`);
 
         if (window.lucide) lucide.createIcons();
     }
@@ -1411,8 +1421,12 @@ class OrderClosure extends Templates {
         const saleRow = (s) => {
             const off   = Number(s.discount) > 0.005;
             const cell  = off ? `<span class="z-struck">${money(s.subtotal)}</span><br>${money(s.total)}` : money(s.total);
-            const notes = [off ? `Descuento: -${money(s.discount)}` : '', Number(s.tip) > 0.005 ? `Propina: ${money(s.tip)}` : '']
-                .filter(Boolean).map((t) => `<div class="z-note">${t}</div>`).join('');
+            const notes = [
+                off ? `${Number(s.promo_order) > 0.005 ? 'Promoción' : 'Descuento'}: -${money(s.discount)}` : '',
+                Number(s.promo_lines) > 0.005 ? `Promociones: -${money(s.promo_lines)}` : '',
+                Number(s.line_off) > 0.005 ? `Desc. por producto: -${money(s.line_off)}` : '',
+                Number(s.tip) > 0.005 ? `Propina: ${money(s.tip)}` : ''
+            ].filter(Boolean).map((t) => `<div class="z-note">${t}</div>`).join('');
 
             return `
                 <tr${click(s.id)}>
@@ -1574,12 +1588,17 @@ class OrderClosure extends Templates {
         const paidOff  = sold.filter((s) => Number(s.left) <= 0.005).length;
         const owing    = sold.length - paidOff;
         const counter  = sold.filter((s) => s.kind === 'counter').length;
+        // Ya restados de la venta: solo se informan (propuesta de promociones, P4).
+        const promos   = sold.reduce((t, s) => t + Number(s.promo_lines || 0) + Number(s.promo_order || 0), 0);
+        const lineOffs = sold.reduce((t, s) => t + Number(s.line_off || 0), 0);
 
         const totalsCard = `
             <div class="z-card">
                 <div class="z-card-title">Totales</div>
                 <div class="z-card-sub">Venta teórica (lo vendido, cobrado o no) vs dinero recibido</div>
                 ${kv('Venta bruta (teórica)', amount(gross), 'is-hl')}
+                ${promos > 0.005 ? kv('Promociones (ya restadas)', amount(-promos)) : ''}
+                ${lineOffs > 0.005 ? kv('Desc. por producto (ya restados)', amount(-lineOffs)) : ''}
                 ${kv('Pendiente', amount(salesSum.quedo))}
                 ${kv('Pedidos y ventas del día', amount(ofDay))}
                 ${kv('Abonos ant.', amount(ofBefore))}

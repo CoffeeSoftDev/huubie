@@ -16,12 +16,16 @@
     (head, box, line, grid, alertBar, softFoot) las reusa el cierre del día.
 
     Un turno abierto (Cerrar turno, F3) abre el módulo de alpha (desk): a la
-    izquierda sucursal, fecha, turno, efectivo contado (opcional) y los botones
+    izquierda sucursal, fecha, turno, conteo de caja (opcional) y los botones
     Cerrar e Imprimir; a la derecha el ticket «Cierre x turno» de alpha en
     Resumido o Detallado. Abrir turno y Cierre del día no viven aquí.
-    Cerrar confirma con la diferencia en grande (o «sin contar») y esperado,
-    contado y cobrado abajo. Al cerrar, la ventana sigue abierta: el ticket
-    pasa a Cerrado y «Cerrar turno» se apaga. */
+    Con el turno abierto, el ticket y su impresión piden «Ver corte del turno
+    abierto» (data.can.preview; hoy Dueño y Supervisor): el Cajero los ve al cerrar.
+    El conteo de caja va por forma de pago (opcional). Cerrar confirma con la
+    diferencia en grande (o «sin contar») y, abajo, lo contado de cada forma y
+    lo cobrado. Al cerrar, la ventana sigue abierta: el ticket
+    pasa a Cerrado y «Cerrar turno» se apaga. El aviso de cerrado pregunta qué
+    sigue: «Aperturar turno» o «Cerrar el día» (closeNext). */
 
 /*  Estilos del ticket «Cierre x turno» de alpha (alpha/pedidos › shift-ticket.js).
     Una sola fuente: la vista previa los pone en <head> (shiftCss) y la
@@ -486,11 +490,18 @@ class OrderTurn extends Templates {
             .on('click', 'button[data-desk]', (e) => this.deskAction(String($(e.currentTarget).attr('data-desk'))))
             .on('click', 'button.ord-seg', (e) => this.deskMode(String($(e.currentTarget).attr('data-mode'))))
             .on('click', '.cs-modal-x, .cs-modal-cancel, .cs-modal-bg', () => this.deskExit())
-            .on('input', '#tc_counted', () => this.paintDiff(this.deskData.turn))
-            .on('keydown', '#tc_counted', (e) => {
+            .on('input', 'input.ord-count-input', (e) => this.paintCount($(e.currentTarget).closest('.ord-count')))
+            .on('keydown', 'input.ord-count-input', (e) => {
                 if (e.key !== 'Enter') return;
 
                 e.preventDefault();
+
+                // Enter pasa a la siguiente forma de pago; en la última, cierra.
+                const inputs = $('#td_count input.ord-count-input');
+                const next   = inputs.eq(inputs.index(e.currentTarget) + 1);
+
+                if (next.length) return next.trigger('focus');
+
                 this.deskAction('close');
             });
 
@@ -506,7 +517,7 @@ class OrderTurn extends Templates {
         this.deskPaint(data);
         this.deskList(t.id);
 
-        $('#tc_counted').trigger('focus');
+        $('#td_count input.ord-count-input').first().trigger('focus');
     }
 
     deskBody(data) {
@@ -675,8 +686,13 @@ class OrderTurn extends Templates {
             $('#td_count').html(count ? this.deskCount(t) : '');
             this.deskCountId = count;
         } else if (count) {
-            $('#tc_expected').text(money(t.expected_cash));
-            this.paintDiff(t);
+            // Lo esperado de cada forma pudo cambiar (un cobro mientras tanto): se repinta sin borrar lo escrito.
+            (t.counts || []).forEach((m) => {
+                const box = $(`#td_count .ord-count[data-method="${m.id}"]`).attr('data-expected', m.expected);
+
+                box.find('.ord-count-exp b').text(money(m.expected));
+                this.paintCount(box);
+            });
         }
 
         this.deskButtons();
@@ -684,24 +700,67 @@ class OrderTurn extends Templates {
         if (window.lucide) lucide.createIcons();
     }
 
-    deskPaper() {
+    // Turno abierto sin «Ver corte del turno abierto» (el Cajero): el corte sale al cerrar.
+    deskHidden() {
         const data = this.deskData;
+        const t    = data ? data.turn : null;
+
+        return Boolean(t && !t.closed && !(data.can && data.can.preview));
+    }
+
+    deskPaper() {
+        const data   = this.deskData;
+        const hidden = this.deskHidden();
+
+        $('#modalOrderTurnDesk button.ord-seg').prop('disabled', hidden);
+
+        if (hidden) {
+            $('#td_paper').html('<div class="ord-viewer-empty"><i data-lucide="eye-off" class="w-7 h-7"></i><p>La vista previa del corte sale al cerrar el turno.</p></div>');
+            return;
+        }
 
         $('#td_paper').html(data && data.turn
             ? `<article class="ord-ticket">${this.cutTicket(data, this.deskView === 'detailed')}</article>`
             : '<div class="ord-viewer-empty"><i data-lucide="clock" class="w-7 h-7"></i><p>No hay turnos para esta fecha.</p></div>');
     }
 
-    // Esperado arriba, el campo (opcional) y la diferencia en vivo (paintDiff). Un turno de otro día lo avisa.
+    /*  Conteo de caja: una forma de pago dada de alta por renglón (t.counts del
+        ctrl: efectivo con el fondo, sin Monedero). Arriba el nombre y lo esperado;
+        abajo el campo (opcional) y la diferencia en vivo (paintCount). Un turno
+        de otro día lo avisa. */
     deskCount(t) {
-        const old = t.old ? '<p class="ord-desk-warn">Turno de otro día: ciérralo para seguir capturando y cobrando.</p>' : '';
+        const old  = t.old ? '<p class="ord-desk-warn">Turno de otro día: ciérralo para seguir capturando y cobrando.</p>' : '';
+        const rows = (t.counts || []).map((m) => `
+            <div class="ord-count" data-method="${Number(m.id)}" data-expected="${Number(m.expected)}">
+                <div class="ord-count-top"><label for="tc_count_${Number(m.id)}">${esc(m.name)}</label><span class="ord-count-exp">Esperado <b>${money(m.expected)}</b></span></div>
+                <div class="ord-cut-row"><input type="number" id="tc_count_${Number(m.id)}" class="ord-cut-input ord-count-input" min="0" step="0.01" placeholder="Contado" inputmode="decimal" autocomplete="off"><b class="ord-cut-v is-muted">—</b></div>
+            </div>`).join('');
 
         return `${old}
             <div class="ord-desk-count">
-                <div class="ord-cut-row is-strong"><span>Esperado</span><b id="tc_expected" class="ord-cut-v">${money(t.expected_cash)}</b></div>
-                <div class="ord-cut-row is-strong"><label for="tc_counted">Contado</label><input type="number" id="tc_counted" class="ord-cut-input" min="0" step="0.01" placeholder="Opcional" inputmode="decimal" autocomplete="off"></div>
-                <div class="ord-cut-row"><span>Diferencia</span><b id="tc_diff_box" class="ord-cut-v is-muted">—</b></div>
+                <div class="ord-count-head"><span>Conteo de caja</span><small>Opcional</small></div>
+                ${rows || '<p class="ord-count-none">La sucursal no tiene formas de pago dadas de alta.</p>'}
             </div>`;
+    }
+
+    // Lo escrito en el conteo: [{ id, name, expected, counted }] con counted = null si se dejó vacío.
+    // bad = el nombre de la primera forma con algo que no es cantidad.
+    deskCounts() {
+        const list = [];
+        let bad    = '';
+
+        $('#td_count .ord-count').each((i, el) => {
+            const box = $(el);
+            const raw = String(box.find('input.ord-count-input').val() || '').trim();
+            const m   = (this.deskData.turn.counts || []).find((x) => Number(x.id) === Number(box.attr('data-method'))) || {};
+            const val = raw === '' ? null : ordAmount(raw);
+
+            if (raw !== '' && val === null && !bad) bad = m.name || 'una forma de pago';
+
+            list.push({ id: Number(box.attr('data-method')), name: m.name || '', expected: Number(box.attr('data-expected')), counted: val, raw: raw });
+        });
+
+        return { list: list, bad: bad };
     }
 
     // Cada botón según el turno elegido y lo que deja el ctrl (can). El motivo de uno apagado va en su title.
@@ -714,8 +773,10 @@ class OrderTurn extends Templates {
             $(`#modalOrderTurnDesk button[data-desk="${kind}"]`).prop('disabled', !on).attr('title', on ? '' : why);
         };
 
+        const hidden = this.deskHidden();
+
         set('close', Boolean(t && !t.closed && can.close), !t ? 'No hay turno elegido.' : t.closed ? 'Este turno ya se cerró.' : 'Tu rol no puede cerrar turnos.');
-        set('print', Boolean(t) && orders.can('print'), !t ? 'No hay turno elegido.' : 'Tu rol no puede imprimir cortes.');
+        set('print', Boolean(t) && orders.can('print') && !hidden, !t ? 'No hay turno elegido.' : hidden ? 'El corte se imprime al cerrar el turno.' : 'Tu rol no puede imprimir cortes.');
     }
 
     deskAction(kind) {
@@ -1001,24 +1062,26 @@ class OrderTurn extends Templates {
             : { text: `Faltan ${money(-diff)}`, tone: 'short', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
     }
 
-    paintDiff(t) {
-        const counted = ordAmount($('#tc_counted').val());
-        const box     = $('#tc_diff_box');
+    // La diferencia de un renglón del conteo (.ord-count) contra su esperado.
+    paintCount(row) {
+        const counted = ordAmount(row.find('input.ord-count-input').val());
+        const box     = row.find('.ord-cut-v');
 
         if (counted === null) {
             box.attr('class', 'ord-cut-v is-muted').text('—');
             return;
         }
 
-        const tone = this.diffTone(ordRound(counted - Number(t.expected_cash)));
+        const tone = this.diffTone(ordRound(counted - Number(row.attr('data-expected'))));
 
         box.attr('class', `ord-cut-v is-${tone.tone}`).text(tone.text);
     }
 
     // -- Cerrar --
 
-    /*  Lo contado vive en el panel del módulo (desk) y es opcional, como en
-        alpha: vacío cierra sin contar (el ctrl guarda lo esperado). La ventana
+    /*  El conteo de caja (una forma de pago por renglón) vive en el panel del
+        módulo (desk) y es opcional, como en alpha: una forma vacía queda «sin
+        contar» y el efectivo vacío guarda lo esperado (ctrl › closeTurn). La ventana
         sigue abierta debajo de la confirmación («Revisar» regresa al campo) y
         también después de cerrar: el ticket pasa a Cerrado y «Cerrar turno»
         se apaga. Para salir, «Volver». */
@@ -1029,23 +1092,25 @@ class OrderTurn extends Templates {
         // De un turno de otro día ya no se cobran: se descartan al cerrarlo.
         if (await this.busyWarn('el turno', !!t.old)) return;
 
-        const raw     = String($('#tc_counted').val() || '').trim();
-        const counted = raw === '' ? null : ordAmount(raw);
+        const { list, bad } = this.deskCounts();
 
-        if (raw !== '' && counted === null) return this.warn('El efectivo contado no es una cantidad válida.');
+        if (bad) return this.warn(`Lo contado en ${bad} no es una cantidad válida.`);
 
-        const head = counted === null
-            ? this.closeBlind()
-            : this.closeDiff(this.diffTone(ordRound(counted - Number(t.expected_cash))));
+        const counted = list.filter((m) => m.counted !== null);
+        const head    = counted.length
+            ? this.closeDiff(this.diffTone(ordRound(counted.reduce((sum, m) => sum + m.counted - m.expected, 0))))
+            : this.closeBlind();
 
-        // SweetAlert regresa el foco a lo que lo tenía al abrir: así «Revisar» deja el cursor en el campo.
-        $('#tc_counted').trigger('focus');
+        // SweetAlert regresa el foco a lo que lo tenía al abrir: así «Revisar» deja el cursor en el conteo.
+        const focus = $('#td_count input.ord-count-input').filter((i, el) => !String(el.value).trim()).first();
+
+        (focus.length ? focus : $('#td_count input.ord-count-input').first()).trigger('focus');
 
         const sure = await alert({
             icon:     'question',
             title:    `¿Cerrar el turno ${t.folio}?`,
             html:     head
-                    + this.closeRows(t, counted)
+                    + this.closeRows(t, list)
                     + '<p class="ord-close-note">Después del corte ya no se capturan ni se cobran pedidos en este turno.</p>',
             btn1Text: 'Sí, cerrar turno',
             btn2Text: 'Revisar'
@@ -1053,7 +1118,11 @@ class OrderTurn extends Templates {
 
         if (!sure || !sure.isConfirmed) return;
 
-        const data = await this.send('#modalOrderTurnDesk', { opc: 'closeTurn', id: t.id, counted_cash: counted === null ? '' : counted, token: this.token }, 'No se cerró el turno');
+        const counts = {};
+
+        list.forEach((m) => { counts[m.id] = m.counted === null ? '' : m.counted; });
+
+        const data = await this.send('#modalOrderTurnDesk', { opc: 'closeTurn', id: t.id, counts: JSON.stringify(counts), token: this.token }, 'No se cerró el turno');
         if (!data) return;
 
         // send() vuelve a encender el botón: el turno ya no se cierra ni se cuenta otra vez.
@@ -1064,7 +1133,8 @@ class OrderTurn extends Templates {
         this.deskClosed  = true;
         this.token       = ordToken();
 
-        this.sync(data.brief, true);
+        // data.day: el día ya cuenta este turno cerrado y «Cierre del día» se enciende (dayReady).
+        this.sync(data.brief, true, data.day);
 
         // En Ventas el cliente del ticket regresa a «Público en general».
         if (typeof sale !== 'undefined' && sale && typeof sale.clearCustomer === 'function') sale.clearCustomer();
@@ -1072,12 +1142,46 @@ class OrderTurn extends Templates {
         // El selector y el ticket del mismo turno, ya cerrado (sello Cerrado, contado y diferencia).
         this.deskList(t.id, true);
 
-        alert({
-            icon:  'success',
-            title: `Turno ${t.folio} cerrado`,
-            html:  data.counted ? this.closeDiff(this.diffTone(Number(data.difference))) : this.closeBlind(),
-            timer: 2200
+        this.closeNext(t, data);
+    }
+
+    /*  Lo que sigue al cerrar: aperturar el turno siguiente o cerrar el día.
+        Aperturar solo si hoy se puede abrir (día sin cerrar y sin uno anterior
+        pendiente); Cerrar el día con la regla de la franja (dayReady). «Ahora no»
+        deja la ventana con el ticket ya cerrado, para revisarlo o imprimirlo. */
+    async closeNext(t, data) {
+        const day     = dataInit.day || {};
+        const canOpen = !day.closed && this.blockedDay() === '';
+        const canDay  = this.dayReady() && typeof orderClosure !== 'undefined' && !!orderClosure;
+
+        const pick = await alert({
+            icon:     'success',
+            title:    `Turno ${t.folio} cerrado`,
+            html:     (data.counted ? this.closeDiff(this.diffTone(Number(data.gap))) : this.closeBlind())
+                    + (canOpen || canDay ? '<p class="ord-close-note ord-close-next">¿Qué sigue?</p>' : ''),
+            btn1:     canOpen,
+            btn1Text: 'Aperturar turno',
+            btn3:     canDay,
+            btn3Text: 'Cerrar el día',
+            btn2:     true,
+            btn2Text: canOpen || canDay ? 'Ahora no' : 'Entendido'
         });
+
+        if (!pick || !(pick.isConfirmed || pick.isDenied)) return;
+
+        // Sale del módulo sin pasar por deskExit: lo que seguía (un cobro frenado) va con la opción elegida.
+        const next = this.afterOpen;
+
+        this.afterOpen  = null;
+        this.deskClosed = false;
+
+        $(document).off('keydown.ordDesk');
+
+        if (this.deskModal) this.deskModal.close();
+
+        if (pick.isConfirmed) return this.open(0, { afterOpen: next });
+
+        orderClosure.open(this.blockedDay(), next ? { afterClose: next } : {});
     }
 
     // La diferencia en grande, con el color de diffTone: verde cuadra, ámbar sobra, rojo falta.
@@ -1090,11 +1194,14 @@ class OrderTurn extends Templates {
         return '<div class="ord-close-diff is-blind"><span>Sin contar la caja</span><b>Se guarda lo esperado</b></div>';
     }
 
-    // Las cifras que explican la diferencia, una por renglón con el importe a la derecha.
-    closeRows(t, counted) {
-        const row = (label, value) => `<div class="ord-close-row"><span>${label}</span><b>${value}</b></div>`;
+    // El conteo, una forma de pago por renglón (contado y su diferencia, o «Sin contar»), y el total cobrado.
+    closeRows(t, list) {
+        const row   = (label, value) => `<div class="ord-close-row"><span>${label}</span><b>${value}</b></div>`;
+        const lines = list.map((m) => row(esc(m.name), m.counted === null
+            ? 'Sin contar'
+            : `${money(m.counted)} · ${this.diffTone(ordRound(m.counted - m.expected)).text}`)).join('');
 
-        return `<div class="ord-close-rows">${row('Esperado en caja', money(t.expected_cash))}${row('Efectivo contado', counted === null ? 'Sin contar' : money(counted))}${row('Total cobrado', money(t.collected))}</div>`;
+        return `<div class="ord-close-rows">${lines}${row('Total cobrado', money(t.collected))}</div>`;
     }
 
     // -- Reabrir --
@@ -1219,9 +1326,18 @@ class OrderTurn extends Templates {
         const pays = methods.map((m) => row(`${esc(String(m.name || 'Sin método').toUpperCase())}:`, dash(m.amount), 'sh-b')).join('');
 
         // Lo de caja que alpha no tenía. Contado y diferencia, solo con el turno cerrado.
-        const counted = t.closed ? Number(t.counted_cash) : null;
+        // Con conteo por forma de pago (t.counts del corte), cada forma con su diferencia; si no, el efectivo.
+        const counts  = t.closed && (t.counts || []).length ? t.counts : null;
+        const counted = t.closed && !counts ? Number(t.counted_cash) : null;
         const cash    = row('EFECTIVO ESPERADO:', money(t.expected_cash), 'sh-b')
             + (counted === null ? '' : row('CONTADO:', money(counted), 'sh-b') + row('DIFERENCIA:', this.diffTone(ordRound(counted - Number(t.expected_cash))).text, 'sh-b'));
+
+        const countBox = counts ? `
+            <hr>
+            <div class="sh-title">CONTEO DE CAJA</div>
+            ${counts.map((m) => `
+                ${row(`${esc(String(m.name).toUpperCase())}:`, m.counted === null ? 'SIN CONTAR' : this.diffTone(Number(m.difference)).text, 'sh-b')}
+                <div class="sh-sub">Esperado ${money(m.expected)}${m.counted === null ? '' : ` · Contado ${money(m.counted)}`}</div>`).join('')}` : '';
 
         // Conteo por estado de todo lo creado en el turno. Un corte cuya foto cambió no guarda conteos: guion.
         const count = (id) => {
@@ -1264,6 +1380,7 @@ class OrderTurn extends Templates {
                 ${row('TOTAL CAJA:', dash(t.collected), 'sh-b sh-big')}
                 <hr>
                 ${cash}
+                ${countBox}
                 <hr>
                 ${row('NÚMERO DE PEDIDOS DEL TURNO:', created || '-', 'sh-b')}
                 <div class="sh-gap"></div>

@@ -457,6 +457,29 @@
 
     if (typeof tailwind === 'undefined') return;
 
+    // -- Firefox: clases sin CSS --
+    // El CDN deja las clases nuevas en self['/template.html'] y las lee
+    // después, al armar el CSS. Si dos vueltas se juntan (Ventas sin turno:
+    // select2 agrega una clase justo después de pintar), la segunda pisa la
+    // lista de la primera y esas clases se quedan sin CSS. En Firefox pasa
+    // siempre. Aquí la lista se va sumando: cada vuelta lee todo lo visto.
+    // Si el CDN cambia ese nombre, esto deja de actuar sin romper nada.
+    (function () {
+        var seen = new Set();
+        var text = '';
+
+        try {
+            Object.defineProperty(self, '/template.html', {
+                configurable: true,
+                get: function () { return text; },
+                set: function (v) {
+                    String(v || '').split(' ').forEach(function (c) { if (c) seen.add(c); });
+                    text = Array.from(seen).join(' ');
+                }
+            });
+        } catch (e) { /* sin defineProperty: queda el comportamiento del CDN */ }
+    })();
+
     function scale(token, fallback) {
         var out = {};
         Object.keys(fallback).forEach(function (k) {

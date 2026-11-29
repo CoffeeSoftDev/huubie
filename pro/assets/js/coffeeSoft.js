@@ -6650,8 +6650,16 @@ class Templates extends Components {
                     0%, 60%   { stroke-opacity: .25; }
                     68%, 100% { stroke-opacity: 1; }
                 }
-                .tf-ab-ok { width: 28px; height: 28px; overflow: visible; }
-                .tf-ab-ok circle, .tf-ab-ok path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+                .tf-ab-ok { width: 64px; height: 64px; overflow: visible; }
+                /*  Avisos (un botón o ninguno): todos del mismo tamaño, con o sin
+                    botón. 209px es el alto del de éxito con «Entendido» (el más
+                    alto: su palomita es más grande); los demás centran su ícono y
+                    título en ese alto. */
+                .tf-alert-card.tf-ab-note { display: flex; flex-direction: column; min-height: 209px; }
+                .tf-alert-card.tf-ab-note > :first-child { flex: 1 0 auto; justify-content: center; }
+                .tf-ab-ok circle, .tf-ab-ok path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+                .tf-ab-ok circle { stroke-width: 1.2; }
+                .tf-ab-ok path   { stroke-width: 1.8; }
                 .tf-ab-ok-arc   { stroke-dasharray: 25 100; opacity: 0; transform-origin: 12px 12px; }
                 .tf-ab-ok-check { stroke-dasharray: 100; stroke-dashoffset: 0; transform-origin: 12px 12px; }
                 .tf-alert-card.tf-ab-in   { animation: tfAbShow .3s; }
@@ -6737,13 +6745,19 @@ class Templates extends Components {
 
         // El de éxito es un dibujo propio (aro, arco que lo recorre y palomita) para
         // trazarlos por separado como swal. Con otro `icon` queda el de Lucide.
-        const iconHtml = opts.anim === 'success' && opts.icon === presets.success.icon
+        // Va en un círculo un poco mayor que los demás iconos (w-16 contra w-14).
+        const isOk = opts.anim === 'success' && opts.icon === presets.success.icon;
+
+        const iconSize = isOk ? 'w-16 h-16' : 'w-14 h-14';
+
+        const iconHtml = isOk
             ? `<svg class="tf-ab-ok ${opts.iconColor}" viewBox="0 0 24 24" aria-hidden="true">
-                   <circle class="tf-ab-ok-ring" cx="12" cy="12" r="10"></circle>
-                   <circle class="tf-ab-ok-arc" cx="12" cy="12" r="10" pathLength="100"></circle>
-                   <path class="tf-ab-ok-check" d="m9 12 2 2 4-4" pathLength="100"></path>
+                   <circle class="tf-ab-ok-ring" cx="12" cy="12" r="11"></circle>
+                   <circle class="tf-ab-ok-arc" cx="12" cy="12" r="11" pathLength="100"></circle>
+                   <path class="tf-ab-ok-check" d="M6.8 12.6l3.4 3.4 7-7" pathLength="100"></path>
                </svg>`
             : `<i data-lucide="${opts.icon}" class="tf-ab-mark w-7 h-7 ${opts.iconColor}"></i>`;
+
 
         const escAttr = (str) => String(str == null ? '' : str).replace(/[&<>"']/g, c => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -6781,9 +6795,9 @@ class Templates extends Components {
         const $overlay = $(`
             <div id="${uid}" class="fixed inset-0 z-[10001] flex items-center justify-center">
                 <div class="absolute inset-0 bg-black/40 tf-ab-backdrop tf-ab-in" data-ab-backdrop></div>
-                <div class="tf-alert-card tf-ab-in relative z-10 ${opts.width} max-w-[88%] bg-white border border-gray-200 rounded-2xl shadow-2xl shadow-black/30 overflow-hidden">
+                <div class="tf-alert-card tf-ab-in ${opts.dual ? '' : 'tf-ab-note'} relative z-10 ${opts.width} max-w-[88%] bg-white border border-gray-200 rounded-2xl shadow-2xl shadow-black/30 overflow-hidden">
                     <div class="flex flex-col items-center text-center px-5 pt-5 ${isToast ? 'pb-5' : 'pb-4'}">
-                        <div class="tf-ab-icon tf-ab-icon-${opts.anim} w-14 h-14 rounded-full ${opts.iconBg} flex items-center justify-center mb-3.5">
+                        <div class="tf-ab-icon tf-ab-icon-${opts.anim} ${iconSize} rounded-full ${opts.iconBg} flex items-center justify-center mb-3.5">
                             ${iconHtml}
                         </div>
                         <p class="text-[14px] font-bold text-gray-800 leading-snug">${opts.title}</p>
@@ -6841,8 +6855,13 @@ class Templates extends Components {
         }
 
         // Auto-cierre opcional (estilo toast) para notificaciones no bloqueantes.
+        // Un éxito se queda al menos lo que el SweetAlert de éxito del framework
+        // (swal_success de complementos.js: 2 s); un timer mayor se respeta.
+        const SWAL_SUCCESS_MS = 2000;
+        const timer = type === 'success' ? Math.max(opts.timer, SWAL_SUCCESS_MS) : opts.timer;
+
         if (opts.timer > 0 && !opts.dual && !inputField) {
-            setTimeout(() => dismiss(true), opts.timer);
+            setTimeout(() => dismiss(true), timer);
         }
     }
 

@@ -338,6 +338,7 @@ function ordTicketHtml(t, opts = {}) {
                 ${credit ? `<div class="tk-bold">A crédito: ${money(t.credit)}</div>` : ''}
                 ${points ? `<div>Puntos al monedero: ${amount(money(t.points))}</div>` : ''}
                 ${stamps}
+                ${Number(t.saved) > 0.005 ? `<div class="tk-bold">Ahorraste: ${money(t.saved)}</div>` : ''}
             </div>
             <div class="tk-foot">
                 <p>${draft ? 'PRE-CUENTA · NO ES COMPROBANTE' : 'ESTE NO ES UN COMPROBANTE FISCAL'}</p>
@@ -932,10 +933,12 @@ class OrderDetail extends Templates {
         return Number(l.price || 0) * Number(l.quantity || 1) - Number(l.discount_amount || 0);
     }
 
+    // Con promoción (Ventas) dice cuál; si no, «Descuento».
     lineDiscount(l) {
-        const d = Number(l.discount_amount || 0);
+        const d    = Number(l.discount_amount || 0);
+        const what = l.promotion ? `Promoción «${esc(l.promotion)}»` : 'Descuento';
 
-        return d > 0 ? `<span class="block text-[11px] text-amber-600">Descuento −${money(d)}</span>` : '';
+        return d > 0 ? `<span class="block text-[11px] text-amber-600">${what} −${money(d)}</span>` : '';
     }
 
     // El importe de la linea, con su descuento. Sin dinero (limited) no se pinta.

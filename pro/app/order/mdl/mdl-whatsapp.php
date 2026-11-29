@@ -50,12 +50,16 @@ trait WhatsAppNotices {
             'turn' => [
                 'name' => 'Cierre de turno',
                 'when' => 'Sale al cerrar un turno (corte Z).',
+                // Las de alpha (ctrl-pedidos › notifyShiftClosed) con sus mismos nombres, y las que pro sabe de más.
                 'vars' => [
                     'folio' => 'Folio del turno', 'sucursal' => 'Sucursal', 'fecha' => 'Día', 'cajero' => 'Quién abrió',
                     'cerro' => 'Quién cerró', 'apertura' => 'Hora de apertura', 'cierre' => 'Hora de cierre',
-                    'fondo_inicial' => 'Fondo inicial', 'vendido' => 'Vendido', 'cobrado' => 'Cobrado',
+                    'fondo_inicial' => 'Inicio de caja', 'ventas' => 'Venta del turno', 'cobrado_turno' => 'Cobrado de pedidos del turno',
+                    'abonos_n' => 'Abonos a pedidos anteriores (cuántos)', 'abonos_ant' => 'Abonos a pedidos anteriores',
+                    'total_caja' => 'Total caja (todo lo cobrado)', 'metodos' => 'Métodos de pago (uno por renglón)',
+                    'efectivo' => 'Efectivo', 'tarjeta' => 'Tarjeta', 'transferencia' => 'Transferencia',
                     'esperado' => 'Esperado en caja', 'contado' => 'Contado', 'diferencia' => 'Cuadra, sobra o falta',
-                    'metodos' => 'Métodos de pago', 'pedidos' => 'Pedidos', 'ventas' => 'Ventas de mostrador',
+                    'pedidos' => 'Pedidos del turno', 'mostrador' => 'Ventas de mostrador',
                     'pagados' => 'Pagados', 'pendientes' => 'Pendientes', 'cotizaciones' => 'Cotizaciones', 'cancelados' => 'Cancelados'
                 ]
             ],
@@ -81,7 +85,9 @@ trait WhatsAppNotices {
         return [
             'order' => "🎂 *PEDIDO {folio}*\n📍 {sucursal}\n🖊️ Capturó: {capturo}\n\n📅 *{fecha_larga}*\n⏰ *{hora}*\n{entrega}\n👤 {cliente}\n📱 {telefono}\n\n{productos}\n\n📝 *Descripción:* {descripcion}\n\n💰 Total: {total}\n🏷️ Descuento: {descuento}\n💵 Anticipo: {anticipo} ({forma_pago})\n🧾 *Resta: {restante}*\n{estatus}",
 
-            'turn' => "*CIERRE DE TURNO {folio}*\n📍 {sucursal} · 📅 {fecha}\n👤 {cajero} · 🕒 {apertura} – {cierre}\n💼 Inicio de caja: \${fondo_inicial}\n\n*TOTALES*\n💰 Vendido: \${vendido}\n🛍️ Cobrado: \${cobrado}\n✅ *Esperado en caja: \${esperado}*\n💵 Contado: \${contado}\n⚖️ {diferencia}\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*PEDIDOS DEL TURNO*\n🧾 Pedidos: {pedidos}\n🛒 Ventas: {ventas}\n✔️ Pagados: {pagados}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Cancelados: {cancelados}",
+            // La de alpha (admin/ctrl-wa-config › defaultTemplates 'turno'), renglón por renglón. {metodos}
+            // pinta «💵 Efectivo: $X» como sus tres renglones fijos, más las formas que alpha no tenía (Mercado Pago).
+            'turn' => "*CIERRE DE TURNO*\n📍 {sucursal} · 📅 {fecha}\n👤 {cajero} · 🕒 {apertura} – {cierre}\n💼 Inicio de caja: \${fondo_inicial}\n\n*TOTALES*\n💰 Venta del turno: \${ventas}\n🛍️ Cobrado de pedidos: \${cobrado_turno}\n↩️ Abonos ant. ({abonos_n}): \${abonos_ant}\n✅ *Total caja: \${total_caja}*\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*PEDIDOS DEL TURNO*\n🧾 Pedidos: {pedidos}\n✔️ Pagados: {pagados}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Cancelados: {cancelados}",
 
             'day' => "*CIERRE DEL DÍA*\n📍 {sucursal}\n📅 {fecha}\n👤 Cerró: {cajero}\n\n*TOTALES*\n💰 Vendido: \${vendido}\n🏷️ Descuentos: \${descuento}\n🤝 Propinas: \${propina}\n↩️ Abonos de otros días: \${abonos}\n✅ *Cobrado: \${cobrado}*\n💵 Efectivo: \${efectivo}\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*CUENTAS*\n🧾 Pedidos: {pedidos}\n🛒 Ventas: {ventas}\n✔️ Pagadas: {pagadas}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Canceladas: {canceladas}\n🎟️ Ticket promedio: \${ticket_promedio}\n\n🔄 *Turnos:* {turnos}\n🗒️ {nota}"
         ];
@@ -106,10 +112,12 @@ trait WhatsAppNotices {
         if ($type === 'turn') {
             return [
                 'folio' => '993', 'sucursal' => $branch, 'fecha' => dmy($today), 'cajero' => 'Ana López', 'cerro' => 'Ana López',
-                'apertura' => '8:02 AM', 'cierre' => '4:15 PM', 'fondo_inicial' => '500.00', 'vendido' => '8,420.00',
-                'cobrado' => '7,180.00', 'esperado' => '4,750.00', 'contado' => '4,750.00', 'diferencia' => 'La caja cuadra.',
-                'metodos' => "💵 Efectivo (12): $4,250.00\n💳 Tarjeta (5): $2,130.00\n🏦 Transferencia (2): $800.00",
-                'pedidos' => '9', 'ventas' => '14', 'pagados' => '18', 'pendientes' => '5', 'cotizaciones' => '2', 'cancelados' => '0'
+                'apertura' => '08:02 AM', 'cierre' => '04:15 PM', 'fondo_inicial' => '500.00', 'ventas' => '8,420.00',
+                'cobrado_turno' => '5,980.00', 'abonos_n' => '2', 'abonos_ant' => '1,200.00', 'total_caja' => '7,180.00',
+                'metodos' => "💵 Efectivo: \$4,250.00\n💳 Tarjeta: \$2,130.00\n🏦 Transferencia: \$800.00",
+                'efectivo' => '4,250.00', 'tarjeta' => '2,130.00', 'transferencia' => '800.00',
+                'esperado' => '4,750.00', 'contado' => '4,750.00', 'diferencia' => 'La caja cuadra.',
+                'pedidos' => '25', 'mostrador' => '14', 'pagados' => '18', 'pendientes' => '5', 'cotizaciones' => '2', 'cancelados' => '-'
             ];
         }
 
@@ -352,7 +360,11 @@ trait WhatsAppNotices {
         return $photos;
     }
 
-    // Corte Z. Se lee el turno ya cerrado: cifras congeladas y quien cerro.
+    /*  Corte Z, con las cifras del aviso de alpha (ctrl-pedidos › notifyShiftClosed):
+        venta del turno, lo cobrado de sus pedidos, los abonos a pedidos de otros
+        turnos y el total en caja; pedidos = todo lo creado en el turno menos lo
+        cancelado (cotizaciones, pendientes y pagados). Ceros como «-», igual que
+        alpha. Se lee el turno ya cerrado: cifras congeladas y quien cerro. */
     protected function notifyTurn($turnId) {
         try {
             $turn = $this->qGetTurn($turnId, $this->branchId());
@@ -360,12 +372,15 @@ trait WhatsAppNotices {
 
             $methods   = $this->qTurnMethods($turnId);
             $counts    = $this->waStatusCounts($this->qTurnStatuses($turnId));
+            $own       = $this->qShiftSales($turnId);
+            $prev      = $this->qShiftPrevSales($turnId, $turn['closed_at'] ?: date('Y-m-d H:i:s'));
             $collected = 0;
 
             foreach ($methods as $method) $collected += (float) $method['amount'];
 
             $difference = round((float) $turn['counted_cash'] - (float) $turn['expected_cash'], 2);
             $folio      = (string) $turn['folio'] !== '' ? (string) $turn['folio'] : (string) $turnId;
+            $byKind     = $this->waMethodKinds($methods);
 
             $vars = [
                 'folio'         => $folio,
@@ -376,18 +391,27 @@ trait WhatsAppNotices {
                 'apertura'      => $this->waClock($turn['opened_at']),
                 'cierre'        => $this->waClock($turn['closed_at']),
                 'fondo_inicial' => $this->waAmount($turn['opening_cash']),
-                'vendido'       => $this->waAmount($turn['total_sales']),
-                'cobrado'       => $this->waAmount($collected),
+                'ventas'        => $this->waAmount($turn['total_sales']),
+                'cobrado_turno' => $this->waAmount(array_sum(array_column($own, 'paid'))),
+                'abonos_n'      => $this->waCount(count($prev)),
+                'abonos_ant'    => $this->waAmount(array_sum(array_column($prev, 'paid'))),
+                'total_caja'    => $this->waAmount($collected),
+                'metodos'       => $this->waTurnMethodLines($methods),
+                'efectivo'      => $this->waAmount($byKind['cash']),
+                'tarjeta'       => $this->waAmount($byKind['card']),
+                'transferencia' => $this->waAmount($byKind['transfer']),
                 'esperado'      => $this->waAmount($turn['expected_cash']),
                 'contado'       => $this->waAmount($turn['counted_cash']),
                 'diferencia'    => $this->waDifference($difference),
-                'metodos'       => $this->waMethodLines($methods),
-                'pedidos'       => (string) (int) $turn['orders_count'],
-                'ventas'        => (int) $turn['sales_count'] > 0 ? (string) (int) $turn['sales_count'] : '',
-                'pagados'       => (string) $counts[3],
-                'pendientes'    => (string) $counts[2],
-                'cotizaciones'  => (string) $counts[1],
-                'cancelados'    => (string) $counts[4]
+                'pedidos'       => $this->waCount($counts[1] + $counts[2] + $counts[3]),
+                'mostrador'     => (int) $turn['sales_count'] > 0 ? (string) (int) $turn['sales_count'] : '',
+                'pagados'       => $this->waCount($counts[3]),
+                'pendientes'    => $this->waCount($counts[2]),
+                'cotizaciones'  => $this->waCount($counts[1]),
+                'cancelados'    => $this->waCount($counts[4]),
+                // Las de antes, por si una plantilla guardada todavía las usa.
+                'vendido'       => $this->waAmount($turn['total_sales']),
+                'cobrado'       => $this->waAmount($collected)
             ];
 
             return $this->waSend('turn', $vars, 'Turno ' . $folio);
@@ -475,10 +499,16 @@ trait WhatsAppNotices {
         return abs($value) < 0.005 ? '-' : number_format($value, 2);
     }
 
+    // «08:02 AM», como alpha (date('h:i A')).
     private function waClock($datetime) {
         $time = $datetime ? strtotime((string) $datetime) : false;
 
-        return $time ? date('g:i A', $time) : '';
+        return $time ? date('h:i A', $time) : '';
+    }
+
+    // Conteos: cero = "-", como alpha.
+    private function waCount($value) {
+        return (int) $value === 0 ? '-' : (string) (int) $value;
     }
 
     private function waDifference($difference) {
@@ -526,13 +556,70 @@ trait WhatsAppNotices {
             if (abs($amount) < 0.005) continue;
 
             $name = $this->waOneLine($method['name']);
-            $low  = mb_strtolower($name, 'UTF-8');
-            $icon = (int) $method['is_cash'] === 1 ? '💵' : (strpos($low, 'tarjeta') !== false ? '💳' : (strpos($low, 'transfer') !== false ? '🏦' : '🔹'));
 
-            $lines[] = $icon . ' ' . $name . ' (' . (int) $method['payments'] . '): ' . money($amount);
+            $lines[] = $this->waMethodIcon($method) . ' ' . $name . ' (' . (int) $method['payments'] . '): ' . money($amount);
         }
 
         return implode("\n", $lines);
+    }
+
+    /*  {metodos} del cierre de turno, como los renglones fijos de alpha
+        («💵 Efectivo: $4,250.00», cero = «$-»): todas las formas dadas de alta en
+        la sucursal, en su orden, y después las cobradas que no están en la lista. */
+    private function waTurnMethodLines(array $methods) {
+        $paid = [];
+
+        foreach ($methods as $method) {
+            $key = $method['id'] === null ? 'none' : (int) $method['id'];
+
+            if (!isset($paid[$key])) $paid[$key] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'] ?? '', 'amount' => 0];
+
+            $paid[$key]['amount'] += (float) $method['amount'];
+        }
+
+        $list = [];
+
+        foreach ($this->qPaymentMethods($this->branchId()) as $method) {
+            $id = (int) $method['id'];
+
+            $list[] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'], 'amount' => $paid[$id]['amount'] ?? 0];
+
+            unset($paid[$id]);
+        }
+
+        $lines = [];
+
+        foreach (array_merge($list, array_values($paid)) as $method) {
+            $lines[] = $this->waMethodIcon($method) . ' ' . $this->waOneLine($method['name']) . ': $' . $this->waAmount($method['amount']);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    // {efectivo}, {tarjeta} y {transferencia} de alpha: lo cobrado en cada tipo de forma de pago.
+    private function waMethodKinds(array $methods) {
+        $kinds = ['cash' => 0, 'card' => 0, 'transfer' => 0];
+
+        foreach ($methods as $method) {
+            $icon = $this->waMethodIcon($method);
+            $kind = ['💵' => 'cash', '💳' => 'card', '🏦' => 'transfer'][$icon] ?? '';
+
+            if ($kind !== '') $kinds[$kind] += (float) $method['amount'];
+        }
+
+        return $kinds;
+    }
+
+    // 💵 efectivo, 💳 tarjeta, 🏦 transferencia (por código o por nombre) y 🔹 lo demás.
+    private function waMethodIcon(array $method) {
+        $code = strtoupper(trim((string) ($method['code'] ?? '')));
+        $low  = mb_strtolower((string) $method['name'], 'UTF-8');
+
+        if ((int) $method['is_cash'] === 1 || $code === 'CASH')                return '💵';
+        if ($code === 'CARD' || strpos($low, 'tarjeta') !== false)              return '💳';
+        if ($code === 'TRANSFER' || strpos($low, 'transfer') !== false)         return '🏦';
+
+        return '🔹';
     }
 
     // Un metodo = su nombre. Varios = «Efectivo $500.00 · Tarjeta $300.00».

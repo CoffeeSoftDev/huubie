@@ -1,5 +1,5 @@
 let api = 'ctrl/ctrl-catalogo.php';
-let app, products, categories, subcategories, modifierGroups, modifiers, bundles, paymentMethods, discounts;
+let app, products, categories, subcategories, modifierGroups, modifiers, bundles, paymentMethods, discounts, promotions;
 let dataInit = {};
 
 const CATALOGO_TAB_KEY = 'catalogo:tab:v1';
@@ -18,6 +18,7 @@ $(async () => {
     if (typeof Bundles === 'function')        bundles        = new Bundles('ctrl/ctrl-paquetes.php', 'root');
     if (typeof PaymentMethods === 'function') paymentMethods = new PaymentMethods('ctrl/ctrl-metodos-pago.php', 'root');
     if (typeof Discounts === 'function')      discounts      = new Discounts('ctrl/ctrl-descuentos.php', 'root');
+    if (typeof Promotions === 'function')     promotions     = new Promotions('ctrl/ctrl-promociones.php', 'root');
 
     app = new App(api, 'root');
     app.render();
@@ -76,7 +77,8 @@ class App extends Templates {
             { id: 'modifiers',      tab: 'Modificadores',           icon: 'sliders-horizontal', obj: () => modifiers },
             { id: 'bundles',        tab: 'Paquetes',                icon: 'gift',               obj: () => bundles },
             { id: 'paymentMethods', tab: 'Métodos de pago',         icon: 'credit-card',        obj: () => paymentMethods },
-            { id: 'discounts',      tab: 'Descuentos',              icon: 'badge-percent',      obj: () => discounts }
+            { id: 'discounts',      tab: 'Descuentos',              icon: 'badge-percent',      obj: () => discounts },
+            { id: 'promotions',     tab: 'Promociones',             icon: 'ticket-percent',     obj: () => promotions }
         ];
     }
 

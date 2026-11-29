@@ -6,6 +6,7 @@ require_once __DIR__ . '/core-order.php';
 require_once __DIR__ . '/../mdl/mdl-credito.php';
 require_once __DIR__ . '/../mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../mdl/mdl-ticket.php';
+require_once __DIR__ . '/../mdl/mdl-promociones.php';
 
 // Opcional: el aviso de «premio listo» por WhatsApp (Lealtad). Sin el archivo, Vender cobra igual y no avisa.
 if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ . '/../mdl/mdl-lealtad-whatsapp.php';
@@ -64,6 +65,13 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
       - Inventario: al guardarse, sale del almacén por defecto de la sucursal lo
         que lleva inventario (core::invSaleOut, trait InventarioVenta). Si eso
         falla, la venta queda igual y el error va al log.
+      - Promociones (trait PromoEngine, mdl-promociones.php): se calculan aquí
+        con las de hoy, aunque la pantalla ya las haya pintado. La de renglón
+        va en detail_sale (discount_amount + promotion_id, sin motivo); la «por
+        monto» es el descuento de la venta (sale.promotion_id, nota «Promoción …»)
+        y no se junta con el descuento manual, la tarjeta que descuenta ni el
+        premio. Si la pantalla mandó otras promos (llega `promos`), responde
+        409 con las de hoy. Los límites de uso se revisan con las promos apartadas.
       - Se valida todo ANTES de la primera escritura: transaction() solo deshace
         si algo lanza una excepcion. */
 class ctrl extends core {
@@ -71,6 +79,7 @@ class ctrl extends core {
     use CreditLedger;
     use LoyaltyCards;
     use TicketLink;
+    use PromoEngine;
 
     const SALES        = 'pos-ventas';
     const SALE_TYPE    = 3;
@@ -158,6 +167,8 @@ class ctrl extends core {
                     'name'        => $p['name'],
                     'price'       => (float) $p['price'],
                     'category_id' => $categories[$key]['id'],
+                    // La categoría del producto tal cual (category_id es la del grupo por nombre): la comparan las promociones.
+                    'category_own' => (int) $p['category_id'],
                     'category'    => $category,
                     'image'       => $p['image'],
                     'sku'         => $p['sku'],
@@ -179,10 +190,33 @@ class ctrl extends core {
                 'wallet_method' => $purse ? ['id' => (int) $purse['id'], 'name' => $purse['name'], 'code' => $purse['code'], 'is_cash' => 0] : null,
                 'reasons'       => $this->qDiscountReasons($this->companyId()),
                 'can_authorize' => $this->needSales(self::AUTH_DISCOUNT) === null,
+                'promotions'    => $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d')),
+                'clock'         => $this->promoClock(),
                 'turn'          => $this->turnBrief(),
                 'day'           => $this->dayBrief()
             ];
         }, 'No se pudo abrir la venta.');
+    }
+
+    // -- Cupón --
+
+    // Revisa una clave de cupón: la promo si hoy vale en esta sucursal (el día y la hora los revisa la pantalla).
+    public function checkCoupon() {
+        $fail = $this->needSales('create') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $code = $this->couponCode($this->post('code'));
+
+        if ($code === '') return $this->fail(422, 'Escribe la clave del cupón.');
+
+        return $this->attempt(function () use ($code) {
+            $promo = $this->qCouponPromotion($this->companyId(), $this->branchId(), date('Y-m-d'), $code);
+
+            if (!$promo)             return $this->fail(404, "No hay un cupón «{$code}» vigente en esta sucursal.");
+            if ($promo['exhausted']) return $this->fail(409, "El cupón «{$code}» ya se usó las {$promo['max_uses']} veces que permite.");
+
+            return ['status' => 200, 'promotion' => $promo, 'clock' => $this->promoClock()];
+        }, 'No se pudo revisar el cupón.');
     }
 
     // -- Cliente nuevo --
@@ -288,6 +322,11 @@ class ctrl extends core {
             $lines = $this->resolveLines($in['lines']);
             if (isset($lines['status'])) return $lines;
 
+            // Promociones de renglón: las de hoy, con la hora del cobro.
+            $promos = $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d'));
+            $ctx    = $this->saleContext($promos, $in['customer_id']);
+            $lines  = $this->withPromos($lines, $promos, $ctx);
+
             $subtotal = $this->linesTotal($lines);
             $total    = $subtotal;
             $applied  = null;
@@ -295,7 +334,7 @@ class ctrl extends core {
             $discount = $this->discountInput();
             if (isset($discount['status'])) return $discount;
 
-            $cardOff = $card ? ($redeem ? $this->rewardDiscount($subtotal, $card) : $this->cardDiscount($subtotal, $card)) : null;
+            $cardOff = $card ? ($redeem ? $this->rewardDiscount($subtotal, $card) : $this->cardDiscount($subtotal, $card, $this->promoCardBase($lines))) : null;
 
             if ($cardOff && $discount !== null) {
                 return $this->fail(422, $redeem
@@ -314,6 +353,22 @@ class ctrl extends core {
                 $applied = $cardOff;
                 $total   = $cardOff['total'];
             }
+
+            // Por monto: solo sin descuento manual, sin tarjeta que descuenta y sin premio.
+            $orderPromo = null;
+            $cardTakes  = $card && ($redeem || (float) $card['discount_percent'] > 0);
+
+            if ($discount === null && !$cardTakes) {
+                $orderPromo = $this->promoOrderBest($promos, $subtotal, $ctx);
+
+                if ($orderPromo) {
+                    $applied = $this->orderPromoDiscount($subtotal, $orderPromo);
+                    $total   = $applied['total'];
+                }
+            }
+
+            $changed = $this->promoMismatch($lines, $orderPromo, $promos, $ctx);
+            if ($changed) return $changed;
 
             $due = round($total + $in['tip'], 2);
 
@@ -361,7 +416,8 @@ class ctrl extends core {
             $sale = [
                 'in' => $in, 'lines' => $lines, 'subtotal' => $subtotal, 'total' => $total, 'due' => $due,
                 'applied' => $applied, 'rows' => $rows, 'credit' => $credit, 'wallet' => $wallet,
-                'card' => $card, 'points' => $points, 'stamps' => $stamps, 'reward' => $redeem ? $cardOff : null
+                'card' => $card, 'points' => $points, 'stamps' => $stamps, 'reward' => $redeem ? $cardOff : null,
+                'promos' => $promos, 'order_promo' => $orderPromo
             ];
 
             $done = $this->transaction(function () use ($sale, $change) {
@@ -369,6 +425,25 @@ class ctrl extends core {
 
                 if (!$turn) {
                     return ['status' => 423, 'title' => 'Sin turno abierto', 'message' => 'El turno se cerró mientras cobrabas. Abre uno nuevo e intenta otra vez.'];
+                }
+
+                // Promos con límite de usos: apartadas antes que tarjeta y cliente (siempre el mismo orden de bloqueos).
+                $limited = $this->limitedPromos($sale);
+
+                if ($limited) {
+                    $this->qLockPromotions(array_keys($limited));
+
+                    $fail = $this->promoLimitFail($limited, $sale['promos'], $sale['in']['customer_id']);
+
+                    if ($fail) {
+                        $fresh = $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d'));
+
+                        return $fail + [
+                            'promotions'    => $fresh,
+                            'clock'         => $this->promoClock(),
+                            'promo_blocked' => $fail['promo_blocked'] ?? []
+                        ];
+                    }
                 }
 
                 // Con sellos o premio, la tarjeta queda apartada; el premio se revisa otra vez ya apartada (nada se ha escrito).
@@ -446,7 +521,7 @@ class ctrl extends core {
             'values' => [
                 'branch_id', 'customer_id', 'user_id', 'turn_id', 'sale_type_id', 'sale_status_id', 'delivery_method', 'delivery_status',
                 'note', 'subtotal', 'discount_amount', 'discount_percent', 'discount_reason_id', 'discount_note', 'discount_user_id',
-                'tip_amount', 'total', 'card_id', 'active'
+                'promotion_id', 'tip_amount', 'total', 'card_id', 'active'
             ],
             'data' => [
                 $this->branchId(), $in['customer_id'], $userId, $turnId, self::SALE_TYPE, $credit > 0 ? self::PENDING : self::PAID, 0, 1,
@@ -455,7 +530,9 @@ class ctrl extends core {
                 $applied ? $applied['percent'] : 0,
                 $applied ? $applied['reason_id'] : null,
                 $applied ? $applied['note'] : null,
-                $applied ? $userId : null,
+                // La promo por monto la pone el sistema: nadie la autorizó.
+                $applied && empty($applied['promotion_id']) ? $userId : null,
+                $applied['promotion_id'] ?? null,
                 $in['tip'], $sale['total'],
                 $sale['card'] ? (int) $sale['card']['id'] : null,
                 1
@@ -468,23 +545,30 @@ class ctrl extends core {
 
         $this->must($this->qUpdateOrder(['values' => ['folio'], 'where' => ['id'], 'data' => [(string) $id, $id]]), 'addSale folio');
 
-        $cuts = [];
+        $cuts   = [];
+        $promos = [];
 
         foreach ($sale['lines'] as $line) {
-            $off = $line['discount'];
+            // Un renglón lleva descuento manual O promoción, nunca los dos (withPromos).
+            $off   = $line['discount'];
+            $promo = $line['promo'];
+            $cut   = $off ?: $promo;
 
             $this->must($this->qCreateLine([
-                'values' => ['sale_id', 'product_id', 'name', 'price', 'quantity', 'details', 'discount_amount', 'discount_percent', 'discount_reason_id', 'active'],
+                'values' => ['sale_id', 'product_id', 'name', 'price', 'quantity', 'details', 'discount_amount', 'discount_percent', 'discount_reason_id', 'promotion_id', 'active'],
                 'data'   => [
                     $id, $line['product_id'], $line['name'], $line['price'], $line['quantity'], $line['details'],
-                    $off ? $off['amount'] : 0,
-                    $off ? $off['percent'] : 0,
+                    $cut ? $cut['amount'] : 0,
+                    $cut ? $cut['percent'] : 0,
                     $off ? $off['reason_id'] : null,
+                    $promo ? $promo['promotion_id'] : null,
                     1
                 ]
             ]), 'addSale line');
 
             if ($off) $cuts[] = $line['name'] . ' −' . money($off['amount']) . ' (' . $off['percent'] . ' %) · Motivo: ' . $off['reason'];
+
+            if ($promo && $promo['amount'] > 0) $promos[$promo['name']][] = $line['name'] . ' −' . money($promo['amount']);
         }
 
         $this->savePayments($id, $turnId, $sale['rows']);
@@ -508,7 +592,12 @@ class ctrl extends core {
         $this->log($id, 'event', $title, 'Venta de mostrador — total ' . money($sale['total']) . $tip . ', ' . $this->productsText(count($sale['lines'])) . '.');
 
         if ($cuts)    $this->log($id, 'discount', 'Descuento por producto', implode('; ', $cuts) . '.');
-        if ($applied) $this->log($id, 'discount', 'Descuento', $applied['text'] . ' Total: ' . money($sale['total']) . '.');
+
+        foreach ($promos as $name => $items) {
+            $this->log($id, 'discount', 'Promoción', "«{$name}»: " . implode('; ', $items) . '.');
+        }
+
+        if ($applied) $this->log($id, 'discount', empty($applied['promotion_id']) ? 'Descuento' : 'Promoción', $applied['text'] . ' Total: ' . money($sale['total']) . '.');
         if ($sale['rows']) $this->log($id, 'payment', 'Venta', $this->paymentsText($sale['rows']));
 
         if ($credit > 0) {
@@ -558,18 +647,20 @@ class ctrl extends core {
             'date'     => date('Y-m-d H:i:s'),
             'user'     => $this->userName(),
             'customer' => $sale['in']['customer'] !== '' ? $sale['in']['customer'] : 'Público en general',
-            // amount ya va neto del descuento del renglon.
+            // amount ya va neto del descuento del renglon (manual o promoción).
             'lines'    => array_map(fn ($l) => [
                 'name'     => $l['name'],
                 'quantity' => $l['quantity'],
                 'price'    => $l['price'],
                 'details'  => (string) $l['details'],
-                'discount' => $l['discount'] ? $l['discount']['amount'] : 0,
-                'reason'   => $l['discount'] ? $l['discount']['reason'] : '',
-                'amount'   => round($l['price'] * $l['quantity'] - ($l['discount'] ? $l['discount']['amount'] : 0), 2)
+                'discount' => $this->lineCut($l),
+                'reason'   => $l['discount'] ? $l['discount']['reason'] : ($this->lineCut($l) > 0 ? $l['promo']['name'] : ''),
+                'amount'   => round($l['price'] * $l['quantity'] - $this->lineCut($l), 2)
             ], $sale['lines']),
             'subtotal' => $sale['subtotal'],
             'discount' => $applied ? ['amount' => $applied['amount'], 'reason' => $applied['reason']] : null,
+            // «Ahorraste»: descuentos y promociones de renglón más el de la venta.
+            'saved'    => round(array_sum(array_map(fn ($l) => $this->lineCut($l), $sale['lines'])) + ($applied ? $applied['amount'] : 0), 2),
             'tip'      => $sale['in']['tip'],
             'total'    => $sale['total'],
             'charged'  => round($sale['due'] - $sale['credit'], 2),
@@ -646,11 +737,14 @@ class ctrl extends core {
                 if (!$product) return $this->fail(422, "{$pos}: ese producto ya no está en el catálogo.");
 
                 $line = [
-                    'product_id' => (int) $product['id'],
-                    'name'       => $product['name'],
-                    'price'      => round((float) $product['price'], 2),
-                    'quantity'   => $quantity,
-                    'details'    => $details
+                    'product_id'  => (int) $product['id'],
+                    'category_id' => (int) $product['category_id'],
+                    'name'        => $product['name'],
+                    'price'       => round((float) $product['price'], 2),
+                    'quantity'    => $quantity,
+                    'details'     => $details,
+                    // «Quitar promoción» en la pantalla: este renglón no entra a ninguna.
+                    'promo_off'   => !empty($item['promo_off'])
                 ];
             } else {
                 $name  = $this->cleanText(isset($item['name']) ? $item['name'] : '');
@@ -660,10 +754,11 @@ class ctrl extends core {
                 if ($this->tooLong($name, 150))         return $this->fail(422, "{$pos}: el nombre admite hasta 150 caracteres.");
                 if ($price === null || $price > 999999) return $this->fail(422, "{$pos}: escribe un precio válido.");
 
-                $line = ['product_id' => null, 'name' => $name, 'price' => $price, 'quantity' => $quantity, 'details' => $details];
+                $line = ['product_id' => null, 'category_id' => 0, 'name' => $name, 'price' => $price, 'quantity' => $quantity, 'details' => $details, 'promo_off' => true];
             }
 
             $line['discount'] = null;
+            $line['promo']    = null;
 
             if (isset($item['discount']) && $item['discount'] !== '' && $item['discount'] !== null) {
                 if ($reasons === null) $reasons = $this->qDiscountReasons($this->companyId());
@@ -845,15 +940,19 @@ class ctrl extends core {
         return $card;
     }
 
-    // El descuento que trae el tipo de la tarjeta, con la forma de discountCheck. null = no descuenta.
-    private function cardDiscount($subtotal, array $card) {
-        $amount = round($subtotal * (float) $card['discount_percent'] / 100, 2);
+    /*  El descuento que trae el tipo de la tarjeta, con la forma de discountCheck. null = no descuenta.
+        $base: sobre cuánto se calcula. Sin promociones es el subtotal; con una que no
+        se acumula, el subtotal sin sus renglones (promoCardBase). */
+    private function cardDiscount($subtotal, array $card, $base = null) {
+        $base   = $base === null ? $subtotal : $base;
+        $amount = round($base * (float) $card['discount_percent'] / 100, 2);
 
         if ($amount <= 0) return null;
 
         $percent = $subtotal > 0 ? round($amount / $subtotal * 100, 2) : 0;
         $label   = 'Tarjeta ' . $card['type'];
         $note    = $label . ' · ' . $card['number'];
+        $over    = $base + 0.005 < $subtotal ? ' sobre ' . money($base) . ' (sin los productos en promoción)' : '';
 
         return [
             'reason_id' => null,
@@ -862,8 +961,149 @@ class ctrl extends core {
             'percent'   => $percent,
             'note'      => $note,
             'total'     => round($subtotal - $amount, 2),
-            'text'      => 'Descuento de ' . money($amount) . ' (' . $percent . ' %) · ' . $note . '.'
+            'text'      => 'Descuento de ' . money($amount) . ' (' . $percent . ' %)' . $over . ' · ' . $note . '.'
         ];
+    }
+
+    // -- Promociones --
+
+    // Lo que necesita promoLive con la hora del cobro: cupón escrito, si hay cliente y lo que ese cliente ya agotó.
+    private function saleContext(array $promos, $customerId) {
+        $coupon = $this->couponCode($this->post('coupon'));
+
+        return $this->promoNow() + [
+            'codes'    => $coupon !== '' ? [$coupon] : [],
+            'customer' => (bool) $customerId,
+            'blocked'  => $this->customerBlocked($promos, $customerId)
+        ];
+    }
+
+    // Promos con límite por cliente que ese cliente ya usó todas las veces. [] sin cliente.
+    private function customerBlocked(array $promos, $customerId) {
+        if (!$customerId) return [];
+
+        $limited = array_values(array_filter($promos, fn ($p) => $p['max_per_customer'] !== null));
+
+        if (!$limited) return [];
+
+        $mine    = $this->qPromotionUses(array_map(fn ($p) => $p['id'], $limited), $customerId);
+        $blocked = [];
+
+        foreach ($limited as $p) {
+            if (($mine[$p['id']] ?? 0) >= $p['max_per_customer']) $blocked[] = $p['id'];
+        }
+
+        return $blocked;
+    }
+
+    // Cada renglón con su promo (o null). Con descuento manual, línea libre o «Quitar promoción» no entra.
+    private function withPromos(array $lines, array $promos, array $ctx) {
+        if (!$promos) return $lines;
+
+        $rows = array_map(fn ($l) => [
+            'product_id'  => $l['product_id'],
+            'category_id' => $l['category_id'],
+            'price'       => $l['price'],
+            'quantity'    => $l['quantity'],
+            'blocked'     => $l['product_id'] === null || $l['discount'] !== null || $l['promo_off']
+        ], $lines);
+
+        $applied = $this->promoApplyLines($promos, $rows, $ctx);
+
+        foreach ($lines as $i => $line) $lines[$i]['promo'] = $applied[$i] ?? null;
+
+        return $lines;
+    }
+
+    // La promo por monto con la forma de discountCheck: es el descuento de la venta.
+    private function orderPromoDiscount($subtotal, array $promo) {
+        $note = 'Promoción ' . $promo['name'];
+
+        return [
+            'reason_id'    => null,
+            'reason'       => $promo['name'],
+            'amount'       => $promo['amount'],
+            'percent'      => $promo['percent'],
+            'note'         => mb_substr($note, 0, 255, 'UTF-8'),
+            'total'        => round($subtotal - $promo['amount'], 2),
+            'text'         => 'Descuento de ' . money($promo['amount']) . ' (' . $promo['percent'] . ' %) · ' . $note . '.',
+            'promotion_id' => $promo['promotion_id']
+        ];
+    }
+
+    /*  ¿La pantalla calculó lo mismo? Llega `promos` = {lines: {i: id}, order: id|null}.
+        Si no coincide, 409 con las promociones de hoy para que la pantalla se refresque.
+        null = coincide. */
+    private function promoMismatch(array $lines, $orderPromo, array $promos, array $ctx) {
+        $mine = ['lines' => [], 'order' => $orderPromo ? (int) $orderPromo['promotion_id'] : 0];
+
+        foreach ($lines as $i => $line) {
+            if ($line['promo']) $mine['lines'][(int) $i] = (int) $line['promo']['promotion_id'];
+        }
+
+        $sent  = $this->postedJson('promos') ?: [];
+        $theirs = ['lines' => [], 'order' => isset($sent['order']) ? (int) $sent['order'] : 0];
+
+        foreach ((array) ($sent['lines'] ?? []) as $i => $id) $theirs['lines'][(int) $i] = (int) $id;
+
+        ksort($mine['lines']);
+        ksort($theirs['lines']);
+
+        if ($mine === $theirs) return null;
+
+        return [
+            'status'        => 409,
+            'promo_code'    => 'promo_changed',
+            'title'         => 'Las promociones cambiaron',
+            'message'       => 'Mientras armabas la venta cambió alguna promoción (empezó, terminó o se editó). Ya se actualizó el ticket: revisa el total y cobra otra vez.',
+            'promotions'    => $promos,
+            'clock'         => $this->promoClock(),
+            'promo_blocked' => $ctx['blocked']
+        ];
+    }
+
+    // Las promos que usa la venta y tienen algún límite de usos: [id => nombre].
+    private function limitedPromos(array $sale) {
+        $byId = [];
+
+        foreach ($sale['promos'] as $p) {
+            if ($p['max_uses'] !== null || $p['max_per_customer'] !== null) $byId[$p['id']] = $p['name'];
+        }
+
+        $used = [];
+
+        foreach ($sale['lines'] as $line) {
+            $id = $line['promo'] ? (int) $line['promo']['promotion_id'] : 0;
+
+            if ($id && isset($byId[$id])) $used[$id] = $byId[$id];
+        }
+
+        $order = $sale['order_promo'] ? (int) $sale['order_promo']['promotion_id'] : 0;
+
+        if ($order && isset($byId[$order])) $used[$order] = $byId[$order];
+
+        return $used;
+    }
+
+    // La hora del servidor para la pantalla (PromoEngine.clock): milisegundos y minutos al este de UTC.
+    private function promoClock() {
+        return ['epoch' => (int) round(microtime(true) * 1000), 'offset' => intdiv((int) date('Z'), 60)];
+    }
+
+    // 'buen fin' -> 'BUEN_FIN': la misma forma con que Catálogo guarda la clave (core::code).
+    private function couponCode($raw) {
+        $value = mb_strtoupper(trim((string) $raw), 'UTF-8');
+        $value = strtr($value, ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N']);
+        $value = preg_replace('/\s+/', '_', $value);
+
+        return (string) preg_replace('/[^A-Z0-9_]/', '', $value);
+    }
+
+    // Lo que baja el renglón: su descuento manual o su promoción.
+    private function lineCut(array $line) {
+        if ($line['discount']) return $line['discount']['amount'];
+
+        return !empty($line['promo']) ? $line['promo']['amount'] : 0;
     }
 
     // Lo que hizo la tarjeta en la venta, para la bitacora.
@@ -1118,9 +1358,9 @@ class ctrl extends core {
     private function linesTotal(array $lines) {
         $total = 0;
 
-        // Neto: el descuento de cada renglon ya va restado.
+        // Neto: el descuento o la promoción de cada renglon ya va restado.
         foreach ($lines as $line) {
-            $total += $line['price'] * $line['quantity'] - ($line['discount'] ? $line['discount']['amount'] : 0);
+            $total += $line['price'] * $line['quantity'] - $this->lineCut($line);
         }
 
         return round($total, 2);

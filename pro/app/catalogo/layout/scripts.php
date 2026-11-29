@@ -1,12 +1,17 @@
     <script src="../../assets/plugins/jquery/jquery-3.7.0.min.js"></script>
     <script src="../../assets/plugins/bootstrap-5/js/bootstrap.bundle.min.js"></script>
     <script src="../../assets/plugins/select2/bootstrap/select2.min.js"></script>
+    <!-- Rango de fechas de Promociones › Resultados: dataPicker() de plugins.js necesita moment y daterangepicker. -->
+    <script src="../../assets/plugins/daterangepicker/moment.min.js"></script>
+    <script src="../../assets/plugins/daterangepicker/daterangepicker.js"></script>
     <script src="../../assets/plugins/bootbox.min.js"></script>
     <script src="../../assets/plugins/sweetalert2/sweetalert2.all.min.js"></script>
     <script src="../../assets/plugins/datatables/datatables.min.js"></script>
     <script src="../../assets/plugins/datatables/dataTables.responsive.min.js"></script>
     <script src="../../assets/plugins/datatables/1.13.6/js/dataTables.bootstrap5.min.js"></script>
     <script src="../../assets/plugins/lucide/lucide.min.js"></script>
+    <!-- Arrastrar para ordenar los métodos de pago (la misma versión que developer). -->
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 
     <!-- CoffeeSoft: el framework, y alert()/send_ajax() de complementos.js -->
     <script src="<?= $asset('assets/js/coffeeSoft.js') ?>"></script>
@@ -20,6 +25,8 @@
     <!-- Pestañas y modal de CostSys: cuelgan sus metodos de Templates. Van antes del modulo. -->
     <script src="<?= $asset('assets/components/cs-tabs.js') ?>"></script>
     <script src="<?= $asset('assets/components/cs-modal.js') ?>"></script>
+    <!-- La misma cuenta de promociones que Vender: el ticket de ejemplo de Promociones la usa. -->
+    <script src="<?= $asset('assets/components/promo-engine.js') ?>"></script>
 
     <?php
     /*  Una clase por pestaña y al final la pagina, que las instancia. Una
@@ -30,7 +37,7 @@
     };
 
     // foto-producto: el campo y la vista previa de la foto (los usa también el Catálogo de insumos).
-    $tabs = ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'descuentos', $script];
+    $tabs = ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'descuentos', 'promociones', $script];
 
     foreach ($tabs as $name):
         $src = $local($name);

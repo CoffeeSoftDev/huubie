@@ -107,6 +107,54 @@ a.cp-btn-icon--ok:hover {
     color: #3F5C0F;
 }
 
+/* -- Orden manual (primera columna de Métodos de pago) --
+   La agarradera (seis puntos) va antes del distintivo del método. Se
+   arrastra la fila tomándola de ahí (PaymentMethods.bindSort, SortableJS).
+   Las plantillas llevan un hueco del mismo ancho. */
+.cp-orden-hueco {
+    flex: 0 0 26px;
+}
+
+.cp-orden-grip {
+    flex: 0 0 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    color: #94A3B8;
+    cursor: grab;
+    touch-action: none;
+    transition: .15s;
+}
+
+.cp-orden-grip svg {
+    width: 16px;
+    height: 16px;
+    pointer-events: none;
+}
+
+.cp-orden-grip:hover {
+    background: #F1F5F9;
+    color: rgb(var(--brand-600, 192 90 64));
+}
+
+.cp-orden-grip:active {
+    cursor: grabbing;
+}
+
+/* La fila que se arrastra deja su hueco marcado con el color de la marca. */
+#tbPaymentMethods tr.cp-orden-fantasma > td {
+    background: rgb(var(--brand-600, 192 90 64) / .08) !important;
+}
+
+/* Mientras se guarda el orden la tabla no se toca. */
+#tbPaymentMethods.cp-orden-guardando {
+    opacity: .6;
+    pointer-events: none;
+}
+
 /* «Hacer propio»: el mismo botón con texto. */
 a.cp-btn-icon--text {
     width: auto;
@@ -314,6 +362,13 @@ body:not(.dark-mode) #tabbarCatalogo .cs-tabs-panels table .cp-foto {
 
 #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia > i {
     display: none;
+}
+
+/* Sin foto pero su categoría tiene ícono elegido: ese ícono, en el color de
+   la marca (como el distintivo «Ícono elegido» de Categorías). */
+#tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia.cp-foto-cat {
+    background-image: none;
+    color: rgb(var(--brand-600, 192 90 64));
 }
 
 #tabbarCatalogo .cs-tabs-panels table .cp-chip {
@@ -584,60 +639,158 @@ button.cp-pm-color.is-active {
     }
 }
 
-/* -- Producto en dos columnas (Products.layoutColumns) --
-   Izquierda: foto, datos, descripción y dónde se vende. Derecha: un panel con
-   precio e inventario. Debajo de 1024px el modal ya no cabe a lo ancho y
-   las columnas se apilan. Va después de los .cp-seccion: mismo peso, gana. */
-#modalProduct .cp-cols {
+/* -- Producto en pestañas (Products.layoutTabs) --
+   Arriba, siempre a la vista, la foto y lo que identifica al producto.
+   Debajo, Venta (precio, dónde se vende, descripción) e Inventario (lo que
+   usa el almacén). Los dos paneles ocupan la misma celda de la rejilla: el
+   oculto guarda su lugar y el modal no cambia de alto al pasar de uno a otro.
+   Estilo segmentado de costsys (.cp-seg): caja gris y la pestaña activa en
+   blanco con sombra.
+   button.cp-ptab: el preflight de Tailwind CDN pisa `[type=button]`. */
+#modalProduct .cp-ptabs {
+    margin: 20px 8px 8px;
+}
+
+#modalProduct .cp-ptab-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    background: #F1F5F9;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+#modalProduct button.cp-ptab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #64748B;
+    cursor: pointer;
+}
+
+#modalProduct button.cp-ptab:hover {
+    color: #0F172A;
+}
+
+#modalProduct button.cp-ptab.is-active {
+    background: #FFFFFF;
+    color: rgb(var(--brand-600, 192 90 64));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .14);
+}
+
+#modalProduct .cp-ptab svg {
+    width: 14px;
+    height: 14px;
+}
+
+#modalProduct .cp-ptab-paneles {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 420px;
-    gap: 16px;
-    align-items: start;
     padding-bottom: 12px;
 }
 
-#modalProduct .cp-cols-lado {
-    margin-top: 12px;
-    padding: 4px 6px 14px;
-    border: 1px solid #E5E7EB;
-    border-radius: 12px;
-    background: #F9FAFB;
+#modalProduct .cp-ptab-panel {
+    grid-area: 1 / 1;
+    align-content: flex-start;
 }
 
-/* Sobre el gris del panel la línea #F1F5F9 no se ve. */
-#modalProduct .cp-cols-lado .cp-seccion p {
-    border-color: #E5E7EB;
+/* visibility y no display: el panel oculto conserva su alto y no recibe el foco. */
+#modalProduct .cp-ptab-panel:not(.is-active) {
+    visibility: hidden;
 }
 
-/* Título «Inventario» a la izquierda y «Lleva inventario» a la derecha. */
-#modalProduct .cp-inv-head {
-    display: flex;
+/* -- Opciones en tarjeta (Products.layoutChoices) --
+   Ícono a la izquierda, nombre con su explicación y, a la derecha, una
+   palomita en círculo: vacía = no, llena con el color de la marca = sí.
+   Toda la tarjeta es el clic (es el <label> del checkbox). La palomita es la
+   pista del switch de csModal vuelta círculo; la bolita se oculta. */
+#modalProduct .cp-choice > label {
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
-    margin: 20px 8px 0;
-    padding-bottom: 6px;
-    border-bottom: 1px solid #E5E7EB;
+    padding: 12px 14px;
+    transition: border-color .15s, background-color .15s;
 }
 
-/* !important: Bootstrap pone el px-2 de csModal con !important. */
-#modalProduct .cp-inv-head .cp-seccion,
-#modalProduct .cp-inv-head .cp-inv-switch {
-    width: auto;
-    margin: 0;
-    padding: 0 !important;
+#modalProduct .cp-choice > label:hover {
+    border-color: #CBD5E1;
 }
 
-#modalProduct .cp-inv-head .cp-seccion p {
-    padding: 0;
-    border: 0;
+#modalProduct .cp-choice > label:has(.cs-modal-switch:checked) {
+    border-color: rgb(var(--brand-600, 192 90 64) / .55);
+    background: rgb(var(--brand-600, 192 90 64) / .06);
 }
 
-@media (max-width: 1023px) {
-    #modalProduct .cp-cols {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0;
-    }
+#modalProduct .cp-choice > label:has(.cs-modal-switch:focus-visible) {
+    outline: 2px solid rgb(var(--brand-600, 192 90 64) / .45);
+    outline-offset: 2px;
+}
+
+#modalProduct .cp-choice > label:has(.cs-modal-switch:disabled) {
+    cursor: not-allowed;
+}
+
+#modalProduct .cp-choice-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #F1F5F9;
+    color: #64748B;
+}
+
+#modalProduct .cp-choice-ico svg {
+    width: 18px;
+    height: 18px;
+}
+
+#modalProduct .cp-choice > label:has(.cs-modal-switch:checked) .cp-choice-ico {
+    background: rgb(var(--brand-600, 192 90 64) / .12);
+    color: rgb(var(--brand-600, 192 90 64));
+}
+
+#modalProduct .cp-choice-txt {
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    color: #1F2937;
+}
+
+#modalProduct .cp-choice-nota {
+    display: block;
+    font-size: 1rem;
+    font-weight: 400;
+    color: #6B7280;
+}
+
+#modalProduct .cp-choice > label > span.relative {
+    order: 2;
+}
+
+#modalProduct .cp-choice .cs-modal-switch + span {
+    width: 22px;
+    height: 22px;
+    border: 2px solid #CBD5E1;
+    border-radius: 50%;
+    background: #fff;
+}
+
+#modalProduct .cp-choice .cs-modal-switch:checked + span {
+    border-color: rgb(var(--brand-600, 192 90 64));
+    background: rgb(var(--brand-600, 192 90 64)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 13px no-repeat;
+}
+
+#modalProduct .cp-choice .cs-modal-switch + span + span {
+    display: none;
 }
 
 /* Campo de foto: miniatura de 120px pegada a la izquierda y «Quitar» debajo.
@@ -1120,6 +1273,15 @@ body.dark-mode a.cp-btn-icon:hover {
     color: rgb(var(--brand-300, 232 166 143));
 }
 
+body.dark-mode .cp-orden-grip {
+    color: var(--dk-muted, #9CA3AF);
+}
+
+body.dark-mode .cp-orden-grip:hover {
+    background: var(--dk-line, #374151);
+    color: rgb(var(--brand-300, 232 166 143));
+}
+
 body.dark-mode a.cp-btn-icon--warn:hover {
     background: rgb(180 83 9 / .18);
     color: #FBBF24;
@@ -1138,12 +1300,36 @@ body.dark-mode .cp-celda-sub {
     color: var(--dk-muted, #9CA3AF);
 }
 
+/* Cuadro de la foto (o del ícono) en oscuro, como alpha (celda de producto de
+   pedidos/ctrl/ctrl-admin.php): fondo de la tarjeta (#1F2A37), más oscuro que
+   la fila (#283341), sin borde, e ícono gray-500. La foto, mientras carga,
+   sobre gray-500. */
 body.dark-mode .cp-foto {
-    background: var(--dk-bg, #111928);
+    background: var(--dk-card, #1F2A37);
+    border: 0;
+}
+
+body.dark-mode img.cp-foto {
+    background: #6B7280;
 }
 
 body.dark-mode .cp-foto-vacia {
-    color: var(--dk-muted, #9CA3AF);
+    color: #6B7280;
+}
+
+/* En el modal el panel es del mismo color que el cuadro: un borde lo separa. */
+body.dark-mode #modalProduct .cp-foto {
+    border: 1px solid var(--dk-line, #374151);
+}
+
+/* En la tabla: el ícono de imagen y el de la categoría, también gray-500. */
+body.dark-mode #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E");
+}
+
+body.dark-mode #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia.cp-foto-cat {
+    background-image: none;
+    color: #6B7280;
 }
 
 body.dark-mode #modalProduct .cp-seccion p,
@@ -1154,14 +1340,38 @@ body.dark-mode #modalSupply .cp-seccion p {
     color: var(--dk-muted, #9CA3AF);
 }
 
-body.dark-mode #modalProduct .cp-cols-lado {
+body.dark-mode #modalProduct .cp-ptab-seg {
+    background: var(--dk-bg, #111827);
     border-color: var(--dk-line, #374151);
-    background: rgb(255 255 255 / .03);
 }
 
-body.dark-mode #modalProduct .cp-cols-lado .cp-seccion p,
-body.dark-mode #modalProduct .cp-inv-head {
-    border-color: var(--dk-line, #374151);
+body.dark-mode #modalProduct button.cp-ptab.is-active {
+    background: var(--dk-line, #374151);
+    color: var(--dk-text, #F5F5F5);
+    box-shadow: none;
+}
+
+body.dark-mode #modalProduct button.cp-ptab:not(.is-active),
+body.dark-mode #modalProduct .cp-choice-nota {
+    color: var(--dk-muted, #9CA3AF);
+}
+
+body.dark-mode #modalProduct .cp-choice-txt {
+    color: var(--dk-text, #F5F5F5);
+}
+
+body.dark-mode #modalProduct .cp-choice-ico {
+    background: var(--dk-bg, #111928);
+    color: var(--dk-muted, #9CA3AF);
+}
+
+body.dark-mode #modalProduct .cp-choice .cs-modal-switch:not(:checked) + span {
+    border-color: var(--dk-line-hi, #4B5563);
+    background: transparent;
+}
+
+body.dark-mode #modalProduct .cp-choice > label:has(.cs-modal-switch:checked) {
+    background: rgb(var(--brand-600, 192 90 64) / .14);
 }
 
 body.dark-mode #modalProduct .cp-switch > label,
@@ -1320,3 +1530,620 @@ body.dark-mode .cp-rej-ahorro {
 body.dark-mode .cp-rej-caro {
     color: #F87171;
 }
+
+/* -- Promociones (promociones.js) --
+   Secciones como el producto; segmentos con el estilo de costsys (caja gris,
+   el elegido en blanco); días en círculos; etiquetas de lo elegido; «Así
+   queda» al pie. button.X y no .X: el preflight de Tailwind CDN pisa
+   [type=button]. */
+.cp-promo-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    background: #F1F5F9;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+.cp-promo-seg button.cp-promo-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748B;
+    cursor: pointer;
+}
+
+.cp-promo-seg.is-small button.cp-promo-opt { min-width: 44px; justify-content: center; padding: 6px 10px; font-size: 14px; }
+.cp-promo-seg button.cp-promo-opt:hover { color: #0F172A; }
+
+.cp-promo-seg button.cp-promo-opt.is-active {
+    background: #FFFFFF;
+    color: rgb(var(--brand-600, 192 90 64));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .14);
+}
+
+.cp-promo-seg svg { width: 14px; height: 14px; }
+
+.cp-promo-pick { margin-top: 14px; }
+
+.cp-promo-hours input {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid #D1D5DB;
+    border-radius: 8px;
+    background: #FFFFFF;
+    font-size: 14px;
+    color: #1F2937;
+}
+
+.cp-promo-hours input:focus {
+    outline: none;
+    border-color: rgb(var(--brand-600, 192 90 64));
+    box-shadow: 0 0 0 2px rgb(var(--brand-600, 192 90 64) / .15);
+}
+
+.cp-promo-hint { margin: 6px 0 0; font-size: 12px; color: #9CA3AF; }
+.cp-promo-hint:empty { display: none; }
+
+.cp-promo-when { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.cp-promo-days { display: flex; gap: 6px; }
+
+button.cp-promo-day {
+    width: 34px;
+    height: 34px;
+    border: 1px solid #D1D5DB;
+    border-radius: 50%;
+    background: #FFFFFF;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748B;
+    cursor: pointer;
+}
+
+button.cp-promo-day.is-active {
+    border-color: rgb(var(--brand-600, 192 90 64));
+    background: rgb(var(--brand-600, 192 90 64));
+    color: #FFFFFF;
+}
+
+.cp-promo-quick { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+
+.cp-promo-quick button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgb(var(--brand-600, 192 90 64));
+    cursor: pointer;
+}
+
+.cp-promo-quick button:hover { text-decoration: underline; }
+
+.cp-promo-check { display: inline-flex; align-items: center; gap: 8px; margin: 0 16px 0 0; font-size: 13.5px; color: #374151; cursor: pointer; }
+.cp-promo-check input { width: 16px; height: 16px; accent-color: rgb(var(--brand-600, 192 90 64)); }
+.cp-promo-hours { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.cp-promo-hours span { font-size: 13px; color: #6B7280; }
+.cp-promo-branches { display: flex; flex-wrap: wrap; gap: 8px 4px; margin-top: 10px; }
+
+/* Resultados: filterBar, kpisRow y createCoffeeTable3 dentro del csModal (su body no trae margen). */
+#promoResRoot { padding: 1.25rem 1.5rem 1.5rem; }
+
+/*  El calendario de rango: daterangepicker.css trae el rango y el elegido
+    fijos en terracota; aquí van con el color del tema (en oscuro ya lo hace
+    dark-mode.css). */
+.daterangepicker td.in-range { background-color: rgb(var(--brand-600, 192 90 64) / .12); color: rgb(var(--brand-700, 160 72 50)); }
+
+.daterangepicker td.active,
+.daterangepicker td.active:hover,
+.daterangepicker .ranges li.active { background-color: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
+
+@media (max-width: 640px) {
+    .cp-promo-when { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+body.dark-mode .cp-promo-seg { background: var(--dk-bg, #111928); border-color: var(--dk-line, #374151); }
+body.dark-mode .cp-promo-seg button.cp-promo-opt { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .cp-promo-seg button.cp-promo-opt.is-active { background: var(--dk-card, #1F2A37); color: rgb(var(--brand-300, 232 166 143)); }
+
+body.dark-mode .cp-promo-hours input,
+body.dark-mode button.cp-promo-day { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text, #F3F4F6); }
+
+body.dark-mode button.cp-promo-day.is-active { background: rgb(var(--brand-600, 192 90 64)); border-color: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
+body.dark-mode .cp-promo-check { color: var(--dk-text-soft, #D1D5DB); }
+
+/* -- Promociones: el formulario en 4 pasos (Promotions.layoutSteps) --
+   Arriba los pasos segmentados (los de costsys: caja gris, el abierto en
+   blanco), con palomita verde cuando el paso está completo. Debajo, el paso
+   abierto a la izquierda (todos comparten celda: el modal no brinca) y a la
+   derecha el resumen fijo «Así queda»: un renglón por paso con su estado y un
+   ejemplo en caja. Tipo y «Aplica a» se eligen en tarjetas con su ejemplo. */
+.cp-promo-stepbar {
+    display: flex;
+    gap: 2px;
+    margin: 6px 8px 14px;
+    padding: 3px;
+    background: #F1F5F9;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+}
+
+button.cp-promo-step {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    color: #64748B;
+    cursor: pointer;
+}
+
+button.cp-promo-step:hover { color: #0F172A; }
+
+button.cp-promo-step.is-active {
+    background: #FFFFFF;
+    color: rgb(var(--brand-600, 192 90 64));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .14);
+}
+
+.cp-promo-step-n {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #E2E8F0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+}
+
+button.cp-promo-step.is-active .cp-promo-step-n { background: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
+
+/* Completo: la palomita en lugar del número. */
+button.cp-promo-step.is-done .cp-promo-step-n {
+    font-size: 0;
+    background: #DCFCE7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2315803D' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 13px no-repeat;
+}
+
+button.cp-promo-step.is-done.is-active .cp-promo-step-n {
+    background: rgb(var(--brand-600, 192 90 64)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 13px no-repeat;
+}
+
+.cp-promo-step-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-promo-step-t small { display: block; font-size: 11px; font-weight: 500; color: #94A3B8; }
+
+.cp-promo-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 16px;
+    align-items: start;
+    padding: 0 8px 8px;
+}
+
+.cp-promo-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #E5E7EB;
+    border-radius: 14px;
+    background: #FFFFFF;
+}
+
+.cp-promo-panels { display: grid; padding: 4px 8px 14px; }
+.cp-promo-panel { grid-area: 1 / 1; align-content: flex-start; }
+
+/* visibility y no display: el panel oculto conserva su alto y no recibe el foco. */
+.cp-promo-panel:not(.is-active) { visibility: hidden; }
+
+.cp-promo-panel-head { margin: 12px 0 0; }
+.cp-promo-panel-head h4 { margin: 0; font-size: 16px; font-weight: 700; color: #111827; }
+.cp-promo-panel-head p { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: #6B7280; }
+
+.cp-promo-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-top: 1px solid #F1F5F9;
+    border-radius: 0 0 14px 14px;
+    background: #F9FAFB;
+}
+
+button.cp-promo-navbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid #D1D5DB;
+    border-radius: 8px;
+    background: #FFFFFF;
+    font-size: 13px;
+    font-weight: 600;
+    color: #374151;
+    cursor: pointer;
+}
+
+button.cp-promo-navbtn.is-next { border-color: rgb(var(--brand-600, 192 90 64)); color: rgb(var(--brand-600, 192 90 64)); }
+button.cp-promo-navbtn:disabled { opacity: .4; cursor: default; }
+button.cp-promo-navbtn svg { width: 15px; height: 15px; }
+#promoStepCount { font-size: 12px; font-weight: 600; color: #9CA3AF; }
+
+/* Tarjetas: tipo y «Aplica a». */
+.cp-promo-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+
+button.cp-promo-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #E5E7EB;
+    border-radius: 12px;
+    background: #FFFFFF;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .15s, background-color .15s;
+}
+
+button.cp-promo-card:hover { border-color: #CBD5E1; }
+
+button.cp-promo-card.is-active {
+    border-color: rgb(var(--brand-600, 192 90 64) / .6);
+    background: rgb(var(--brand-600, 192 90 64) / .06);
+    box-shadow: inset 0 0 0 1px rgb(var(--brand-600, 192 90 64) / .6);
+}
+
+.cp-promo-card-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #F1F5F9;
+    color: #64748B;
+}
+
+button.cp-promo-card.is-active .cp-promo-card-ico { background: rgb(var(--brand-600, 192 90 64) / .12); color: rgb(var(--brand-600, 192 90 64)); }
+.cp-promo-card-ico svg { width: 17px; height: 17px; }
+.cp-promo-card-txt { min-width: 0; display: flex; flex-direction: column; }
+.cp-promo-card-txt b { font-size: 13px; font-weight: 600; color: #1F2937; }
+.cp-promo-card-txt small { font-size: 11.5px; color: #6B7280; }
+
+.cp-promo-help {
+    margin: 2px 0 0;
+    padding: 9px 12px;
+    border: 1px solid #EEF2F6;
+    border-radius: 10px;
+    background: #F8FAFC;
+    font-size: 13px;
+    line-height: 1.45;
+    color: #475569;
+}
+
+.cp-promo-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px dashed #CBD5E1;
+    border-radius: 12px;
+    background: #F8FAFC;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: #475569;
+}
+
+.cp-promo-note svg { flex: none; width: 18px; height: 18px; color: rgb(var(--brand-600, 192 90 64)); }
+.cp-promo-note b { color: #111827; }
+
+/* Resumen fijo a la derecha. */
+.cp-promo-aside {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid #E5E7EB;
+    border-radius: 14px;
+    background: #F9FAFB;
+}
+
+.cp-promo-aside-kicker { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #9CA3AF; }
+.cp-promo-aside-title { display: flex; align-items: center; gap: 10px; }
+
+.cp-promo-aside-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: rgb(var(--brand-600, 192 90 64) / .12);
+    color: rgb(var(--brand-600, 192 90 64));
+}
+
+.cp-promo-aside-ico svg { width: 17px; height: 17px; }
+.cp-promo-aside-title b { font-size: 15px; font-weight: 700; line-height: 1.3; color: #111827; }
+.cp-promo-aside-title b.is-empty { font-weight: 600; color: #9CA3AF; }
+
+.cp-promo-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+
+button.cp-promo-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: #FFFFFF;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.cp-promo-row:hover { border-color: #E2E8F0; }
+
+.cp-promo-row-ico { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; }
+.cp-promo-row-ico svg { width: 12px; height: 12px; }
+.cp-promo-row.is-ok .cp-promo-row-ico { background: #DCFCE7; color: #15803D; }
+.cp-promo-row.is-todo .cp-promo-row-ico { background: #FEF3C7; color: #B45309; }
+.cp-promo-row.is-off .cp-promo-row-ico { background: #F1F5F9; color: #94A3B8; }
+
+.cp-promo-row-txt { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; color: #1F2937; }
+.cp-promo-row-txt small { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #9CA3AF; }
+.cp-promo-row.is-todo .cp-promo-row-txt { color: #B45309; }
+.cp-promo-row.is-off .cp-promo-row-txt { color: #6B7280; }
+.cp-promo-row-go { flex: none; width: 14px; height: 14px; margin-top: 12px; color: #CBD5E1; }
+
+.cp-promo-example {
+    padding: 10px 12px;
+    border: 1px solid rgb(var(--brand-600, 192 90 64) / .18);
+    border-radius: 10px;
+    background: rgb(var(--brand-600, 192 90 64) / .06);
+}
+
+.cp-promo-example small {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: rgb(var(--brand-600, 192 90 64));
+}
+
+.cp-promo-example small svg { width: 13px; height: 13px; }
+
+/* El ticket de ejemplo: productos reales, el descuento debajo de su renglón y el total. */
+.cp-promo-ticket {
+    width: 100%;
+    margin-top: 8px;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
+    background: #FFFFFF;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.cp-promo-ticket td { padding: 5px 10px; vertical-align: top; color: #374151; }
+.cp-promo-ticket td:last-child { text-align: right; white-space: nowrap; }
+.cp-promo-ticket tr:first-child td { padding-top: 8px; }
+.cp-promo-ticket tr.is-cut td { padding-top: 0; font-size: 12px; color: #15803D; }
+.cp-promo-ticket tr.is-cut td:first-child { padding-left: 20px; }
+.cp-promo-ticket tr.is-total td { padding: 7px 10px 8px; border-top: 1px dashed #D1D5DB; font-size: 13px; font-weight: 700; color: #111827; }
+
+.cp-promo-ticket-note,
+.cp-promo-ticket-wait { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: #4B5563; }
+.cp-promo-ticket-wait { font-size: 13px; color: #6B7280; }
+
+/* «Productos» / «Categorías»: select2 múltiple vestido como los campos y con el color del tema. */
+#modalPromotion .cp-promo-pick .select2-container--default .select2-selection--multiple {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 5px 8px;
+    border: 1px solid #D1D5DB;
+    border-radius: var(--radius-ctl, 8px);
+    background: #FFFFFF;
+    cursor: text;
+}
+
+#modalPromotion .cp-promo-pick .select2-container--default.select2-container--focus .select2-selection--multiple,
+#modalPromotion .cp-promo-pick .select2-container--default.select2-container--open .select2-selection--multiple {
+    border-color: rgb(var(--brand-600, 192 90 64));
+    box-shadow: 0 0 0 2px rgb(var(--brand-600, 192 90 64) / .15);
+}
+
+#modalPromotion .cp-promo-pick .select2-selection__rendered { display: contents; }
+
+#modalPromotion .cp-promo-pick .select2-selection__choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    margin: 0;
+    padding: 3px 4px 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgb(var(--brand-600, 192 90 64) / .12);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: rgb(var(--brand-700, 160 72 50));
+}
+
+#modalPromotion .cp-promo-pick .select2-selection__choice__display { order: 1; padding: 0; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+
+#modalPromotion .cp-promo-pick button.select2-selection__choice__remove {
+    position: static;
+    order: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1;
+    color: inherit;
+}
+
+#modalPromotion .cp-promo-pick button.select2-selection__choice__remove:hover,
+#modalPromotion .cp-promo-pick button.select2-selection__choice__remove:focus { background: rgb(var(--brand-600, 192 90 64) / .2); color: inherit; }
+
+#modalPromotion .cp-promo-pick .select2-search--inline { display: flex; align-items: center; flex: 1 1 160px; min-width: 0; height: 28px; }
+
+#modalPromotion .cp-promo-pick .select2-search--inline .select2-search__field {
+    display: block;
+    width: 100% !important;
+    height: 28px !important;
+    margin: 0;
+    padding: 0 4px;
+    background: transparent;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 28px;
+    color: #1F2937;
+}
+
+#modalPromotion .cp-promo-pick .select2-search__field::placeholder { color: #9CA3AF; }
+
+/*  La lista: nombre a la izquierda; precio (o cuántos productos) a la
+    derecha. select2 4.1 marca el renglón resaltado con aria-selected=true y
+    el ya elegido con --selected: los dos con el color del tema. */
+#modalPromotion .select2-results__option { font-size: 13px !important; padding: 7px 12px !important; }
+
+#modalPromotion .select2-results__option--highlighted { background: rgb(var(--brand-600, 192 90 64) / .10) !important; color: rgb(var(--brand-700, 160 72 50)) !important; }
+#modalPromotion .select2-results__option--selected { font-weight: 600; color: rgb(var(--brand-600, 192 90 64)) !important; }
+#modalPromotion .select2-results__option--selected .cp-promo-s2-opt span::after { content: '  ✓'; }
+
+.cp-promo-s2-opt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cp-promo-s2-opt small { flex: none; font-size: 12px; font-weight: 400; color: #6B7280; }
+.select2-results__option--highlighted .cp-promo-s2-opt small { color: rgb(var(--brand-600, 192 90 64)); }
+
+/* «Se acumula con la tarjeta» como tarjeta (las mismas reglas que .cp-choice del producto). */
+#modalPromotion .cp-switch { display: flex; }
+
+#modalPromotion .cp-choice > label {
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid #E5E7EB;
+    border-radius: 10px;
+    background: #FFFFFF;
+}
+
+#modalPromotion .cp-choice > label:has(.cs-modal-switch:checked) { border-color: rgb(var(--brand-600, 192 90 64) / .55); background: rgb(var(--brand-600, 192 90 64) / .06); }
+#modalPromotion .cp-choice-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: #F1F5F9; color: #64748B; }
+#modalPromotion .cp-choice-ico svg { width: 18px; height: 18px; }
+#modalPromotion .cp-choice > label:has(.cs-modal-switch:checked) .cp-choice-ico { background: rgb(var(--brand-600, 192 90 64) / .12); color: rgb(var(--brand-600, 192 90 64)); }
+#modalPromotion .cp-choice-txt { order: 1; flex: 1 1 auto; min-width: 0; font-weight: 600; color: #1F2937; }
+#modalPromotion .cp-choice-nota { display: block; font-size: 12.5px; font-weight: 400; color: #6B7280; }
+#modalPromotion .cp-choice > label > span.relative { order: 2; }
+#modalPromotion .cp-choice .cs-modal-switch + span { width: 22px; height: 22px; border: 2px solid #CBD5E1; border-radius: 50%; background: #FFFFFF; }
+
+#modalPromotion .cp-choice .cs-modal-switch:checked + span {
+    border-color: rgb(var(--brand-600, 192 90 64));
+    background: rgb(var(--brand-600, 192 90 64)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 13px no-repeat;
+}
+
+#modalPromotion .cp-choice .cs-modal-switch + span + span { display: none; }
+
+@media (max-width: 900px) {
+    .cp-promo-layout { grid-template-columns: minmax(0, 1fr); }
+    .cp-promo-aside { position: static; }
+    .cp-promo-step-t small { display: none; }
+}
+
+/* En el celular los pasos quedan en su número; el abierto se nombra arriba de su panel. */
+@media (max-width: 640px) {
+    button.cp-promo-step { justify-content: center; padding: 8px; }
+    .cp-promo-step-t { display: none; }
+
+    /* Tarjetas más bajas: una por renglón. */
+    button.cp-promo-card { padding: 8px 10px; }
+    .cp-promo-card-ico { width: 30px; height: 30px; }
+
+    /* Anterior y Siguiente a lo ancho; el «Paso n de 4» ya lo dicen los números de arriba. */
+    #promoStepCount { display: none; }
+    .cp-promo-nav { padding: 10px; }
+    button.cp-promo-navbtn { flex: 1 1 0; justify-content: center; }
+}
+
+body.dark-mode .cp-promo-stepbar { background: var(--dk-bg, #111928); border-color: var(--dk-line, #374151); }
+body.dark-mode button.cp-promo-step { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.cp-promo-step.is-active { background: var(--dk-card, #1F2A37); color: rgb(var(--brand-300, 232 166 143)); }
+body.dark-mode .cp-promo-step-n { background: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
+
+body.dark-mode .cp-promo-main,
+body.dark-mode button.cp-promo-card,
+body.dark-mode button.cp-promo-row,
+body.dark-mode #modalPromotion .cp-choice > label { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); }
+
+body.dark-mode .cp-promo-nav,
+body.dark-mode .cp-promo-aside,
+body.dark-mode .cp-promo-help,
+body.dark-mode .cp-promo-note { background: var(--dk-bg, #111928); border-color: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
+
+body.dark-mode .cp-promo-panel-head h4,
+body.dark-mode .cp-promo-card-txt b,
+body.dark-mode .cp-promo-aside-title b,
+body.dark-mode .cp-promo-row-txt,
+body.dark-mode .cp-promo-note b,
+body.dark-mode #modalPromotion .cp-choice-txt { color: var(--dk-text, #F3F4F6); }
+
+body.dark-mode .cp-promo-panel-head p,
+body.dark-mode .cp-promo-card-txt small,
+body.dark-mode .cp-promo-ticket-note,
+body.dark-mode .cp-promo-ticket-wait,
+body.dark-mode #modalPromotion .cp-choice-nota { color: var(--dk-text-soft, #D1D5DB); }
+
+/* dark-mode.css pinta toda celda de tabla con !important: el ticket necesita el #id para ganarle. */
+body.dark-mode .cp-promo-ticket { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); }
+body.dark-mode #modalPromotion table.cp-promo-ticket td { background-color: transparent !important; border-color: var(--dk-line, #374151) !important; color: var(--dk-text-soft, #D1D5DB) !important; }
+body.dark-mode #modalPromotion table.cp-promo-ticket tr.is-cut td { color: #4ADE80 !important; }
+body.dark-mode #modalPromotion table.cp-promo-ticket tr.is-total td { color: var(--dk-text, #F3F4F6) !important; }
+
+body.dark-mode #modalPromotion .cp-promo-pick .select2-container--default .select2-selection--multiple { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); }
+body.dark-mode #modalPromotion .cp-promo-pick .select2-selection__choice { background: rgb(var(--brand-300, 232 166 143) / .16); color: rgb(var(--brand-300, 232 166 143)); }
+body.dark-mode #modalPromotion .cp-promo-pick .select2-search__field { color: var(--dk-text, #F3F4F6); }
+body.dark-mode #modalPromotion .select2-results__option--highlighted { background: rgb(var(--brand-300, 232 166 143) / .14) !important; color: rgb(var(--brand-300, 232 166 143)) !important; }
+body.dark-mode #modalPromotion .select2-results__option--selected { color: rgb(var(--brand-300, 232 166 143)) !important; }
+body.dark-mode .cp-promo-s2-opt small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .select2-results__option--highlighted .cp-promo-s2-opt small { color: rgb(var(--brand-300, 232 166 143)); }
+
+body.dark-mode button.cp-promo-navbtn { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .cp-promo-card-ico,
+body.dark-mode #modalPromotion .cp-choice-ico { background: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }

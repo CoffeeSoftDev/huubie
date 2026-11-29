@@ -533,8 +533,12 @@ class ctrl extends core {
         $cardType = (string) ($s['card_type'] ?? '');
         $cardNum  = (string) ($s['card_number'] ?? '');
         // El descuento de una tarjeta no tiene motivo: se nombra por su tipo, como al vender; el premio de sellos, por su nota («Premio Café gratis · …»).
-        $prize    = strpos((string) ($s['discount_note'] ?? ''), 'Premio ') === 0 ? trim(explode(' · ', (string) $s['discount_note'])[0]) : '';
-        $reason   = (string) $s['discount_reason'] !== '' ? $s['discount_reason'] : ($prize !== '' ? $prize : ($cardType !== '' ? 'Tarjeta ' . $cardType : ''));
+        // La promoción por monto, por su nota («Promoción $50 menos»): se ve el nombre que tenía al vender.
+        $note     = (string) ($s['discount_note'] ?? '');
+        $prize    = strpos($note, 'Premio ') === 0 ? trim(explode(' · ', $note)[0]) : '';
+        $promo    = strpos($note, 'Promoción ') === 0 ? trim(mb_substr($note, 10, null, 'UTF-8')) : '';
+        $reason   = (string) $s['discount_reason'] !== '' ? $s['discount_reason'] : ($prize !== '' ? $prize : ($promo !== '' ? $promo : ($cardType !== '' ? 'Tarjeta ' . $cardType : '')));
+        $saved    = $discount + array_sum(array_map(fn ($l) => (float) $l['discount_amount'], $lines));
 
         return [
             'folio'         => (string) ($s['folio'] ?: $s['id']),
@@ -551,10 +555,12 @@ class ctrl extends core {
                 'details'  => (string) $l['details'],
                 // Neto: el descuento del renglon (Ventas) ya va restado.
                 'discount' => round((float) $l['discount_amount'], 2),
+                'reason'   => (float) $l['discount_amount'] > 0 ? (string) (($l['promotion'] ?? '') !== '' ? $l['promotion'] : ($l['discount_reason'] ?? '')) : '',
                 'amount'   => round((float) $l['price'] * (float) $l['quantity'] - (float) $l['discount_amount'], 2)
             ], $lines),
             'subtotal'      => round((float) $s['subtotal'], 2),
             'discount'      => $discount > 0 ? ['amount' => $discount, 'reason' => $reason] : null,
+            'saved'         => round($saved, 2),
             'tip'           => $tip,
             'total'         => $total,
             'charged'       => round($total + $tip - $credit, 2),

@@ -22,6 +22,7 @@ $asset = function ($file) {
     <link rel="stylesheet" href="../../assets/plugins/datatables/1.13.6/css/dataTables.bootstrap5.min.css">
     <link rel="stylesheet" href="../../assets/plugins/select2/bootstrap/select2.min.css">
     <link rel="stylesheet" href="../../assets/plugins/select2/bootstrap/select2-bootstrap-5-theme.min.css">
+    <link rel="stylesheet" href="../../assets/plugins/daterangepicker/daterangepicker.css">
 
     <link rel="stylesheet" href="<?= $asset('assets/css/general.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/css/colors.css') ?>">

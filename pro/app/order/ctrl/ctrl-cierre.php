@@ -184,6 +184,10 @@ class ctrl extends core {
                 'customer'  => trim((string) $s['customer']),
                 'subtotal'  => round((float) $s['subtotal'], 2),
                 'discount'  => round(abs((float) $s['discount']), 2),
+                // Informativo (ya restado): promociones de renglón y por monto, y descuentos por producto.
+                'promo_lines' => round((float) $s['promo_lines'], 2),
+                'promo_order' => round((float) $s['promo_order'], 2),
+                'line_off'    => round((float) $s['line_off'], 2),
                 'total'     => round((float) $s['total'], 2),
                 'tip'       => round((float) $s['tip'], 2),
                 'paid'      => round((float) $s['paid'], 2),

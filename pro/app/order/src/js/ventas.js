@@ -25,6 +25,17 @@
 
     Los avisos salen con alertBox, no con SweetAlert (SaleNotice).
 
+    Promociones (P2 a P5 de propuesta-promociones.html): opts.promotions trae
+    las de hoy y PromoEngine (assets/components/promo-engine.js) hace la misma
+    cuenta que el servidor. Cada render recalcula (refreshPromo): el renglón
+    con promo lleva su etiqueta y su ahorro; un renglón con descuento manual o
+    «Quitar promoción» (line.promo_off) no entra. La «por monto» es el
+    descuento de la venta: en el cobro la quita el descuento manual, la
+    tarjeta que descuenta o el premio. El cupón vive en el ticket (tk.coupon).
+    Si el servidor calculó otra cosa responde 409 con las promos al día
+    (promoRefresh) y el ticket se repinta. Cada 30 s se revisa si alguna
+    empezó o terminó (promoTick).
+
     Manda el ctrl (ctrl-ventas.php): aqui solo se arma la venta y se avisa
     antes de mandar. `orders` apunta a esta pantalla porque el turno y el
     cierre llaman orders.can(), orders.paintTurn() y orders.lsOrders(). */
@@ -63,6 +74,9 @@ class Sale extends OrderForm {
         this.active       = 1;
         this.pay          = null;
         this.maxTickets   = 5;
+        this.promo        = { lines: {} };
+        this.promoBlocked = {};   // cliente => promos con límite que ya agotó (las dice el servidor con un 409)
+        this.promoSig     = '';
     }
 
     async init() {
@@ -78,6 +92,10 @@ class Sale extends OrderForm {
 
         $(document).off('fullscreenchange.sale').on('fullscreenchange.sale', () => this.paintFull());
         $(document).off('keydown.saleCharge').on('keydown.saleCharge', (e) => this.chargeKey(e));
+
+        // Una promo con horario empieza o termina sola: el ticket se repinta si cambió algo.
+        clearInterval(this.promoTimer);
+        this.promoTimer = setInterval(() => this.promoTick(), 30000);
     }
 
     /*  F4 = el botón «Cobrar». Solo con la pantalla libre: con un modal, un aviso
@@ -112,6 +130,10 @@ class Sale extends OrderForm {
 
         this.opts = data;
         this.indexOptions();
+
+        // Promociones: la hora del servidor y la categoría real de cada producto (category_id es la del grupo por nombre).
+        this.clock      = window.PromoEngine ? PromoEngine.clock(data.clock) : null;
+        this.productCat = new Map((data.products || []).map((p) => [Number(p.id), Number(p.category_own) || 0]));
 
         orderTurn.sync(data.turn, false, data.day);
 
@@ -276,6 +298,31 @@ class Sale extends OrderForm {
 
         if (card) json.push({ opc: 'p', id: 'of_card_hint', class: 'col-12', text: '' });
 
+        // Cupón: solo si hoy hay promociones con clave (o el ticket ya trae uno).
+        if (tk.coupon || this.hasCoupons()) {
+            json.push(
+                {
+                    opc:         'input',
+                    id:          'of_coupon',
+                    lbl:         'Cupón',
+                    class:       'col-8',
+                    required:    false,
+                    placeholder: 'Escribe la clave',
+                    value:       tk.coupon || '',
+                    disabled:    !!tk.coupon
+                },
+                {
+                    opc:       'button',
+                    id:        'btnOfCoupon',
+                    class:     'col-4',
+                    text:      tk.coupon ? 'Quitar' : 'Aplicar',
+                    icon:      'icon-tag',
+                    color_btn: 'outline',
+                    onClick:   () => this.toggleCoupon()
+                }
+            );
+        }
+
         json.push({
             opc:         'textarea',
             id:          'of_note',
@@ -312,6 +359,16 @@ class Sale extends OrderForm {
                 this.readCard();
             });
 
+        $('#of_coupon')
+            .attr({ maxlength: 20, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' })
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                e.stopPropagation();
+                this.toggleCoupon();
+            });
+
         // Buscar cliente y «Nuevo»: apagados sin turno o con tarjeta con dueño (paintLocks).
         this.paintLocks();
 
@@ -319,6 +376,9 @@ class Sale extends OrderForm {
             this.refreshSummary();
             this.persistTickets();
         });
+
+        // Las promos con límite por cliente dependen de quién compra: el ticket se recalcula.
+        $('#of_customer_id').on('change', () => this.renderLines());
 
         this.refreshSummary();
     }
@@ -419,6 +479,7 @@ class Sale extends OrderForm {
         const parts   = [this.customerName()];
 
         if (card) parts.push(`Tarjeta ${card.type}`);
+        if (this.currentTicket().coupon) parts.push(`Cupón ${this.currentTicket().coupon}`);
         if (account && account.wallet > 0.005) parts.push(`Monedero ${money(account.wallet)}`);
         if (account && account.credit > 0.005) parts.push(`Crédito ${money(account.credit)}`);
         if (note) parts.push('Con nota');
@@ -447,6 +508,8 @@ class Sale extends OrderForm {
     // sale-lines: estilo de la partida en Ventas (order.css). typing: la cantidad se escribe.
     // stepDelete false: el «−» no se vuelve bote; con cantidad 1 queda apagado.
     renderLines() {
+        this.refreshPromo();
+
         this.posTicketLines({
             parent:     'posOrderTkLines',
             id:         'posOrderLines',
@@ -465,16 +528,28 @@ class Sale extends OrderForm {
         this.renderTotals();
     }
 
-    // La partida con descuento lo dice debajo del nombre y su importe ya va neto.
+    // La partida con descuento o promoción lo dice debajo del nombre y su importe ya va neto.
     // Si el producto tiene foto, va en el cuadro de la partida en vez del ícono.
     lineView(line, i) {
         const view  = super.lineView(line, i);
         const off   = this.lineOff(line);
+        const promo = this.linePromo(line);
         const photo = line.type === 'product' ? this.photos[line.product_id] : null;
 
         if (photo && photo.image) {
             view.image         = photo.image;
             view.imageFallback = photo.fallback;
+        }
+
+        // Promoción: la etiqueta («2x1») en el chip y el ahorro debajo; tocarlo ofrece quitarla.
+        if (promo && promo.amount > 0) {
+            view.chip = { tone: 'amber', text: promo.label };
+            view.sub.push({ tone: 'discount', icon: 'ticket-percent', text: `${promo.name} −${money(promo.amount)}`, onClick: () => this.promoLineMenu(i) });
+            view.amount = money(this.round2(this.unitPrice(line) * line.quantity - promo.amount));
+        }
+
+        if (line.promo_off && !line.discount) {
+            view.sub.push({ tone: 'note', icon: 'rotate-ccw', text: 'Sin promoción · volver a aplicar', onClick: () => this.restorePromo(i) });
         }
 
         if (off <= 0) return view;
@@ -494,22 +569,35 @@ class Sale extends OrderForm {
         const pieces   = this.lines.reduce((sum, line) => sum + line.quantity, 0);
         const gross    = this.round2(this.lines.reduce((sum, line) => sum + this.unitPrice(line) * line.quantity, 0));
         const lineOffs = this.round2(this.lines.reduce((sum, line) => sum + this.lineOff(line), 0));
+        const promos   = this.round2(this.lines.reduce((sum, line) => sum + this.promoOff(line), 0));
         const subtotal = this.saleTotal();
         const card     = this.currentTicket().card;
-        const off      = card && count ? this.cardOff(subtotal, card) : 0;
-        const total    = this.round2(subtotal - off);
-        const caption  = count === 0 ? 'Sin productos' : `${count} ${count === 1 ? 'partida' : 'partidas'} · ${pieces} ${pieces === 1 ? 'pieza' : 'piezas'}`;
+        const base     = this.cardBase();
+        const off      = card && count ? this.cardOff(base, card) : 0;
+        const order    = count ? this.orderPromo(subtotal) : null;
+        const total    = this.round2(subtotal - off - (order ? order.amount : 0));
+        const saved    = this.round2(lineOffs + promos + off + (order ? order.amount : 0));
+        const items    = count === 0 ? 'Sin productos' : `${count} ${count === 1 ? 'partida' : 'partidas'} · ${pieces} ${pieces === 1 ? 'pieza' : 'piezas'}`;
+        const caption  = saved > 0 ? `${items} · ahorra ${money(saved)}` : items;
         const json     = [];
 
         /*  Siempre la cuenta completa: subtotal (precio × cantidad, antes de
-            descuentos), cada descuento que haya (por producto y de la tarjeta)
-            o «Descuento $0.00», y abajo el total.
+            descuentos), cada descuento que haya (promociones, por producto, de
+            la tarjeta, la promo por monto) o «Descuento $0.00», y abajo el total.
             posTicketTotals escribe text y value como texto: no van con esc(). */
         json.push({ text: 'Subtotal', value: money(gross), tone: 'muted' });
 
+        if (promos > 0)   json.push({ text: 'Promociones', value: '−' + money(promos), tone: 'discount' });
         if (lineOffs > 0) json.push({ text: 'Descuento por producto', value: '−' + money(lineOffs), tone: 'discount' });
-        if (off > 0)      json.push({ text: `Tarjeta ${card.type} · ${card.discount_percent} %`, value: '−' + money(off), tone: 'discount' });
-        if (lineOffs <= 0 && off <= 0) json.push({ text: 'Descuento', value: money(0), tone: 'muted' });
+
+        if (off > 0) {
+            const over = base + 0.005 < subtotal ? ` sobre ${money(base)}` : '';
+
+            json.push({ text: `Tarjeta ${card.type} · ${card.discount_percent} %${over}`, value: '−' + money(off), tone: 'discount' });
+        }
+
+        if (order) json.push({ text: `Promoción ${order.name}`, value: '−' + money(order.amount), tone: 'discount' });
+        if (lineOffs <= 0 && off <= 0 && promos <= 0 && !order) json.push({ text: 'Descuento', value: money(0), tone: 'muted' });
 
         const actions = [
             {
@@ -559,6 +647,7 @@ class Sale extends OrderForm {
         $('#posOrderTkLauncherTotal').text(money(total));
         $(`#tab-saleTk${this.active} .sale-tab-count`).text(pieces);
 
+        this.paintPromoPill(order);
         this.persistTickets();
     }
 
@@ -746,22 +835,30 @@ class Sale extends OrderForm {
     previewSale() {
         if (!this.lines.length) return this.warn('Agrega al menos un producto.');
 
+        this.refreshPromo();
+
         const card     = this.currentTicket().card;
         const subtotal = this.saleTotal();
-        const off      = card ? this.cardOff(subtotal, card) : 0;
+        const off      = card ? this.cardOff(this.cardBase(), card) : 0;
+        const order    = this.orderPromo(subtotal);
 
         const lines = this.lines.map((line) => {
-            const cut = this.lineOff(line);
+            const manual = this.lineOff(line);
+            const promo  = manual > 0 ? null : this.linePromo(line);
+            const cut    = manual > 0 ? manual : (promo ? promo.amount : 0);
 
             return {
                 name:     line.name,
                 quantity: line.quantity,
                 details:  line.details,
                 discount: cut,
-                reason:   cut > 0 ? line.discount.reason : '',
+                reason:   manual > 0 ? line.discount.reason : (cut > 0 ? promo.name : ''),
                 amount:   this.round2(this.unitPrice(line) * line.quantity - cut)
             };
         });
+
+        const discount = off > 0 ? { amount: off, reason: `Tarjeta ${card.type}` } : (order ? { amount: order.amount, reason: order.name } : null);
+        const saved    = this.round2(lines.reduce((sum, l) => sum + l.discount, 0) + (discount ? discount.amount : 0));
 
         ordPrintTicket({
             branch:   this.opts.branch,
@@ -770,8 +867,9 @@ class Sale extends OrderForm {
             card:     card || null,
             lines:    lines,
             subtotal: subtotal,
-            discount: off > 0 ? { amount: off, reason: `Tarjeta ${card.type}` } : null,
-            total:    this.round2(subtotal - off)
+            discount: discount,
+            total:    this.round2(subtotal - (discount ? discount.amount : 0)),
+            saved:    saved
         }, { draft: this.active });
     }
 
@@ -807,6 +905,8 @@ class Sale extends OrderForm {
 
         if (!fresh) return;
 
+        // Con la hora de ahora: una promo pudo empezar o terminar mientras se armaba la venta.
+        this.renderLines();
         this.pay.openSale(options);
     }
 
@@ -978,6 +1078,7 @@ class Sale extends OrderForm {
         tk.customer_id = '';
         tk.note        = '';
         tk.card        = null;
+        tk.coupon      = '';
         tk.day         = this.today();
 
         this.lines = [];
@@ -1032,6 +1133,9 @@ class Sale extends OrderForm {
 
         if (!line) return;
 
+        // Un producto lleva promoción o descuento, no los dos: primero se ofrece quitar la promo.
+        if (!line.discount && this.linePromo(line)) return this.promoLineMenu(index, true);
+
         if (!reasons.length) {
             alert({ icon: 'info', title: 'Sin motivos de descuento', text: 'No hay motivos de descuento dados de alta para esta empresa.', btn1: true, btn1Text: 'Entendido' });
             return;
@@ -1053,7 +1157,9 @@ class Sale extends OrderForm {
             lucideIcon: 'tag',
             width:      'max-w-md',
             saveText:   d ? 'Guardar' : 'Aplicar',
-            action:     d ? { text: 'Quitar descuento', lucideIcon: 'x', onClick: () => this.removeLineDiscount(index) } : null,
+            action:     d ? { text: 'Quitar descuento', lucideIcon: 'x', onClick: () => this.removeLineDiscount(index) }
+                      : line.promo_off ? { text: 'Volver a la promoción', lucideIcon: 'ticket-percent', onClick: () => this.restorePromo(index) }
+                      : null,
             json: [
                 {
                     id:       'ld_reason_id',
@@ -1220,9 +1326,12 @@ class Sale extends OrderForm {
         super.setQuantity(index, quantity);
     }
 
-    // Editar la partida (producto o línea libre) la rehace: el descuento se conserva si todavía cabe.
+    // Editar la partida (producto o línea libre) la rehace: el descuento se conserva si todavía cabe,
+    // y «Quitar promoción» también si sigue siendo el mismo producto.
     putLine(index, line) {
         const old = index === undefined ? null : this.lines[index];
+
+        if (old && old.promo_off && line.type === 'product' && Number(line.product_id) === Number(old.product_id)) line = { ...line, promo_off: true };
 
         if (old && old.discount && !line.discount) {
             const next = { ...line, discount: old.discount };
@@ -1237,12 +1346,14 @@ class Sale extends OrderForm {
         super.putLine(index, line);
     }
 
-    // El servidor recalcula el monto: aquí solo viaja lo que se eligió.
+    // El servidor recalcula el monto: aquí solo viaja lo que se eligió (y si se quitó la promoción).
     payload() {
         return super.payload().map((item, i) => {
-            const d = this.lines[i].discount;
+            const line = this.lines[i];
+            const d    = line.discount;
+            const out  = line.promo_off ? { ...item, promo_off: 1 } : item;
 
-            return d ? { ...item, discount: { reason_id: String(d.reason_id), mode: d.mode, value: String(d.value) } } : item;
+            return d ? { ...out, discount: { reason_id: String(d.reason_id), mode: d.mode, value: String(d.value) } } : out;
         });
     }
 
@@ -1592,9 +1703,295 @@ class Sale extends OrderForm {
         c.credit = Number(account.credit) || 0;
     }
 
-    // Ya neto de los descuentos por producto.
+    // Ya neto de los descuentos y las promociones de cada producto.
     saleTotal() {
-        return this.round2(this.lines.reduce((sum, line) => sum + this.unitPrice(line) * line.quantity - this.lineOff(line), 0));
+        return this.round2(this.lines.reduce((sum, line) => sum + this.unitPrice(line) * line.quantity - this.lineOff(line) - this.promoOff(line), 0));
+    }
+
+    // -- Promociones --
+
+    // Fecha, día y hora del servidor (PromoEngine.clock); sin el componente, los de la PC.
+    promoNow() {
+        if (this.clock) return this.clock();
+
+        const d   = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+
+        return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, weekday: d.getDay() || 7, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+    }
+
+    // El cliente del ticket ('' = Público en general). Antes de pintar el formulario, el guardado.
+    promoCustomer() {
+        const field = $('#of_customer_id');
+        const id    = field.length ? String(field.val() || '') : String(this.currentTicket().customer_id || '');
+
+        return id === '0' ? '' : id;
+    }
+
+    // Lo que PromoEngine necesita además de la hora: cupón, cliente y lo que ese cliente ya agotó.
+    promoCtx() {
+        const tk       = this.currentTicket();
+        const customer = this.promoCustomer();
+
+        return {
+            ...this.promoNow(),
+            codes:    tk && tk.coupon ? [tk.coupon] : [],
+            customer: customer !== '',
+            blocked:  customer ? (this.promoBlocked[customer] || []) : []
+        };
+    }
+
+    // Recalcula las promos del ticket por renglón (lines, por posición).
+    refreshPromo() {
+        const promos = (this.opts && this.opts.promotions) || [];
+
+        if (!window.PromoEngine || !promos.length) {
+            this.promo = { lines: {} };
+            return this.promo;
+        }
+
+        const ctx  = this.promoCtx();
+        const rows = this.lines.map((line) => ({
+            product_id:  line.type === 'product' ? Number(line.product_id) : 0,
+            category_id: line.type === 'product' ? (this.productCat.get(Number(line.product_id)) || 0) : 0,
+            price:       this.unitPrice(line),
+            quantity:    line.quantity,
+            blocked:     line.type !== 'product' || !!line.discount || !!line.promo_off
+        }));
+
+        this.promo = { lines: PromoEngine.applyLines(promos, rows, ctx) };
+
+        return this.promo;
+    }
+
+    // La promo del renglón (o null). Por posición: un renglón copiado ({...line}) no tiene.
+    linePromo(line) {
+        const i = this.lines.indexOf(line);
+
+        return i >= 0 && this.promo.lines[i] ? this.promo.lines[i] : null;
+    }
+
+    promoOff(line) {
+        const promo = this.linePromo(line);
+
+        return promo ? promo.amount : 0;
+    }
+
+    // Sobre cuánto descuenta la tarjeta: sin los renglones de una promo que no se acumula (promoCardBase).
+    cardBase() {
+        return this.round2(this.lines.reduce((sum, line) => {
+            const promo = this.linePromo(line);
+
+            if (promo && !promo.stacks_card) return sum;
+
+            return sum + this.unitPrice(line) * line.quantity - this.lineOff(line) - this.promoOff(line);
+        }, 0));
+    }
+
+    /*  La promo por monto sobre el subtotal, o null. No va con la tarjeta que
+        descuenta; el descuento manual y el premio la quitan en el cobro (SalePay). */
+    orderPromo(subtotal) {
+        const card   = this.currentTicket().card;
+        const promos = (this.opts && this.opts.promotions) || [];
+
+        if (!window.PromoEngine || !promos.length) return null;
+        if (card && card.discount_percent > 0) return null;
+
+        return PromoEngine.orderBest(promos, subtotal, this.promoCtx());
+    }
+
+    // Lo que la pantalla calculó, para que el servidor lo compare: {lines: {i: id}, order: id}.
+    promoPayload(order) {
+        const lines = {};
+
+        Object.keys(this.promo.lines).forEach((i) => { lines[i] = this.promo.lines[i].promotion_id; });
+
+        return { lines: lines, order: order ? order.promotion_id : 0 };
+    }
+
+    // Las promos que ya bajan algo en este ticket, una por promo con lo que ahorran juntas.
+    appliedPromos(order) {
+        const map = new Map();
+
+        Object.values(this.promo.lines).concat(order ? [order] : []).forEach((p) => {
+            if (!(p.amount > 0)) return;
+
+            const seen = map.get(p.promotion_id);
+
+            if (seen) seen.amount = this.round2(seen.amount + p.amount);
+            else map.set(p.promotion_id, { name: p.name, label: p.label, amount: p.amount });
+        });
+
+        return [...map.values()];
+    }
+
+    // El aviso del encabezado: solo sale cuando una promo ya se aplicó; tocarlo dice cuáles.
+    paintPromoPill(order) {
+        const title   = $('#posOrderTk .pos-tk-title');
+        const applied = this.appliedPromos(order);
+
+        $('#salePromoPill').remove();
+
+        if (!title.length || !applied.length) return;
+
+        const text = applied.length === 1 ? 'Promoción aplicada' : `${applied.length} promociones aplicadas`;
+        const pill = $('<button>', { type: 'button', id: 'salePromoPill', class: 'sale-promo-pill', 'aria-label': `${text}: ver cuáles` })
+            .append($('<i>', { 'data-lucide': 'ticket-percent', 'aria-hidden': 'true' }), $('<span>', { text: text }))
+            .on('click', () => this.showPromos(applied));
+
+        title.append(pill);
+
+        if (window.lucide) lucide.createIcons({ root: pill[0] });
+    }
+
+    // Las promos aplicadas en esta venta y cuánto baja cada una.
+    showPromos(applied) {
+        const item = (p) => `
+            <div class="sale-promo-item">
+                <span class="sale-promo-ico"><i data-lucide="ticket-percent"></i></span>
+                <span class="sale-promo-text">
+                    <b>${esc(p.name)}</b> <em>${esc(p.label)}</em>
+                    <small>Ahorra ${money(p.amount)}</small>
+                </span>
+            </div>`;
+
+        this.subModal({
+            id:         'modalSalePromos',
+            title:      'Promociones aplicadas',
+            subtitle:   'Ya están restadas en el total',
+            lucideIcon: 'ticket-percent',
+            width:      'max-w-md',
+            saveText:   false,
+            cancelText: 'Cerrar',
+            body:       `<div class="sale-promo-list">${applied.map(item).join('')}</div>`,
+            onSave:     () => {}
+        });
+    }
+
+    // «Quitar promoción»: con discount = true viene del botón de descuento y después lo abre.
+    async promoLineMenu(index, discount = false) {
+        const line  = this.lines[index];
+        const promo = line ? this.linePromo(line) : null;
+
+        if (!promo) return discount ? this.discountLine(index) : null;
+
+        const answer = await orderTurn.ask({
+            id:          'saleAskPromoOff',
+            icon:        'ticket-percent',
+            tone:        'amber',
+            title:       discount ? '¿Quitar la promoción para poner un descuento?' : '¿Quitar la promoción?',
+            detailHtml:  `«${esc(line.name)}» está en la promoción <b>${esc(promo.name)}</b>${promo.amount > 0 ? ` (−${money(promo.amount)})` : ''}. Un producto lleva promoción o descuento, no los dos.`,
+            okLabel:     'Quitar promoción',
+            cancelLabel: 'Conservar'
+        });
+
+        if (!answer.ok || !this.lines[index]) return;
+
+        this.lines[index].promo_off = true;
+        this.flash = index;
+        this.renderLines();
+
+        if (discount) this.discountLine(index);
+    }
+
+    restorePromo(index) {
+        const line = this.lines[index];
+
+        $('#modalSaleLineDiscount .cs-modal-cancel').trigger('click');
+
+        if (!line) return;
+
+        delete line.promo_off;
+
+        this.flash = index;
+        this.renderLines();
+
+        if (!this.linePromo(line)) {
+            alert({ icon: 'info', title: 'Sin promoción', text: `«${line.name}» ya no entra a ninguna promoción en este momento.`, btn1: true, btn1Text: 'Entendido' });
+        }
+    }
+
+    // Cada 30 s: si una promo empezó o terminó (o cambió lo que baja), se repinta el ticket.
+    promoTick() {
+        if (!this.pay || !$('#posOrderTk').length || $('#modalOrderPay').length) return;
+
+        this.refreshPromo();
+
+        const sig = JSON.stringify([this.promo.lines, this.orderPromo(this.saleTotal())]);
+
+        if (sig !== this.promoSig) {
+            this.promoSig = sig;
+            this.renderLines();
+        }
+    }
+
+    // El servidor mandó las promos al día (409 de addSale): se toman y se repinta el ticket.
+    promoRefresh(data) {
+        if (Array.isArray(data.promotions)) this.opts.promotions = data.promotions;
+        if (data.clock && window.PromoEngine) this.clock = PromoEngine.clock(data.clock);
+
+        const customer = this.promoCustomer();
+
+        if (customer && Array.isArray(data.promo_blocked) && data.promo_blocked.length) {
+            this.promoBlocked[customer] = [...new Set([...(this.promoBlocked[customer] || []), ...data.promo_blocked.map(Number)])];
+        }
+
+        this.renderLines();
+    }
+
+    // -- Cupón --
+
+    hasCoupons() {
+        return ((this.opts && this.opts.promotions) || []).some((p) => p.code);
+    }
+
+    // Aplicar o quitar (el mismo botón, como la tarjeta).
+    async toggleCoupon() {
+        const tk = this.currentTicket();
+
+        if (tk.coupon) {
+            tk.coupon = '';
+            this.ticketForm();
+            this.renderLines();
+            return;
+        }
+
+        const code = String($('#of_coupon').val() || '').trim();
+
+        if (!code) return this.warn('Escribe la clave del cupón.');
+        if (this.checkingCoupon) return;
+
+        this.checkingCoupon = true;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'checkCoupon', code: code } });
+
+        this.checkingCoupon = false;
+
+        if (!data || data.status != 200) {
+            alert({ icon: 'warning', title: 'Cupón no válido', text: (data && data.message) || 'No se pudo revisar el cupón.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        const promo = data.promotion;
+
+        this.opts.promotions = [...(this.opts.promotions || []).filter((p) => Number(p.id) !== Number(promo.id)), promo].sort((a, b) => a.id - b.id);
+
+        if (data.clock && window.PromoEngine) this.clock = PromoEngine.clock(data.clock);
+
+        tk.coupon = promo.code;
+
+        this.ticketForm();
+        this.renderLines();
+
+        const used = Object.values(this.promo.lines).some((p) => p.promotion_id === promo.id) || (this.orderPromo(this.saleTotal()) || {}).promotion_id === promo.id;
+
+        if (used) return;
+
+        const why = !PromoEngine.live(promo, this.promoCtx())
+            ? `vale ${PromoEngine.days(promo.weekdays).toLowerCase()}, ${PromoEngine.hours(promo).toLowerCase()}`
+            : (promo.kind === 'order' ? `pide una compra desde ${money(promo.min_amount)}` : 'ningún producto de la venta entra');
+
+        alert({ icon: 'info', title: `Cupón ${promo.code} en el ticket`, text: `Todavía no baja nada: «${promo.name}» ${why}.`, btn1: true, btn1Text: 'Entendido' });
     }
 
     // Descuento de la partida en pesos. Mismo redondeo que lineDiscount en ctrl-ventas.php.
@@ -1657,6 +2054,7 @@ class Sale extends OrderForm {
             customer_id: '',
             note:        '',
             card:        null,
+            coupon:      '',
             day:         this.today()
         };
     }
@@ -1777,7 +2175,7 @@ class Sale extends OrderForm {
                         return;
                     }
 
-                    lines.push(this.withDiscount({
+                    const item = {
                         id:         0,
                         type:       'product',
                         product_id: Number(product.id),
@@ -1786,7 +2184,12 @@ class Sale extends OrderForm {
                         quantity:   quantity,
                         details:    String(line.details || ''),
                         dedication: ''
-                    }, line.discount));
+                    };
+
+                    // «Quitar promoción» se queda con el ticket en espera.
+                    if (line.promo_off) item.promo_off = true;
+
+                    lines.push(this.withDiscount(item, line.discount));
                 });
 
                 // La tarjeta de un cliente que ya no está en la lista se quita: al cobrar se vuelve a leer.
@@ -1801,6 +2204,8 @@ class Sale extends OrderForm {
                     customer_id: keep && owner ? owner : (customers.has(customer) ? customer : ''),
                     note:        String(t.note || '').slice(0, 255),
                     card:        keep,
+                    // El cupón se vuelve a revisar al cobrar (si ya no vale, el servidor lo dice).
+                    coupon:      String(t.coupon || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20),
                     day:         String(t.day || '') || today
                 };
             })
@@ -1919,6 +2324,8 @@ class SalePay extends OrderPay {
     // Arma lo que OrderPay.start espera de payOptions con lo que ya tiene la pantalla: no se pide nada al ctrl.
     openSale(options = {}) {
         if (this.loading || this.saving || this.isOpen) return;
+
+        sale.refreshPromo();
 
         const subtotal = sale.saleTotal();
         const purse    = sale.opts.wallet_method;
@@ -2179,9 +2586,20 @@ class SalePay extends OrderPay {
 
     // -- Descuento de la tarjeta --
 
-    // Mismo redondeo que el servidor (cardDiscount y rewardDiscount en ctrl-ventas.php). Sin tarjeta, el de OrderPay.
+    /*  Mismo redondeo que el servidor (cardDiscount y rewardDiscount en ctrl-ventas.php).
+        Sin tarjeta: el manual de OrderPay si se escribió uno; si no, la promo por monto. */
     discountCalc() {
-        if (!this.cardDiscounts()) return super.discountCalc();
+        if (!this.cardDiscounts()) {
+            const manual = super.discountCalc();
+
+            if (this.discOpen && (manual.amount > 0 || manual.error)) return manual;
+
+            const promo = sale.orderPromo(this.o.subtotal);
+
+            if (!promo) return manual;
+
+            return { amount: promo.amount, error: '', reason: null, value: promo.amount, percent: promo.percent, promo: promo };
+        }
 
         if (this.redeem) {
             const amount = ordRound(Math.min(this.card.reward_value, this.o.subtotal));
@@ -2196,14 +2614,25 @@ class SalePay extends OrderPay {
             };
         }
 
+        // Sin los productos de una promo que no se acumula (sale.cardBase).
         return {
-            amount:  sale.cardOff(this.o.subtotal, this.card),
+            amount:  sale.cardOff(sale.cardBase(), this.card),
             error:   '',
             reason:  null,
             value:   this.card.discount_percent,
             percent: this.card.discount_percent,
             card:    true
         };
+    }
+
+    // La promo por monto se dice arriba del botón «Descuento»: escribir uno manual la quita.
+    discArea() {
+        const area  = super.discArea();
+        const promo = this.cardDiscounts() ? null : sale.orderPromo(this.o.subtotal);
+
+        if (!promo) return area;
+
+        return `<p class="pa-note-line">${this.ico('ticket-percent')}<span>Promoción <b>${esc(promo.name)}</b>: −${money(promo.amount)}. Si pones otro descuento, la promoción se quita.</span></p>${area}`;
     }
 
     // El descuento lo pone la tarjeta: su porcentaje o el premio de sellos que se va a canjear.
@@ -2220,7 +2649,7 @@ class SalePay extends OrderPay {
         const all  = c.credit > 0.005 && c.applied <= 0;
         const name = (id) => { const m = this.methodOf(id); return m ? esc(m.name) : 'Pago'; };
         const row  = (dt, dd, rowCls = '', ddCls = '') => `<div${rowCls ? ` class="${rowCls}"` : ''}><dt>${dt}</dt><dd${ddCls ? ` class="${ddCls}"` : ''}>${dd}</dd></div>`;
-        const why  = c.d.reason ? esc(c.d.reason.name) : (this.redeem ? 'premio de la tarjeta' : 'tarjeta');
+        const why  = c.d.reason ? esc(c.d.reason.name) : (c.d.promo ? `promoción ${esc(c.d.promo.name)}` : (this.redeem ? 'premio de la tarjeta' : 'tarjeta'));
 
         let how = '';
 
@@ -2256,8 +2685,8 @@ class SalePay extends OrderPay {
         this.setBusy(true);
         $('#paConfirmYes').prop('disabled', true).find('[data-label]').text('Cobrando…');
 
-        // El descuento de la tarjeta lo calcula el servidor con card_id: solo se manda el manual.
-        const discount = c.d.amount > 0 && !c.d.card
+        // El descuento de la tarjeta y la promo por monto los calcula el servidor: solo se manda el manual.
+        const discount = c.d.amount > 0 && !c.d.card && !c.d.promo
             ? JSON.stringify({
                 reason_id: c.d.reason.id,
                 percent:   this.discMode === 'percent' ? c.d.value : '',
@@ -2278,7 +2707,10 @@ class SalePay extends OrderPay {
                 discount:    discount,
                 credit:      c.credit > 0.005 ? '1' : '',
                 card_id:     this.card ? this.card.id : '',
-                redeem:      this.card && this.redeem ? '1' : ''
+                redeem:      this.card && this.redeem ? '1' : '',
+                // Lo que la pantalla calculó de promociones: el servidor lo compara (409 si cambió).
+                promos:      JSON.stringify(sale.promoPayload(c.d.promo || null)),
+                coupon:      sale.currentTicket().coupon || ''
             }
         });
 
@@ -2287,6 +2719,23 @@ class SalePay extends OrderPay {
             this.closeQuiet('modalOrderPay', this.modal.close);
             this.busy = false;
             orderTurn.locked(data);
+            return;
+        }
+
+        // Las promociones cambiaron (empezó o terminó una, o llegó a su límite): el ticket se repinta y se cobra otra vez.
+        if (data && data.status == 409 && data.promo_code === 'promo_changed') {
+            this.closeQuiet('modalOrderPay', this.modal.close);
+            this.busy = false;
+
+            sale.promoRefresh(data);
+
+            alert({
+                icon:     'warning',
+                title:    data.title || 'Las promociones cambiaron',
+                text:     data.message || 'Revisa el total y cobra otra vez.',
+                btn1:     true,
+                btn1Text: 'Entendido'
+            });
             return;
         }
 
@@ -2421,7 +2870,8 @@ class SalePay extends OrderPay {
     show() recibe las opciones de alert() y responde como SweetAlert
     ({ isConfirmed, isDismissed }): quien espera la respuesta no cambia.
     btn1 = el botón principal, btn2 = el de cancelar; con solo btn2, ese es el
-    único y cuenta como cancelar. Sin botones se cierra solo (timer).
+    único y cuenta como cancelar. btn3 (con btn2) = un tercero que responde
+    isDenied, como el deny de SweetAlert. Sin botones se cierra solo (timer).
     Esc = cancelar (o el único botón); Enter = el botón con el foco. */
 class SaleNotice extends Templates {
 
@@ -2440,18 +2890,20 @@ class SaleNotice extends Templates {
         const ask    = o.icon === 'question';
         const ok     = ask || !!o.btn1;
         const cancel = ask || !!o.btn2;
+        const deny   = !!o.btn3 && cancel;
         const html   = String(o.html || '');
         const id     = `saleNotice${++this.count}`;
 
         return new Promise((resolve) => {
-            let done = false;
+            let done   = false;
+            let denied = false;
 
             const finish = (confirmed) => {
                 if (done) return;
 
                 done = true;
                 document.removeEventListener('keydown', onKey, true);
-                resolve({ isConfirmed: confirmed, isDenied: false, isDismissed: !confirmed });
+                resolve({ isConfirmed: confirmed && !denied, isDenied: denied, isDismissed: !confirmed && !denied });
             };
 
             // Esc y Enter son del aviso: no llegan a la pantalla ni a la ventana de abajo.
@@ -2486,8 +2938,9 @@ class SaleNotice extends Templates {
                 onCancel:    () => finish(false)
             };
 
-            // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa.
+            // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
             if (html) opts.width = 'w-[380px]';
+            if (deny) opts.width = 'w-[420px]';
 
             this.alertBox(opts);
 
@@ -2496,11 +2949,30 @@ class SaleNotice extends Templates {
             // El html va en su propio bloque: dentro del <p> del detalle, sus <p> y <div> se romperían.
             if (html) box.find('.tf-alert-card > :first-child').append(`<div class="w-full mt-1.5 text-[13px] text-gray-600">${html}</div>`);
 
+            /*  btn3 (el deny de SweetAlert, p. ej. «Cerrar el día» al cerrar turno): un
+                tercer botón que responde isDenied. Cierra con el de cancelar del
+                alertBox, que ya sabe animar y quitar el aviso. Sin btn1 va después
+                del único botón y se lleva el foco. */
+            if (deny) {
+                const main   = box.find('[data-ab-ok]');
+                const closer = box.find('[data-ab-cancel]').length ? box.find('[data-ab-cancel]') : main;
+                const third  = $('<button>', { type: 'button', 'data-ab-deny': '', class: 'flex-1 min-w-[110px] whitespace-nowrap py-2.5 rounded-xl text-[12px] font-bold text-white transition-all sale-notice-deny', text: o.btn3Text || 'Continuar' })
+                    .on('click', () => {
+                        denied = true;
+                        closer.trigger('click');
+                    });
+
+                main.removeClass('w-full').addClass('flex-1 min-w-[110px] whitespace-nowrap');
+
+                if (ok) third.insertBefore(main);
+                else third.insertAfter(main);
+            }
+
             if (window.lucide && box.length) lucide.createIcons({ root: box[0] });
 
             document.addEventListener('keydown', onKey, true);
 
-            if (ok || cancel) setTimeout(() => box.find('[data-ab-ok]').trigger('focus'), 60);
+            if (ok || cancel) setTimeout(() => box.find(ok || !deny ? '[data-ab-ok]' : '[data-ab-deny]').trigger('focus'), 60);
         });
     }
 }

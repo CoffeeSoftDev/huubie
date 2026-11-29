@@ -68,10 +68,13 @@ class PaymentMethods extends Templates {
                 f_size: 12,
                 design: 'flowbite',
                 striped: true,
-                center: [3, 4, 5, 6, 7, 8, 9]
+                center: [3, 4, 5, 6, 7, 8]
             },
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
+
+                // createTable llama success antes de pintar la tabla: el arrastre va después.
+                setTimeout(() => this.bindSort(), 0);
             }
         });
     }
@@ -299,6 +302,43 @@ class PaymentMethods extends Templates {
                 notify(response);
             }
         });
+    }
+
+    // -- Orden manual --
+
+    /*  Se ordena arrastrando la fila por su agarradera (primera columna, antes del método). Solo
+        las filas propias tienen agarradera: las plantillas de Huubie se quedan
+        quietas. Ese orden es el que sale al cobrar. SortableJS (CDN, igual que
+        Accesos de developer) lo carga layout/scripts.php. */
+    bindSort() {
+        const body = $('#tbPaymentMethods tbody');
+
+        if (!body.length || typeof Sortable === 'undefined') return;
+
+        body.children('tr').has('.cp-orden-grip').addClass('cp-orden-fila');
+
+        Sortable.create(body[0], {
+            draggable: 'tr.cp-orden-fila',
+            handle: '.cp-orden-grip',
+            animation: 150,
+            ghostClass: 'cp-orden-fantasma',
+            onEnd: (e) => {
+                if (e.oldIndex !== e.newIndex) this.saveOrder();
+            }
+        });
+    }
+
+    // Manda los ids en el orden en que quedaron. Sin aviso de éxito: la tabla recargada ya lo muestra.
+    async saveOrder() {
+        const ids = $('#tbPaymentMethods .cp-orden-grip').map((_, el) => $(el).data('id')).get().join(',');
+
+        $('#tbPaymentMethods').addClass('cp-orden-guardando');
+
+        const response = await useFetch({ url: this._link, data: { opc: 'orderPaymentMethods', ids } });
+
+        if (!response || response.status != 200) notify(response);
+
+        this.ls();
     }
 
     status(id, active) {

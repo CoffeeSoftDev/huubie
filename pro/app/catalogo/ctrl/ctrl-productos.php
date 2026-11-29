@@ -21,7 +21,7 @@ class ctrl extends core {
     // Opciones del filtro. Fuera de la Matriz las categorías también incluyen las de ella.
     public function init() {
         $fail = $this->needBranch();
-        if ($fail) return array_merge($fail, ['categories' => [], 'origins' => [], 'inventory' => [], 'isMain' => true, 'main' => '']);
+        if ($fail) return array_merge($fail, ['categories' => [], 'origins' => [], 'isMain' => true, 'main' => '']);
 
         $main = $this->mainBranch();
 
@@ -29,13 +29,25 @@ class ctrl extends core {
             'status'     => 200,
             'categories' => $this->qFilterCategories($this->branchId(), $this->mainBranchId()),
             'origins'    => $this->originOptions(),
-            'inventory'  => $this->inventoryOptions(),
             'isMain'     => $this->isMainBranch(),
             'main'       => isset($main['name']) ? $main['name'] : ''
         ];
     }
 
-    // Opciones del modal. keep_* conserva la categoría y la subcategoría actuales aunque estén inactivas.
+    /*  Las unidades que se ofrecen al producto, en este orden: código de la tabla
+        unit de Inventarios => nombre en pantalla. La tabla tiene más (Gramo, Lata,
+        Rebanada...) para los insumos; aquí solo estas. */
+    private const PRODUCT_UNITS = [
+        'KG'    => 'Kilogramo',
+        'LT'    => 'Litro',
+        'ML'    => 'Mililitro (ml)',
+        'PZA'   => 'Pieza',
+        'PAQ'   => 'Paquete',
+        'BOLSA' => 'Bolsa',
+        'CAJA'  => 'Caja'
+    ];
+
+    // Opciones del modal. keep_* conserva la categoría, la subcategoría y la unidad actuales aunque ya no se ofrezcan.
     public function formOptions() {
         $fail = $this->needBranch();
         if ($fail) return array_merge($fail, ['categories' => [], 'subcategories' => [], 'kinds' => [], 'units' => [], 'areas' => []]);
@@ -48,15 +60,14 @@ class ctrl extends core {
             'subcategories' => $this->qSubcategoryOptions($branch, $this->postId('keep_subcategory_id')),
             'kinds'         => $this->productKinds(),
             // Unidades y áreas del módulo Inventarios: las de la empresa y las de los almacenes de la sucursal.
-            'units'         => $this->qUnitOptions($this->companyId()),
+            'units'         => $this->unitOptions($this->postId('keep_unit_id')),
             'areas'         => $this->fichaAreas($this->companyId(), $branch)
         ];
     }
 
     /*  En la Matriz: lo suyo. En otra sucursal: lo suyo y lo que hereda de la Matriz;
         lo heredado solo sale con «Activos» (uno inactivo de la Matriz no se le ofrece).
-        origin: '' todos, 'own' propios, 'main' de la Matriz.
-        inventory: '' todos, '1' con inventario, '0' sin inventario. */
+        origin: '' todos, 'own' propios, 'main' de la Matriz. */
     public function lsProducts() {
         $fail = $this->needBranch();
         if ($fail) return $fail;
@@ -67,8 +78,7 @@ class ctrl extends core {
         $isMain     = $this->isMainBranch();
         $active     = $this->activeFilter();
         $origin     = $isMain ? '' : $this->post('origin');
-        $inventory  = in_array($this->post('inventory'), ['0', '1'], true) ? (int) $this->post('inventory') : null;
-        $count      = $this->qCountProducts($company, $branch, $main);
+        $count     = $this->qCountProducts($company, $branch, $main);
         $categoryId = $this->selectOrNull('category_id');
         $category   = $categoryId === null ? null : $this->qCategoryName($categoryId, $branch, $main);
         $items      = [];
@@ -85,10 +95,6 @@ class ctrl extends core {
             foreach ($this->qListMainProducts($company, $branch, $main, $category) as $item) {
                 $items[] = $item + ['from_main' => 1, 'twin_main' => 0, 'own_elsewhere' => 0];
             }
-        }
-
-        if ($inventory !== null) {
-            $items = array_values(array_filter($items, fn ($item) => (int) $item['is_inventoriable'] === $inventory));
         }
 
         // El último creado arriba: el id crece con cada alta (propios y de la Matriz viven en la misma tabla).
@@ -309,14 +315,6 @@ class ctrl extends core {
         ];
     }
 
-    private function inventoryOptions() {
-        return [
-            ['id' => '',  'valor' => 'Todos'],
-            ['id' => '1', 'valor' => 'Con inventario'],
-            ['id' => '0', 'valor' => 'Sin inventario']
-        ];
-    }
-
     /*  La sección Inventario de la ficha, validada (FichaInventario). null =
         no lleva inventario: lo guardado se conserva por si lo vuelven a
         encender. Con 'status' es la respuesta de error. */
@@ -404,6 +402,12 @@ class ctrl extends core {
         if ($this->tooLong($description, 1000)) return $this->fail(400, 'La descripción admite hasta 1000 caracteres.');
         if ($price === null)                    return $this->fail(400, 'Escribe el precio de venta: un número mayor o igual a 0.');
         if ($cost === null)                     return $this->fail(400, 'El costo debe ser un número mayor o igual a 0.');
+        if ($categoryId === null)               return $this->fail(400, 'Elige la categoría del producto.');
+
+        // Con inventario la unidad es obligatoria (un servicio nunca lleva inventario).
+        if ($kind !== 'service' && $this->flag('is_inventoriable') === 1 && $unitId === null) {
+            return $this->fail(400, 'Elige la unidad: si lleva inventario es obligatoria.');
+        }
 
         $problem = $this->categoryProblem($categoryId, $current ? (int) $current['category_id'] : 0);
         if ($problem) return $problem;
@@ -483,6 +487,25 @@ class ctrl extends core {
         return $this->fail(409, $message);
     }
 
+    /*  Unidades del select en el orden de PRODUCT_UNITS. La que ya tenía el
+        producto, si es otra (Gramo, Lata...), va al final con su nombre: así
+        editarlo no la borra. */
+    private function unitOptions($keepId) {
+        $codes = array_keys(self::PRODUCT_UNITS);
+        $rank  = function ($row) use ($codes) {
+            $at = array_search(strtoupper(trim($row['code'])), $codes, true);
+            return $at === false ? count($codes) : $at;
+        };
+
+        $rows = $this->qUnitOptions($this->companyId(), $codes, $keepId);
+        usort($rows, fn ($a, $b) => $rank($a) <=> $rank($b));
+
+        return array_map(fn ($row) => [
+            'id'    => $row['id'],
+            'valor' => self::PRODUCT_UNITS[strtoupper(trim($row['code']))] ?? $row['name']
+        ], $rows);
+    }
+
     // -- Filas --
 
     private function productRow($item, $isMain) {
@@ -513,9 +536,25 @@ class ctrl extends core {
     // Foto + nombre + SKU, como la celda de producto de alpha.
     private function productCell($item) {
         return '<div class="flex items-center gap-3">'
-            . $this->productPhoto($item['image'])
+            . $this->productThumb($item)
             . '<div class="min-w-0">' . cellTitle($item['name'], $item['sku']) . '</div>'
             . '</div>';
+    }
+
+    /*  Sin foto: el ícono de su categoría, el mismo que muestra Categorías
+        (el elegido o el automático por el nombre). Sin categoría: el cuadro de imagen de siempre. */
+    private function productThumb($item) {
+        $category = trim((string) ($item['category'] ?? ''));
+
+        if (trim((string) $item['image']) !== '' || $category === '') {
+            return $this->productPhoto($item['image']);
+        }
+
+        $icon = $this->categoryIconFor(['icon' => $item['category_icon'] ?? '', 'name' => $category]);
+
+        return '<div class="cp-foto cp-foto-vacia cp-foto-cat" role="img" aria-label="Sin foto: ícono de su categoría">'
+             . $this->categoryIconSvg($icon)
+             . '</div>';
     }
 
     /*  Matriz: «Compartido» y cuántas sucursales venden el suyo.

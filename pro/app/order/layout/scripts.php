@@ -36,6 +36,10 @@
     <script src="<?= $asset('assets/components/coffee-modal-form.js') ?>"></script>
     <script src="<?= $asset('assets/components/pos-catalog.js') ?>"></script>
     <script src="<?= $asset('assets/components/pos-ticket.js') ?>"></script>
+    <?php if ($script === 'ventas'): ?>
+    <!-- Promociones automáticas: la misma cuenta que mdl-promociones.php (Vender pinta el ticket con ella). -->
+    <script src="<?= $asset('assets/components/promo-engine.js') ?>"></script>
+    <?php endif; ?>
 
     <?php
     /*  Primero el detalle (ayudantes esc/money), luego la captura (usa los

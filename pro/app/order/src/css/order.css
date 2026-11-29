@@ -1826,6 +1826,16 @@ body.dark-mode .cs-modal-save kbd.ord-key { border-color: rgb(255 255 255 / .35)
 .ord-close-row > b { font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ord-close-note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.45; }
 
+/* «¿Qué sigue?» al cerrar turno (pedido-turno.js › closeNext): «Cerrar el día» es el botón
+   deny de SweetAlert (rojo de fábrica); va en el azul de «Cierre del día» de la franja. */
+.swal2-popup:has(.ord-close-next) .swal2-deny { background-color: #2A55A3 !important; font-size: 0.8rem !important; }
+.swal2-popup:has(.ord-close-next) .swal2-deny:focus { box-shadow: 0 0 0 3px rgb(42 85 163 / .3) !important; }
+.ord-close-next { font-weight: 600; }
+
+/* El mismo tercer botón en Ventas, donde alert() es SaleNotice (alertBox; ventas.js › show). */
+button.sale-notice-deny { background-color: #2A55A3; }
+button.sale-notice-deny:hover { background-color: #234A8F; }
+
 body.dark-mode .ord-close-rows,
 body.dark-mode .ord-close-row + .ord-close-row { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-close-row { color: var(--dk-text-soft, #D1D5DB); }
@@ -1857,16 +1867,18 @@ body.dark-mode .ord-close-diff.is-blind { color: var(--dk-text-soft, #D1D5DB); b
 
 /* Cierre del día: las medidas del «Cierre del Día» de alpha (app.js › printDailyClose),
    tomadas de su modal en pantalla: 940 px (82vw), cuerpo con 16 px, lateral de 220 px,
-   16 px entre columnas y la vista previa de 62vh (mínimo 380) con 24 px de relleno, que
-   deja la hoja en 622 px. Sin pie: alpha solo se cierra con la ×.
+   16 px entre columnas y la vista previa con 24 px de relleno, que deja la hoja en
+   622 px. El alto bajó de 62vh (mínimo 380, el de alpha) a 56vh (mínimo 360) el 29/11/2026:
+   la vista previa se veía muy grande. Sin pie: alpha solo se cierra con la ×.
    El alto es fijo: si siguiera al papel, la ventana se recentraría con cada clic de
    zoom y el botón se movería debajo del cursor. */
 #modalOrderClosure .cs-modal-panel { width: 82vw; max-width: 940px; }
 #modalOrderClosure .cs-modal-foot { display: none; }
 #modalOrderClosure .ord-desk { gap: 16px; padding: 16px 17px; }   /* 17: el borde de 1 px del modal de alpha */
 #modalOrderClosure .ord-desk-side { width: 220px; }
-#modalOrderClosure .ord-desk-view { height: 62vh; min-height: 380px; }
+#modalOrderClosure .ord-desk-view { height: 56vh; min-height: 360px; }
 #modalOrderClosure .ord-desk-modes { padding: 24px 24px 0; }
+#modalOrderClosure .ord-desk-modes .ord-z-tools { position: static; flex-shrink: 0; margin: 0 0 0 auto; }   /* el zoom, en la fila de «Vista previa» (deskPaper) */
 #modalOrderClosure .ord-desk-view .ord-desk-paper { flex: 1; height: auto; max-height: none; min-height: 0; padding: 16px 10px 24px; }   /* 10 + los 14 del iframe = los 24 de alpha */
 
 /* Alpha oculta las barras de scroll (index.php): sin el hueco de la barra, la hoja mide lo mismo. */
@@ -1876,7 +1888,7 @@ body.dark-mode .ord-close-diff.is-blind { color: var(--dk-text-soft, #D1D5DB); b
    Reporte y Hoja carta en segmentos, Destino en 3 botones grandes y un botón principal que
    dice qué va a salir (apagado, abajo dice por qué). El panel no pasa del alto de la hoja:
    si no cabe (días pendientes + Cerrar día), baja con la rueda. */
-#modalOrderClosure .ord-desk-side { gap: 8px; max-height: max(380px, 62vh); overflow-y: auto; scrollbar-width: thin; }
+#modalOrderClosure .ord-desk-side { gap: 8px; max-height: max(360px, 56vh); overflow-y: auto; scrollbar-width: thin; }
 .ord-desk-seg { display: flex; }
 .ord-desk-seg button.ord-seg { flex: 1; height: 34px; font-size: 13px; }
 .ord-desk-seg button.ord-seg:disabled { opacity: .45; cursor: not-allowed; }
@@ -1888,8 +1900,8 @@ body:not(.dark-mode) .ord-desk-seg button.ord-seg.is-active {
 }
 
 .ord-desk-dest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.ord-desk-dest button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 50px; padding: 0 2px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 10px; background: #FFFFFF; color: rgb(var(--gray-700, 68 64 60)); font-size: 11px; font-weight: 600; }
-.ord-desk-dest button svg { width: 20px; height: 20px; }
+.ord-desk-dest button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 44px; padding: 0 2px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 10px; background: #FFFFFF; color: rgb(var(--gray-700, 68 64 60)); font-size: 11px; font-weight: 600; }
+.ord-desk-dest button svg { width: 16px; height: 16px; }
 .ord-desk-dest button:hover { border-color: rgb(var(--brand-600, 192 90 64)); color: rgb(var(--brand-700, 168 74 51)); }
 .ord-desk-dest button.is-active { border-color: rgb(var(--brand-600, 192 90 64)); background: rgb(var(--brand-600, 192 90 64) / .08); color: rgb(var(--brand-600, 192 90 64)); box-shadow: inset 0 0 0 1px rgb(var(--brand-600, 192 90 64)); }
 
@@ -1933,6 +1945,32 @@ select.ord-desk-select {
 select.ord-desk-select:focus { border-color: rgb(var(--brand-600, 192 90 64)) !important; box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .15); }
 
 .ord-desk-count { padding: 4px 10px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; }
+
+/* Cierre de turno › conteo de caja (pedido-turno.js › deskCount): una forma de pago por
+   renglón; arriba el nombre y lo esperado, abajo el campo y la diferencia. Con muchas
+   formas, la lista se desplaza y los botones siguen a la vista. */
+#modalOrderTurnDesk .ord-desk-count { max-height: 360px; overflow-y: auto; scrollbar-width: thin; }
+.ord-count-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.ord-count-head > span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-count-head > small { font-size: 11px; color: rgb(var(--gray-400, 168 162 158)); }
+.ord-count { padding: 6px 0; border-top: 1px solid rgb(var(--gray-100, 245 245 244)); }
+.ord-count-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ord-count-top > label { min-width: 0; margin: 0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px !important; font-weight: 600; color: rgb(var(--gray-900, 28 25 23)) !important; }
+.ord-count-exp { flex-shrink: 0; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-count-exp b { font-weight: 600; font-variant-numeric: tabular-nums; color: rgb(var(--gray-700, 68 64 60)); }
+.ord-count .ord-cut-row { padding: 4px 0 0; }
+.ord-count .ord-cut-v { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.ord-count-none { margin: 4px 0 6px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+
+/* Sin «Ver corte del turno abierto», Resumido y Detallado se apagan hasta cerrar (deskPaper). */
+#modalOrderTurnDesk .ord-desk-modes button.ord-seg:disabled { opacity: .45; cursor: not-allowed; }
+
+body.dark-mode .ord-count { border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-count-top > label { color: var(--dk-text, #F3F4F6) !important; }
+body.dark-mode .ord-count-head > span,
+body.dark-mode .ord-count-exp,
+body.dark-mode .ord-count-none { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-count-exp b { color: var(--dk-text-soft, #D1D5DB); }
 .ord-desk-warn { margin: 0 0 8px; padding: 8px 10px; border: 1px solid #FDE68A; border-radius: 8px; background: #FFFBEB; color: #92400E; font-size: 12px; font-weight: 600; line-height: 1.4; }
 
 .ord-desk-alert { padding: 8px; border: 1px solid #FDE68A; border-radius: 10px; background: #FFFBEB; }
@@ -3892,6 +3930,35 @@ body.dark-mode .ld-row.is-off b { color: #FBBF24; }
 body.dark-mode .ld-row.is-net { border-top-color: var(--dk-line, #374151); }
 body.dark-mode .ld-note.is-ok { color: #6EE7B7; }
 body.dark-mode .ld-note.is-bad { color: #FCA5A5; }
+
+/* -- Ventas · promociones (ventas.js › refreshPromo, paintPromoPill, showPromos) --
+   Chip ámbar con la etiqueta («2x1») en el renglón; el aviso «Promoción aplicada»
+   junto al título del ticket (solo si alguna ya bajó algo) y su lista.
+   button.X y no .X: el preflight de Tailwind CDN pisa el fondo de [type=button]. */
+.pos-tkl-chip.t-amber { background: #FEF3C7; color: #92400E; }
+body.dark-mode .pos-tkl-chip.t-amber { background: rgba(251, 191, 36, .16); color: #FCD34D; }
+
+button.sale-promo-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; margin-left: 8px; padding: 0 8px; border: 1px solid #FDE68A; border-radius: 999px; background: #FFFBEB; color: #92400E; font-size: 10.5px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer; vertical-align: middle; }
+button.sale-promo-pill svg { width: 12px; height: 12px; }
+button.sale-promo-pill:hover { border-color: #F59E0B; }
+button.sale-promo-pill:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(245, 158, 11, .3); }
+body.dark-mode button.sale-promo-pill { border-color: rgba(251, 191, 36, .35); background: rgba(251, 191, 36, .12); color: #FCD34D; }
+
+/* csModal con body no trae margen (reference_csmodal_body_sin_padding): lo pone la lista. */
+.sale-promo-list { display: flex; flex-direction: column; gap: 8px; padding: 1.25rem 1.5rem; }
+.sale-promo-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; }
+.sale-promo-ico { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; background: #FEF3C7; color: #B45309; }
+.sale-promo-ico svg { width: 15px; height: 15px; }
+.sale-promo-text { min-width: 0; font-size: 13px; line-height: 1.4; color: rgb(var(--gray-800, 41 37 36)); }
+.sale-promo-text b { font-weight: 600; }
+.sale-promo-text em { margin-left: 4px; padding: 1px 6px; border-radius: 5px; background: #FEF3C7; color: #92400E; font-size: 11px; font-style: normal; font-weight: 700; }
+.sale-promo-text small { display: block; margin-top: 2px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+
+body.dark-mode .sale-promo-item { border-color: var(--dk-line, #374151); }
+body.dark-mode .sale-promo-text { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .sale-promo-text small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .sale-promo-ico,
+body.dark-mode .sale-promo-text em { background: rgba(251, 191, 36, .16); color: #FCD34D; }
 
 /* -- Ventas · tema oscuro como alpha/pedidos --
    Solo dentro de #posOrderHost.sale-pos (la clase la pone Sale.layout()), así
