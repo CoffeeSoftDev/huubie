@@ -29,6 +29,7 @@ class OrderForm extends Templates {
         this.failed       = null;   // la respuesta de formOptions que no abrió (loadOptions quiet)
         this.ticketFirst  = true;   // Pedidos y Ventas: primero la card del ticket y después el catálogo
         this.chipArrows   = true;   // Pedidos y Ventas: categorías del catálogo en carril con flechas
+        this.cardPreview  = true;   // vista previa del pastel desde el nombre de la card (Pedidos y Ventas)
         this.toastTimer   = null;   // aviso negro del cambio de sucursal (branchToast)
         this.dataReady    = false;  // Pedidos: «Datos del pedido» ya capturados (toList); abre la lista y el catálogo
         this.twoTabs      = false;  // Pedidos: el ticket va en pestañas Datos | Lista (ticket); Ventas no
@@ -273,6 +274,50 @@ class OrderForm extends Templates {
         field[0].setSelectionRange(1, 1);
     }
 
+    /*  Lo escrito no está en la lista: en lugar de «No se encontraron resultados»
+        sale «Agregar cliente «…»» dentro de la lista de select2; mousedown no le
+        quita el foco al buscador. También en Ventas. */
+    addCustomerOption() {
+        const term  = this.customerTerm();
+        const label = $('<span>').text('Agregar cliente');
+
+        if (term) label.append(' ', $('<b>').text(`«${term}»`));
+
+        // El nombre completo va en el title (con .attr: el title de las props de jQuery arma un popover).
+        return $('<button>', { type: 'button', class: 'sale-cus-add' })
+            .attr('title', term ? `Agregar cliente «${term}»` : 'Agregar cliente')
+            .append($('<i>', { class: 'icon-user-add' }), label)
+            .on('mousedown', (e) => e.preventDefault())
+            .on('click', () => this.addTypedCustomer());
+    }
+
+    // Con «Agregar cliente» a la vista, Enter en el buscador hace lo mismo.
+    enterAddsCustomer() {
+        $('#of_customer_id').on('select2:open', () => {
+            $('.select2-container--open .select2-search__field')
+                .off('keydown.addCustomer')
+                .on('keydown.addCustomer', (e) => {
+                    if (e.key !== 'Enter' || !$('.select2-container--open .sale-cus-add').length) return;
+
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.addTypedCustomer();
+                });
+        });
+    }
+
+    addTypedCustomer() {
+        const term = this.customerTerm();
+
+        $('#of_customer_id').select2('close');
+        this.customer(term);
+    }
+
+    // Lo escrito en el buscador de clientes (abierto).
+    customerTerm() {
+        return String($('.select2-container--open .select2-search__field').val() || '').trim();
+    }
+
     /*  Lo que se revisa antes de editar: que se pueda y, si el pedido ya está en
         un corte, el aviso. ask = false sin el aviso: pedido.php lo abre ya
         avisado desde la lista (y al recargar no se repite). null = no se edita.
@@ -462,8 +507,8 @@ class OrderForm extends Templates {
         this.notify('formClosed');
     }
 
-    // La página se entera de que la captura abrió o cerró: pedido.js le da su dirección
-    // (?id=) y al cerrar regresa a la lista (OrderPage). Ventas no tiene esos métodos.
+    // La página se entera de que la captura abrió, guardó o cerró: pedido.js le da su dirección
+    // (?id=) y al cerrar decide a dónde va (OrderPage). Ventas no tiene esos métodos.
     notify(event) {
         if (typeof orders !== 'undefined' && orders && orders !== this && typeof orders[event] === 'function') orders[event](this.order);
     }
@@ -515,15 +560,14 @@ class OrderForm extends Templates {
     // sale-cat (foto más alta, nombre en una línea, categorías en una fila; order.css).
     // Las cards con foto van primero; entre ellas sigue el orden del ctrl (por nombre).
     catalog() {
-        const tone = 'var(--po-brand)';
-
         this.looks  = {};
         this.photos = {};
 
         // El ícono elegido en Catálogo › Categorías; sin él, el que toca por el nombre.
+        // El color también sale de ahí; sin color, '' = el gris de pos-catalog / pos-ticket.
         const categories = (this.opts.categories || []).map((c) => {
             const name = this.categoryName(c.name);
-            const look = { icon: c.icon || this.categoryIcon(name), tone: tone };
+            const look = { icon: c.icon || this.categoryIcon(name), tone: c.color || '' };
 
             this.looks[c.id] = look;
 
@@ -531,7 +575,7 @@ class OrderForm extends Templates {
         });
 
         const json = (this.opts.products || []).map((p) => {
-            const look  = this.looks[p.category_id] || { icon: 'package', tone: tone };
+            const look  = this.looks[p.category_id] || { icon: 'package', tone: '' };
             const image = String(p.image || '').trim();
             const photo = {
                 image:    image ? fileUrl(image) : '',
@@ -557,13 +601,16 @@ class OrderForm extends Templates {
         // sort es estable: los que no tienen foto conservan su orden.
         json.sort((a, b) => (b.image ? 1 : 0) - (a.image ? 1 : 0));
 
-        this.posCatalog({
+        // Se guarda para abrir la vista previa desde el ticket (Ventas › previewLine).
+        this.catalogView = this.posCatalog({
             parent:     'posOrderCatalogMain',
             id:         'posOrderCatalogList',
             class:      'flex-1 min-h-0 flex flex-col sale-cat',
             json:       json,
             categories: categories,
             arrows:     this.chipArrows,
+            // El nombre (mouse) o dejar el dedo en la card (táctil) abre la foto del pastel en grande.
+            preview:    this.cardPreview,
             actions:    this.catalogActions(),
             onAdd:      (item) => this.addProduct(item.id)
         });
@@ -687,8 +734,16 @@ class OrderForm extends Templates {
 
         /*  Cerrado se lee como un campo de búsqueda: la opción «0» que pone
             coffeeForm pasa a placeholder de select2 (gris) y sale de la lista.
-            El valor sigue siendo «0» = sin cliente. */
-        $('#of_customer_id').select2('destroy').select2({ theme: 'bootstrap-5', width: '100%', placeholder: { id: '0', text: 'Buscar por nombre o teléfono…' } });
+            El valor sigue siendo «0» = sin cliente. Lo que no está en la lista se
+            puede agregar ahí mismo (addCustomerOption). */
+        $('#of_customer_id').select2('destroy').select2({
+            theme:       'bootstrap-5',
+            width:       '100%',
+            placeholder: { id: '0', text: 'Buscar por nombre o teléfono…' },
+            language:    { noResults: () => this.addCustomerOption() }
+        });
+
+        this.enterAddsCustomer();
 
         $('#of_location').attr('maxlength', 255);
         $('#of_note').attr('maxlength', 2000);
@@ -1044,7 +1099,9 @@ class OrderForm extends Templates {
         });
     }
 
-    customer() {
+    /*  «Nuevo» y «Agregar cliente» del buscador. Lo que se escribió ahí (term) llega
+        puesto: si son números va en Teléfono y si no, en Nombre; el cursor queda en el otro. */
+    customer(term = '') {
         if (this.saving) return;
 
         this.subModal({
@@ -1064,6 +1121,19 @@ class OrderForm extends Templates {
         $('#ocu_phone')
             .attr({ inputmode: 'numeric', autocomplete: 'off' })
             .on('input', (e) => { e.target.value = e.target.value.replace(/\D/g, ''); });
+
+        const text = String(term || '').trim().replace(/\s+/g, ' ');
+
+        if (!text || !$('#modalOrderCustomer').length) return;
+
+        if (/^[\d\s()+-]+$/.test(text)) {
+            $('#ocu_phone').val(text.replace(/\D/g, '').slice(0, 16));
+            $('#ocu_name').trigger('focus');
+            return;
+        }
+
+        $('#ocu_name').val(text.slice(0, 120));
+        $('#ocu_phone').trigger('focus');
     }
 
     pickCustomer(customer) {
@@ -1456,6 +1526,7 @@ class OrderForm extends Templates {
     // Ya guardado: la captura se cierra sin preguntar por cambios.
     finish() {
         this.initial = this.snapshot();
+        this.notify('formSaved');
         this.close();
     }
 

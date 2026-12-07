@@ -178,7 +178,8 @@ class CajaStrip extends Templates {
 
         if (can) {
             list.push({ id: 'btnCajaOpen', key: 'F2', icon: 'clock', text: 'Abrir turno', kind: 'is-open', on: s.open, onClick: () => orderTurn.open() });
-            list.push({ id: 'btnCajaClose', key: 'F3', icon: 'alarm-clock-off', text: 'Cerrar turno', kind: 'is-close', on: s.close, onClick: () => orderTurn.open() });
+            // declare: con el turno abierto, la declaración de caja sale directo (el módulo queda atrás).
+            list.push({ id: 'btnCajaClose', key: 'F3', icon: 'alarm-clock-off', text: 'Cerrar turno', kind: 'is-close', on: s.close, onClick: () => orderTurn.open(0, { declare: true }) });
         }
 
         // Ventas y Pedidos: abre el día pendiente si lo hay; si no, el de hoy.

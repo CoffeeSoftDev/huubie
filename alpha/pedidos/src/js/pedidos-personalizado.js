@@ -939,7 +939,11 @@ class CustomOrder extends Templates {
         // hubiera guardado nada y el cajero volvia a guardar sobre una linea ya
         // insertada, con lo que el pedido terminaba con el pastel duplicado.
         if (!response || response.status != 200) {
-            bootbox.alert("No se pudo confirmar el guardado del pedido personalizado. Revisa el pedido antes de volver a guardar.");
+            // 403/409: el ctrl lo rechazo por una regla de saldo (pedido pagado y
+            // entregado, o el pastel dejaria el pedido abajo de lo cobrado) y dice por que.
+            const motivo = [403, 409].includes(Number(response?.status)) ? response.message : null;
+
+            bootbox.alert(motivo || "No se pudo confirmar el guardado del pedido personalizado. Revisa el pedido antes de volver a guardar.");
             return;
         }
 

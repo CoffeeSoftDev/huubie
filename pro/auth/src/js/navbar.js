@@ -1,17 +1,21 @@
 /*  Huubie · Barra superior de pro/
 
-    La marca, en que empresa y sucursal se esta, el modo (claro u oscuro) y el
-    menu del usuario.
+    La marca, en que empresa y sucursal se esta, el selector de TEMAS y el
+    menu del usuario. El selector es el de inventory (acceso/src/js/navbar.js):
+    la paleta abre la lista de temas, cada uno con su muestra.
 
-    La aplicacion tiene DOS MODOS y nada mas. Sus colores viven en
-    window.InventoryPalette.MODES (assets/js/tailwind-theme.js), que pinta la
-    pagina y deja el modo guardado para que la siguiente carga salga ya pintada
-    desde el <head>. Esta barra solo lo conmuta, se viste con .nav-dark y cambia
-    de logo:
-      claro   barra blanca,   assets/img/huubie_light.png (morado y rojo)
-      oscuro  barra #141D2B,  assets/img/huubie.svg       (blanco)
+    Un tema tiene dos mitades y esta barra reparte las dos:
+      - la BARRA (color plano o imagen; `mode` decide si su texto va claro u
+        oscuro, y con el, el logo) la pinta paintBar() aqui mismo.
+      - la PAGINA (acento, primario, secundario, rail y fondo) la pinta
+        window.InventoryPalette (assets/js/tailwind-theme.js), que ademas la
+        guarda para que la siguiente carga salga ya pintada desde el <head>.
+        Barra oscura sobre pagina clara (Barra oscura, Marino) lleva ademas el
+        fondo gris de themes.css (html[data-chrome="dark"]).
 
-    El modo de cada quien se guarda en users.theme_code ('light' | 'dark').
+    El catalogo vive en la tabla themes y se administra en Developer ›
+    Personalización. Cada quien ve el de por defecto y los de su empresa
+    (company_themes); root, todos. El elegido se guarda en users.theme_code.
 
     Uso:  <div id="menu-navbar"></div>
           <script src=".../auth/src/js/navbar.js"></script>
@@ -20,16 +24,38 @@
     depender de coffeeSoft.js: la barra tiene que poder vivir en una pagina que
     no lo cargue. */
 class Navbar {
-    // Una recarga por modo, no mas: ver syncScheme().
+    // Si la peticion falla o el catalogo viene vacio: el Claro de pro.
+    static get THEME_FALLBACK() {
+        return { code: 'light', name: 'Claro', tipo: 'color', color: '#FFFFFF', image: '', accent: '#5030A5', primary: '#5030A5', secondary: '#5030A5', sidebar: '', scheme: 'light', mode: 'light', badge: '' };
+    }
+
+    /* El velo de los temas con imagen: la capa translucida entre la foto y el
+       texto. Casi negro y no gris: un gris arrastra el color de la foto hacia
+       el gris; uno oscuro la oscurece pero respeta el tono. Valores de erp-pro. */
+    static get VEIL_DARK()  { return 'rgba(20, 22, 28, .34)'; }
+    static get VEIL_LIGHT() { return 'rgba(255, 255, 255, .55)'; }
+
+    // El fondo de pagina de cada scheme (assets/css/themes.css): la parte de
+    // abajo de la muestra de cada tema.
+    static get SCHEME_PAGE() {
+        return { light: '#F3F4F6', huubie: '#111928', midnight: '#0B1420', rose: '#1A1216' };
+    }
+
+    // Como se veia la barra la ultima vez: se pinta asi antes de que conteste
+    // el servidor, para que no parpadee en blanco con un tema oscuro.
+    static get BAR_KEY() { return 'huubie:pro:bar'; }
+
+    // Una recarga por tema, no mas: ver syncScheme().
     static get RELOAD_KEY() { return 'huubie:pro:theme-reload'; }
 
     // «Todas las sucursales»: prefijo + scope; ver offerAll().
     static get ALL_KEY() { return 'huubie:pro:all-branches:'; }
 
     async init() {
-        this.base = this.proBase();
-        this.host = document.getElementById('menu-navbar');
-        this.data = {};
+        this.base   = this.proBase();
+        this.host   = document.getElementById('menu-navbar');
+        this.themes = [];
+        this.data   = {};
 
         if (!this.host) return;
 
@@ -46,11 +72,12 @@ class Navbar {
 
         if (!res || res.status !== 200) return;
 
-        this.data = res.data;
+        this.data   = res.data;
+        this.themes = res.data.themes || [];
 
         this.renderSession();
-        this.applyMode(res.data.theme);
-        this.syncScheme();
+        this.buildThemeList();
+        this.syncScheme(this.applyTheme(res.data.theme));
 
         // Para las paginas que quieran lo mismo sin volver a pedirlo.
         document.dispatchEvent(new CustomEvent('nav:session', { detail: res.data }));
@@ -123,10 +150,15 @@ class Navbar {
                         <i data-lucide="building-2"></i>
                     </a>
 
-                    <button type="button" id="btnMode" class="nav-tool-btn nav-hide-compact">
-                        <span class="nav-mode-to-dark"><i data-lucide="moon"></i></span>
-                        <span class="nav-mode-to-light"><i data-lucide="sun"></i></span>
-                    </button>
+                    <div class="nav-tool" id="navThemeTool" hidden>
+                        <button type="button" id="btnTheme" class="nav-tool-btn nav-hide-compact" title="Tema" aria-label="Tema" aria-expanded="false">
+                            <i data-lucide="palette"></i>
+                        </button>
+                        <div id="navColorMenu" class="nav-panel nav-color-menu" hidden>
+                            <p class="nav-dd-label">Tema</p>
+                            <div id="navColorList"></div>
+                        </div>
+                    </div>
 
                     <div class="nav-user">
                         <button type="button" id="btnUserMenu" class="nav-user-pill" aria-expanded="false">
@@ -160,6 +192,9 @@ class Navbar {
                                 <a class="nav-menu-row nav-only-compact" id="rowEmpresas" href="${this.base}/app/empresas/" hidden>
                                     <i data-lucide="building-2"></i>Cambiar de empresa
                                 </a>
+                                <button type="button" class="nav-menu-row nav-only-compact" id="rowTheme" hidden>
+                                    <i data-lucide="palette"></i>Tema
+                                </button>
                             </div>
 
                             <div class="nav-divider"></div>
@@ -177,9 +212,8 @@ class Navbar {
         this.nav = this.host.querySelector('.navbar-main');
         this.icons();
 
-        // Como quedo la pagina desde el <head> (tailwind-theme.js): la barra nace
-        // ya en su modo, sin esperar al servidor.
-        this.paintMode(document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+        // La barra nace como se vio la ultima vez, sin esperar al servidor.
+        this.paintBar(this.savedBar());
         this.paintRail();
     }
 
@@ -483,38 +517,116 @@ class Navbar {
         } catch (e) {}
     }
 
-    // -- Modo: claro u oscuro --
+    // -- Temas --
 
-    // La barra: su color y su logo cuelgan de .nav-dark; el boton marca a
-    // cual se cambia.
-    paintMode(mode) {
-        const dark = mode === 'dark';
+    hex(value, fallback) {
+        return /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(value || '') ? value : fallback;
+    }
 
-        this.current = dark ? 'dark' : 'light';
-        this.nav.classList.toggle('nav-dark', dark);
+    themeByCode(code) {
+        return this.themes.find((t) => t.code === code) || null;
+    }
 
-        const btn   = document.getElementById('btnMode');
-        const label = dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
+    // Lo que se necesita de un tema, ya saneado: nada de esto llega a un
+    // style="" sin pasar por aqui.
+    look(theme) {
+        const fb     = Navbar.THEME_FALLBACK;
+        const accent = this.hex(theme.accent, fb.accent);
+
+        return {
+            code:      theme.code,
+            name:      theme.name || '',
+            color:     this.hex(theme.color, fb.color),
+            image:     theme.tipo === 'imagen' && theme.image ? theme.image : '',
+            dark:      theme.mode === 'dark',
+            accent:    accent,
+            primary:   this.hex(theme.primary, fb.primary),
+            // Sin secundario propio, la barra sigue al acento.
+            secondary: this.hex(theme.secondary, accent),
+            // Sin color propio, cadena vacia: el rail sigue a la pagina.
+            sidebar:   this.hex(theme.sidebar, ''),
+            scheme:    Navbar.SCHEME_PAGE[theme.scheme] ? theme.scheme : 'light',
+            badge:     theme.badge || ''
+        };
+    }
+
+    // Barra con color (no blanca): con texto oscuro lleva .nav-tinted. Casi
+    // blanco (todos los canales arriba de 235) cuenta como blanca.
+    isTinted(color) {
+        let hex = String(color || '').replace('#', '');
+        if (hex.length === 3) hex = hex.replace(/(.)/g, '$1$1');
+        if (!/^[0-9A-Fa-f]{6}$/.test(hex)) return false;
+
+        return [0, 2, 4].some((i) => parseInt(hex.substr(i, 2), 16) < 235);
+    }
+
+    savedBar() {
+        try { return JSON.parse(localStorage.getItem(Navbar.BAR_KEY) || 'null'); } catch (e) { return null; }
+    }
+
+    /* Un tema de imagen va en tres capas: el color de base (se ve mientras
+       carga y queda si la foto falla), el velo y la foto. El velo va como
+       box-shadow interior porque se pinta encima del fondo y debajo del
+       contenido. `dark` aclara el texto de la barra y cambia de logo. */
+    paintBar(bar) {
+        if (!bar || !this.nav) return;
+
+        const color = this.hex(bar.color, '#FFFFFF');
+
+        if (bar.image) {
+            this.nav.style.setProperty('background', `url("${encodeURI(bar.image)}") center/cover no-repeat, ${color}`, 'important');
+            this.nav.style.setProperty('box-shadow', `inset 0 0 0 9999px ${bar.dark ? Navbar.VEIL_DARK : Navbar.VEIL_LIGHT}`, 'important');
+        } else {
+            this.nav.style.setProperty('background', color, 'important');
+            this.nav.style.removeProperty('box-shadow');
+        }
+
+        this.nav.classList.toggle('nav-dark', !!bar.dark);
+        this.nav.classList.toggle('nav-imagen', !!bar.image);
+        this.nav.classList.toggle('nav-tinted', !bar.dark && !bar.image && this.isTinted(color));
+    }
+
+    // Pinta barra y pagina. Devuelve el look aplicado.
+    applyTheme(code) {
+        const look = this.look(this.themeByCode(code) || Navbar.THEME_FALLBACK);
+        const bar  = { color: look.color, image: look.image, dark: look.dark };
+
+        if (window.InventoryPalette) {
+            const palette = {
+                accent: look.accent, primary: look.primary, secondary: look.secondary, sidebar: look.sidebar, scheme: look.scheme,
+                // Barra oscura sobre pagina clara: el fondo gris de themes.css.
+                chrome: look.dark && look.scheme === 'light' ? 'dark' : ''
+            };
+
+            InventoryPalette.apply(palette);
+            InventoryPalette.save(palette);
+        }
+
+        this.paintBar(bar);
+        try { localStorage.setItem(Navbar.BAR_KEY, JSON.stringify(bar)); } catch (e) {}
+
+        this.current = look.code;
+
+        this.host.querySelectorAll('.nav-color-opt').forEach((el) => {
+            el.classList.toggle('is-active', el.dataset.code === look.code);
+        });
+
+        const label = look.name ? 'Tema: ' + look.name : 'Tema';
+        const btn   = document.getElementById('btnTheme');
 
         btn.title = label;
         btn.setAttribute('aria-label', label);
-    }
 
-    // Pinta la pagina (InventoryPalette) y la barra.
-    applyMode(mode) {
-        mode = mode === 'dark' ? 'dark' : 'light';
-
-        if (window.InventoryPalette) InventoryPalette.setMode(mode);
-        this.paintMode(mode);
+        return look;
     }
 
     /*  Los componentes de coffeeSoft se arman UNA vez con la variante de la
-        pagina (clara u oscura) que habia al pintarse. Si el modo del servidor
+        pagina (clara u oscura) que habia al pintarse. Si el tema del servidor
         no coincide con el que este navegador tenia guardado -- otro equipo,
         otra cuenta en el mismo navegador -- lo ya pintado quedaria en la
-        variante vieja: se recarga, una sola vez por modo para que un fallo no
+        variante vieja: se recarga, una sola vez por tema para que un fallo no
         deje la pagina dando vueltas. */
-    syncScheme() {
+    syncScheme(look) {
         const wasDark = this.darkAtLoad;
         const isDark  = document.documentElement.classList.contains('dark');
 
@@ -522,37 +634,85 @@ class Navbar {
 
         let done = '';
         try { done = sessionStorage.getItem(Navbar.RELOAD_KEY) || ''; } catch (e) { return; }
-        if (done === this.current) return;
+        if (done === look.code) return;
 
-        try { sessionStorage.setItem(Navbar.RELOAD_KEY, this.current); } catch (e) { return; }
+        try { sessionStorage.setItem(Navbar.RELOAD_KEY, look.code); } catch (e) { return; }
         window.location.reload();
     }
 
-    /* El cambio corre detras del aviso "Aplicando tema": primero entra el velo
-       y despues se pintan los colores. Cambiar de modo siempre cambia la
-       variante de la pagina: se recarga, por lo mismo que en syncScheme(). */
-    async selectMode(mode) {
-        if (mode === this.current) return this.closeAll();
+    buildThemeList() {
+        const tool = document.getElementById('navThemeTool');
 
-        const P      = window.InventoryPalette;
-        const loader = P && P.loader;
-        const name   = P && P.MODES[mode] ? P.MODES[mode].name : '';
+        // Con un solo tema no hay nada que elegir: sin boton, en vez de un menu
+        // de una opcion.
+        if (this.themes.length < 2) {
+            tool.hidden = true;
+            document.getElementById('rowTheme').hidden = true;
+            return;
+        }
+
+        tool.hidden = false;
+        document.getElementById('rowTheme').hidden = false;
+
+        /* La muestra es una ventanita del tema: la barra arriba (su color, o
+           la foto), la pagina abajo, el rail si trae color y el acento y el
+           primario como dos botones. Asi se distinguen hasta los que comparten
+           barra blanca. */
+        document.getElementById('navColorList').innerHTML = this.themes.map((t) => {
+            const look = this.look(t);
+            const bar  = look.image
+                ? `background:url('${encodeURI(look.image)}') center/cover no-repeat, ${look.color};`
+                : `background:${look.color};`;
+
+            return `
+                <button type="button" class="nav-color-opt" data-code="${this.esc(look.code)}">
+                    <span class="nav-color-swatch ${look.sidebar ? 'has-side' : ''}" style="background:${Navbar.SCHEME_PAGE[look.scheme]};">
+                        <span class="nav-swatch-bar" style="${bar}"></span>
+                        ${look.sidebar ? `<span class="nav-swatch-side" style="background:${look.sidebar};"></span>` : ''}
+                        <span class="nav-swatch-acc" style="background:${look.accent};"></span>
+                        <span class="nav-swatch-pri" style="background:${look.primary};"></span>
+                    </span>
+                    <span class="nav-color-name">${this.esc(look.name)}</span>
+                    ${look.badge ? `<span class="nav-color-badge">${this.esc(look.badge)}</span>` : ''}
+                    <i data-lucide="check" class="nav-color-check"></i>
+                </button>`;
+        }).join('');
+
+        this.icons();
+    }
+
+    /* El cambio corre detras del aviso "Aplicando tema": primero entra el velo
+       y despues se pintan los colores. Si el tema nuevo cambia de pagina clara
+       a oscura (o al reves) se recarga, por lo mismo que en syncScheme(). */
+    async selectTheme(code) {
+        if (code === this.current) return this.closeAll();
+
+        const wasDark = document.documentElement.classList.contains('dark');
+        const theme   = this.themeByCode(code);
+        const loader  = window.InventoryPalette && InventoryPalette.loader;
+        const started = Date.now();
 
         this.closeAll();
 
         if (loader) {
-            loader.show(name);
+            loader.show(theme ? theme.name : '');
             await new Promise((resolve) => setTimeout(resolve, 180));
         }
 
-        this.applyMode(mode);
+        this.applyTheme(code);
 
-        // Si no se guarda, el modo ya se ve: solo no queda para otro equipo.
-        await this.post({ opc: 'theme', code: mode });
+        // Si no se guarda, el tema ya se ve: solo no queda para la proxima.
+        await this.post({ opc: 'theme', code: code });
 
-        try { sessionStorage.setItem(Navbar.RELOAD_KEY, mode); } catch (e) {}
-        if (loader) loader.carry(name);
-        window.location.reload();
+        if (document.documentElement.classList.contains('dark') !== wasDark) {
+            try { sessionStorage.setItem(Navbar.RELOAD_KEY, code); } catch (e) {}
+            if (loader) loader.carry(theme ? theme.name : '');
+            window.location.reload();
+            return;
+        }
+
+        // Tiempo minimo en pantalla para que el aviso alcance a leerse.
+        if (loader) setTimeout(loader.hide, Math.max(0, 750 - (Date.now() - started)));
     }
 
     // -- Menus --
@@ -560,6 +720,7 @@ class Navbar {
     panels() {
         return [
             { btn: 'btnUserMenu', panel: 'userMenuDropdown' },
+            { btn: 'btnTheme',    panel: 'navColorMenu' },
             { btn: 'btnNotifs',   panel: 'navNotifPanel' },
             { btn: 'btnBranch',   panel: 'branchDropdown' }
         ];
@@ -583,7 +744,7 @@ class Navbar {
     }
 
     initEvents() {
-        // Antes de que nada cambie el modo: con que variante se pinto la pagina.
+        // Antes de que nada cambie el tema: con que variante se pinto la pagina.
         this.darkAtLoad = document.documentElement.classList.contains('dark');
 
         this.host.addEventListener('click', (e) => {
@@ -591,7 +752,12 @@ class Navbar {
 
             if (on('#btnRail'))     return this.toggleRail();
             if (on('#btnUserMenu')) return this.toggle('userMenuDropdown');
-            if (on('#btnMode'))     return this.selectMode(this.current === 'dark' ? 'light' : 'dark');
+            if (on('#btnTheme'))    return this.toggle('navColorMenu');
+            // En el telefono el Tema se abre desde el menu del usuario.
+            if (on('#rowTheme'))    return this.toggle('navColorMenu');
+
+            const theme = on('.nav-color-opt');
+            if (theme) return this.selectTheme(theme.dataset.code);
             if (on('#btnNotifs'))   return this.toggle('navNotifPanel');
             if (on('#btnBranch'))   return this.toggle('branchDropdown');
             if (on('#btnLogout'))   return this.logout();
@@ -660,8 +826,9 @@ class Navbar {
         asi que atarle el CSS a ese script hace imposible tener uno sin el otro.
 
         La barra clara lleva los neutros del login y la landing (tinta #16151C,
-        linea #E8E3F0, hover #F1EDF9); la oscura (.nav-dark), los de Huubie UI.
-        Los colores de marca salen de la rampa del SECUNDARIO del modo
+        linea #E8E3F0, hover #F1EDF9); la oscura (.nav-dark), los de Huubie UI;
+        la de color (.nav-tinted) y la de foto (.nav-imagen), tinta translucida.
+        Los colores de marca salen de la rampa del SECUNDARIO del tema
         (--accent-2-*), que escribe InventoryPalette. Las superficies de los
         desplegables, de los tokens de pagina (--surface, --line, --ink) y, en
         pagina oscura, de los --dk-*.
@@ -704,7 +871,7 @@ class Navbar {
             .nav-left, .nav-right { display:flex; align-items:center; gap:10px; min-width:0; }
             .nav-right { flex-shrink:0; }
 
-            /* Marca: un logo por modo y, a su lado, la empresa. */
+            /* Marca: un logo para barra clara y otro para oscura (.nav-dark) y, a su lado, la empresa. */
             .nav-brand { display:flex; align-items:center; gap:12px; text-decoration:none !important; min-width:0; border-radius:8px; }
             .nav-brand:focus-visible { outline:2px solid var(--nav-accent); outline-offset:4px; }
             .nav-logo { height:42px; width:auto; display:block; flex-shrink:0; }
@@ -781,16 +948,32 @@ class Navbar {
             body.dark-mode .branch-turn.is-open { color:#6EE7B7; }
             body.dark-mode .branch-turn.is-old  { color:#EE937A; }
 
-            /* Modo. En la barra, un boton que muestra a donde se va: luna en
-               claro, sol en oscuro. */
-            .nav-mode-to-dark, .nav-mode-to-light { display:flex; }
-            .nav-mode-to-light { display:none; }
-            .navbar-main.nav-dark .nav-mode-to-dark { display:none; }
-            .navbar-main.nav-dark .nav-mode-to-light { display:flex; }
+            /* Selector de temas (el de inventory). La muestra es una ventanita
+               del tema: la barra arriba (su color, o la foto si el tema es de
+               imagen), la pagina abajo, el rail si trae color y el acento y el
+               primario como dos botones. El filo va en ::after para quedar
+               encima de la foto. */
+            .nav-color-menu { width:260px; padding:6px; }
+            .nav-color-opt { width:100%; display:flex; align-items:center; gap:10px; padding:8px 10px; border:none; border-radius:10px; background:transparent; cursor:pointer; text-align:left; transition:background .15s ease; }
+            .nav-color-opt:hover { background:var(--nav-pop-hover); }
+            .nav-color-opt.is-active { background:var(--nav-accent-tint); }
+            .nav-color-swatch { position:relative; width:30px; height:22px; border-radius:6px; overflow:hidden; flex-shrink:0; }
+            .nav-color-swatch::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 1px rgba(15,23,42,.16); pointer-events:none; }
+            body.dark-mode .nav-color-swatch::after { box-shadow:inset 0 0 0 1px rgba(255,255,255,.18); }
+            .nav-swatch-bar { position:absolute; left:0; right:0; top:0; height:7px; }
+            .nav-swatch-acc, .nav-swatch-pri { position:absolute; bottom:4px; height:5px; border-radius:3px; }
+            .nav-swatch-acc { left:4px; width:12px; }
+            .nav-swatch-pri { right:4px; width:7px; }
+            .nav-swatch-side { position:absolute; left:0; top:7px; bottom:0; width:6px; }
+            .nav-color-swatch.has-side .nav-swatch-acc { left:9px; width:9px; }
+            .nav-color-name { font-size:13px; font-weight:500; color:var(--nav-pop-ink); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .nav-color-badge { font-size:8.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:2px 6px; border-radius:9999px; background:#7AAB20; color:#FFFFFF; flex-shrink:0; }
+            .nav-color-check { width:16px; height:16px; color:var(--nav-accent); opacity:0; flex-shrink:0; }
+            .nav-color-opt.is-active .nav-color-check { opacity:1; }
 
             /* Rail. El boton cae sobre la columna del rail: con el padding de
                16px de la barra, -5px lo centra en sus 60px. Icono de a donde
-               se va, como el del modo. En movil el rail es la barra al pie
+               se va. En movil el rail es la barra al pie
                (<= 640px, MOVIL de sidebar.js) y no hay que expandir. */
             .nav-rail-btn { margin-left:-5px; flex-shrink:0; }
             /* aria-expanded es el rail, no un desplegable: no se tiñe. */
@@ -850,7 +1033,8 @@ class Navbar {
             .nav-logout-btn:hover { background:rgba(220,38,38,.08); border-color:rgba(220,38,38,.35); }
             body.dark-mode .nav-logout-btn { color:#F87171; }
 
-            /* ── Modo oscuro: la barra de Huubie UI (bg-header #141D2B). ── */
+            /* ── Barra oscura (mode: dark), con los tonos de Huubie UI. El fondo
+               lo pone paintBar() en linea con el color del tema. ── */
             .navbar-main.nav-dark { background:#141D2B; border-bottom-color:#374151; }
             .navbar-main.nav-dark .nav-company { border-left-color:rgba(255,255,255,.15); }
             .navbar-main.nav-dark .nav-company,
@@ -870,10 +1054,38 @@ class Navbar {
             .navbar-main.nav-dark .nav-tool-btn:hover,
             .navbar-main.nav-dark .nav-tool-btn[aria-expanded="true"] { color:#FFFFFF !important; background:rgba(255,255,255,.10); }
 
+            /* ── Barra clara con color (rosa, menta...): los grises de la barra
+               blanca se pierden sobre un color; aqui van en tinta translucida. ── */
+            .navbar-main.nav-tinted { border-bottom-color:rgba(17,24,39,.10); }
+            .navbar-main.nav-tinted .nav-company { border-left-color:rgba(17,24,39,.14); color:rgba(17,24,39,.72); }
+            .navbar-main.nav-tinted .nav-user-pill .nav-user-rol,
+            .navbar-main.nav-tinted .branch-pill-label { color:rgba(17,24,39,.72); }
+            .navbar-main.nav-tinted .nav-chevron,
+            .navbar-main.nav-tinted .branch-pill-chev { color:rgba(17,24,39,.78); }
+            .navbar-main.nav-tinted .nav-tool-btn { color:rgba(17,24,39,.78) !important; }
+            .navbar-main.nav-tinted .nav-tool-btn:hover,
+            .navbar-main.nav-tinted .nav-tool-btn[aria-expanded="true"] { color:#111827 !important; background:rgba(255,255,255,.45); }
+            .navbar-main.nav-tinted .nav-user-pill:hover { background:rgba(255,255,255,.40); border-color:rgba(17,24,39,.10); }
+            .navbar-main.nav-tinted .nav-avatar { box-shadow:0 0 0 2px rgba(255,255,255,.70); }
+            .navbar-main.nav-tinted .branch-pill { background:rgba(255,255,255,.22); border-color:rgba(255,255,255,.40); }
+            .navbar-main.nav-tinted .branch-pill:not(.branch-pill-static):hover { background:rgba(255,255,255,.34); border-color:rgba(255,255,255,.60); }
+            .navbar-main.nav-tinted .branch-pill-icon { background:rgba(255,255,255,.32); color:rgba(17,24,39,.78); }
+
+            /* ── Barra con imagen: el velo es flojo para que la foto se vea; lo
+               que hace legible el texto es esta sombra. ── */
+            .navbar-main.nav-imagen .nav-company,
+            .navbar-main.nav-imagen .nav-user-name,
+            .navbar-main.nav-imagen .branch-pill-name { text-shadow:0 1px 3px rgba(0,0,0,.55); }
+            .navbar-main.nav-imagen:not(.nav-dark) .nav-company,
+            .navbar-main.nav-imagen:not(.nav-dark) .nav-user-name,
+            .navbar-main.nav-imagen:not(.nav-dark) .branch-pill-name { text-shadow:0 1px 3px rgba(255,255,255,.85); }
+            .navbar-main.nav-imagen .nav-tool-btn { background:rgba(255,255,255,.14); }
+            .navbar-main.nav-imagen.nav-dark .nav-tool-btn { background:rgba(0,0,0,.18); }
+
             /* ── Telefono (< 768px): quedan el logo sin la empresa, la sucursal
-               (sin icono ni flecha) y el avatar. Empresas pasa al menu del
-               usuario, donde tambien esta el modo. Los desplegables van a lo
-               ancho de la pantalla para no salirse por la izquierda. ── */
+               (sin icono ni flecha) y el avatar. Empresas y Tema pasan al menu
+               del usuario. Los desplegables van a lo ancho de la pantalla para
+               no salirse por la izquierda. ── */
             @media (max-width: 767.98px) {
                 .navbar-main { padding:0 10px; gap:8px; }
                 .nav-rail-btn { margin-left:1px; }

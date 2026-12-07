@@ -190,6 +190,7 @@ class ctrl extends core {
                 foreach ($parts as $part) {
                     if ($part['kind'] === 'order' && !$canOrders) return $this->fail(403, "Tu rol no tiene permiso para cobrar pedidos y el abono toca {$part['folio']}.");
                     if ($part['kind'] === 'credit' && !$canSales) return $this->fail(403, "Tu rol no tiene permiso para cobrar ventas a crédito y el abono toca {$part['folio']}.");
+                    if ($part['kind'] === 'layaway' && !$canSales) return $this->fail(403, "Tu rol no tiene permiso para cobrar ventas y el abono toca el apartado {$part['folio']}.");
                 }
 
                 $stamp  = date('Y-m-d H:i:s');
@@ -442,13 +443,16 @@ class ctrl extends core {
                 continue;
             }
 
-            $after = round($sale['left'] - $pay, 2);
+            $after   = round($sale['left'] - $pay, 2);
+            // Apartado: solo payment (no tiene cargo); liquidado sigue sin entregar hasta que se lo lleven.
+            $layaway = $sale['kind'] === 'layaway';
+            $concept = $layaway ? 'Abono de apartado' : 'Abono a crédito';
 
             $parts[] = $sale + [
                 'pay'     => $pay,
                 'after'   => $after,
-                'title'   => $after <= 0.005 ? 'Liquidación' : 'Abono a crédito',
-                'concept' => 'Abono a crédito',
+                'title'   => $after <= 0.005 ? ($layaway ? 'Liquidación de apartado' : 'Liquidación') : $concept,
+                'concept' => $concept,
                 'state'   => $after <= 0.005 ? self::PAID : self::PENDING
             ];
         }
@@ -457,7 +461,8 @@ class ctrl extends core {
     }
 
     private function leftText($left, $kind) {
-        if ($kind === 'credit') return $left <= 0.005 ? 'Venta liquidada.' : 'Resta ' . money($left) . '.';
+        if ($kind === 'credit')  return $left <= 0.005 ? 'Venta liquidada.' : 'Resta ' . money($left) . '.';
+        if ($kind === 'layaway') return $left <= 0.005 ? 'Apartado liquidado: listo para entregar.' : 'Resta ' . money($left) . ' del apartado.';
 
         return $left <= 0.005 ? 'Queda pagado.' : 'Saldo: ' . money($left) . '.';
     }
@@ -575,6 +580,7 @@ class ctrl extends core {
         return [
             'id'    => $sale['id'],
             'kind'  => $sale['kind'],
+            'mode'  => $sale['mode'] ?? $sale['kind'],
             'folio' => $sale['folio'],
             'quote' => $quote,
             'total' => $sale['total'],

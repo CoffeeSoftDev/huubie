@@ -366,14 +366,15 @@ trait LoyaltyCards {
 
     // -- Puntos --
 
-    // Ids de los metodos de pago de la sucursal que dan puntos.
+    // Ids de los metodos de pago que ve la sucursal (base de la empresa + sus terminales) que dan puntos.
     protected function qEarningMethodIds($branchId) {
         $rows = $this->qRows("
-            SELECT id
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND IFNULL(earns_points, 0) = 1
-                AND IFNULL(active, 1) = 1
+            SELECT pm.id
+            FROM {$this->pos}payment_method pm
+            INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE (pm.branch_id = sb.id OR (pm.branch_id IS NULL AND (pm.company_id = sb.company_id OR pm.company_id IS NULL)))
+                AND IFNULL(pm.earns_points, 0) = 1
+                AND IFNULL(pm.active, 1) = 1
         ", [$branchId]);
 
         return array_map(fn ($row) => (int) $row['id'], $rows);

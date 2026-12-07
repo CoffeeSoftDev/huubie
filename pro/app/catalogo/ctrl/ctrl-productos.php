@@ -347,10 +347,10 @@ class ctrl extends core {
 
         if ($found) return (int) $found['active'] === 1 ? (int) $found['id'] : null;
 
-        // La copia se lleva el ícono de la de la Matriz (NULL = el POS lo elige por el nombre).
+        // La copia se lleva el ícono y el color de la de la Matriz (NULL = automático por el nombre / gris).
         $this->must($this->qCreateCategory([
-            'values' => ['name', 'description', 'icon', 'branch_id', 'active'],
-            'data'   => [$source['category'], $source['category_description'], $source['category_icon'], $this->branchId(), 1]
+            'values' => ['name', 'description', 'icon', 'color', 'branch_id', 'active'],
+            'data'   => [$source['category'], $source['category_description'], $source['category_icon'], $source['category_color'], $this->branchId(), 1]
         ]), 'copyProduct/category');
 
         return $this->newId('copyProduct/category');
@@ -542,7 +542,8 @@ class ctrl extends core {
     }
 
     /*  Sin foto: el ícono de su categoría, el mismo que muestra Categorías
-        (el elegido o el automático por el nombre). Sin categoría: el cuadro de imagen de siempre. */
+        (el elegido o el automático por el nombre) y con su color; sin color, gris.
+        Sin categoría: el cuadro de imagen de siempre. */
     private function productThumb($item) {
         $category = trim((string) ($item['category'] ?? ''));
 
@@ -550,9 +551,11 @@ class ctrl extends core {
             return $this->productPhoto($item['image']);
         }
 
-        $icon = $this->categoryIconFor(['icon' => $item['category_icon'] ?? '', 'name' => $category]);
+        $icon  = $this->categoryIconFor(['icon' => $item['category_icon'] ?? '', 'name' => $category]);
+        $color = preg_match('/^#[0-9A-Fa-f]{6}$/', (string) ($item['category_color'] ?? '')) ? strtoupper($item['category_color']) : '';
+        $style = $color !== '' ? ' style="--cat-color:' . $color . '"' : '';
 
-        return '<div class="cp-foto cp-foto-vacia cp-foto-cat" role="img" aria-label="Sin foto: ícono de su categoría">'
+        return '<div class="cp-foto cp-foto-vacia cp-foto-cat"' . $style . ' role="img" aria-label="Sin foto: ícono de su categoría">'
              . $this->categoryIconSvg($icon)
              . '</div>';
     }

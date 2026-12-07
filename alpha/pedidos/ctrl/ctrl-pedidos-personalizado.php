@@ -7,8 +7,36 @@ header("Access-Control-Allow-Methods: GET, POST, OPTIONS"); // Métodos permitid
 header("Access-Control-Allow-Headers: Content-Type"); // Encabezados permitidos
 
 require_once '../mdl/mdl-pedidos-personalizado.php';
+require_once 'saldo-pedido.php';
 
 class OrderCustomController extends OrderCustom {
+    // Reglas de saldo del pedido (ctrl/saldo-pedido.php).
+    private $saldo = null;
+
+    private function saldo() {
+        if (!$this->saldo) $this->saldo = new SaldoPedido();
+        return $this->saldo;
+    }
+
+    // Editar un pastel ya capturado: su precio nuevo no puede dejar el pedido abajo
+    // de lo cobrado.
+    private function customPriceDenial($orderPackage, $priceReal) {
+        $pedidoId = $orderPackage['pedidos_id'] ?? null;
+
+        if (!$pedidoId) return null;
+
+        $cantidad = intval($orderPackage['quantity'] ?? 1);
+        $anterior = 0;
+
+        foreach ((array) $this->getOrderById([$pedidoId]) as $l) {
+            if ($l['id'] == $orderPackage['id']) $anterior = floatval($l['price'] ?? 0);
+        }
+
+        $total      = $this->saldo()->linesTotal($pedidoId);
+        $nuevoTotal = $total - $anterior * $cantidad + floatval($priceReal) * $cantidad;
+
+        return $nuevoTotal < $total ? $this->saldo()->belowPaidDenial($pedidoId, $nuevoTotal) : null;
+    }
     // PEDIDOS PERSONALIZADOS ----------------------------------
     // Obtener pedido personalizado
     function getCustomOrder() {
@@ -89,6 +117,11 @@ class OrderCustomController extends OrderCustom {
 
         // Obtener el custom_id del order_package
         $orderPackage = $this->getOrderPackageById([$orderPackageId]);
+
+        $denegado = $orderPackage ? $this->customPriceDenial($orderPackage, $_POST['price_real'] ?? 0) : null;
+
+        if ($denegado) return $denegado;
+
         $customData = [];
         $customData = [
             'name'        => $_POST['name'],
@@ -125,6 +158,7 @@ class OrderCustomController extends OrderCustom {
             // se quedaba con el total viejo.
             if (!empty($orderPackage['pedidos_id'])) {
                 $this->updateTotalOrder($orderPackage['pedidos_id']);
+                $this->saldo()->syncStatus($orderPackage['pedidos_id']);
             }
             
             $status  = 200;
@@ -152,6 +186,11 @@ class OrderCustomController extends OrderCustom {
         unset($_POST['items']);
         $idPedido   = $_POST['orderId'];
         unset($_POST['orderId']);
+
+        // Pagado y entregado: no se agrega. Pagado sin entregar si (regresa a PENDIENTE).
+        $denegado = $idPedido ? $this->saldo()->deliveredDenial($idPedido) : null;
+
+        if ($denegado) return $denegado;
 
         $insert = $this->createCustomOrder($this->util->sql($_POST));
 
@@ -189,6 +228,7 @@ class OrderCustomController extends OrderCustom {
                 $add = $this->createProductInOrderCustom($this->util->sql($productos));
 
                    $this->updateTotalOrder($idPedido);
+                   $this->saldo()->syncStatus($idPedido);
             }
         }
 

@@ -11,7 +11,10 @@
     pero sin recargar: se pide el init de la otra y se repinta la lista.
 
     Turnos: el corte (orderTurn.cutTicket) en modo Resumido o
-    Detallado. Cierres del día: el Corte Z en hoja carta, Concentrado o
+    Detallado. Un turno cerrado lleva «Corregir turno» en la barra del papel
+    (con «Reabrir o recalcular turno»): la Declaración de caja con lo Esperado
+    al lado (orderTurn.declare con fix), como «Modificar datos del turno» de
+    Soft. Cierres del día: el Corte Z en hoja carta, Concentrado o
     Detallado (orderClosure.paintReport); un clic en un pedido abre su ticket con
     «Volver al corte Z». Tickets: pedidos (P) y ventas de mostrador (V) por fecha de
     captura; el papel es el ticket (OrderDetail.ticketHtml / ordTicketHtml)
@@ -695,7 +698,10 @@ class Cuts extends Templates {
     ticketItem(t) {
         const status  = Number(t.status_id);
         const who     = t.customer || (t.kind === 'counter' ? 'Público en general' : 'Sin cliente');
-        const balance = status === 2 && Number(t.balance) > 0.005 ? this.tag('pending', `Saldo ${money(t.balance)}`) : '';
+        // El saldo de una V dice de qué es: apartado, cuenta pendiente o crédito (plan-ventas-saldo).
+        const owes    = status === 2 && Number(t.balance) > 0.005;
+        const charge  = { layaway: ['info', 'Apartado · resta'], pending: ['pending', 'Pendiente'], credit: ['pending', 'A crédito'] }[t.charge] || ['pending', 'Saldo'];
+        const balance = owes ? this.tag(charge[0], `${charge[1]} ${money(t.balance)}`) : '';
 
         return this.itemShell(t, {
             dot:   `is-st${status}`,
@@ -904,9 +910,18 @@ class Cuts extends Templates {
         const json  = tickets ? [] : [{ opc: 'button', id: 'btnOpenCut', class: 'col-auto', text: turns ? 'Ver corte' : 'Ver cierre', icon: 'icon-eye', color_btn: 'outline', onClick: () => this.openCurrent() }];
         const print = tickets ? this.canTickets('print') : this.can('print');
 
-        if (print) json.push({ opc: 'button', id: 'btnPrintCut', class: 'col-auto', text: 'Imprimir', icon: 'icon-print', color_btn: 'primary', onClick: () => this.printCurrent() });
+        // «Corregir turno» antes de Ver corte: turno cerrado y quien lo puede corregir (el ctrl manda fix_rows solo a él).
+        const fix = Boolean(turns && data.turn.closed && data.turn.fix_rows && data.can && data.can.fix_count);
+
+        if (fix) json.unshift({ opc: 'button', id: 'btnFixTurn', class: 'col-auto', text: 'Corregir turno', icon: 'icon-pencil', color_btn: 'outline', onClick: () => this.fixCurrent() });
+
+        // Imprimir en contorno, como Ver corte (01/12/2026: el relleno se veía muy oscuro).
+        if (print) json.push({ opc: 'button', id: 'btnPrintCut', class: 'col-auto', text: 'Imprimir', icon: 'icon-print', color_btn: 'outline', onClick: () => this.printCurrent() });
 
         if (!json.length) return;
+
+        // Con «Corregir turno» los botones ya no caben junto al título: si no hay lugar, bajan a otro renglón (order.css).
+        $(`#barBody${this.PROJECT_NAME}`).toggleClass('is-wrap', fix);
 
         this.coffeeForm({
             parent:       `barActions${this.PROJECT_NAME}`,
@@ -986,6 +1001,8 @@ class Cuts extends Templates {
             });
         }
 
+        paper.find('button.ord-tk-edit').on('click', (e) => this.changeMethod(data, Number($(e.currentTarget).attr('data-id'))));
+
         const frame = document.getElementById('frameTicketCuts');
         const fit   = () => {
             const doc = frame.contentDocument;
@@ -1022,6 +1039,12 @@ class Cuts extends Templates {
         const alive    = Number(o.sale_status_id) !== 4;
         const balance  = alive ? ordRound(total + tip - paid) : 0;
         const credit   = data.ticket && Number(data.ticket.credit) > 0.005 ? Number(data.ticket.credit) : 0;
+        // Apartado o cuenta pendiente: lo que resta y su fecha, como en el ticket.
+        const bal      = data.ticket && data.ticket.balance && Number(data.ticket.balance.rest) > 0.005 ? data.ticket.balance : null;
+        const layaway  = bal && bal.mode === 'layaway';
+        // Como alpha: lápiz con el turno del pago abierto, candado si ya cerró. Quien no tiene el permiso no ve ninguno.
+        const canEdit  = !!data.can_method;
+        const closed   = (p) => p.turn_status === 'closed';
 
         const rows = payments.map((p) => {
             const [icon, tone] = this.kit.paymentIcon(p);
@@ -1029,12 +1052,16 @@ class Cuts extends Templates {
             const cross  = p.branch && p.branch !== data.branch ? `<span class="ord-tk-badge" title="Cobrado en otra sucursal">${esc(p.branch)}</span>` : '';
             const meta   = [ordDate(p.paid_at, true), p.turn_folio ? `Turno ${esc(p.turn_folio)}` : 'Sin turno', by ? esc(by) : ''].filter(Boolean).join(' · ');
             const change = Number(p.change_amount) > 0 ? `<p class="ord-tk-meta">Recibió ${money(p.tendered_amount)} · cambio ${money(p.change_amount)}</p>` : '';
+            const lock   = `Turno ${p.turn_folio} cerrado${p.turn_closed_at ? ` el ${ordDate(p.turn_closed_at, true)}` : ''}: la forma de este pago ya no cambia.`;
+            const edit   = !canEdit ? ''
+                         : closed(p) ? `<span class="ord-tk-lock" title="${esc(lock)}"><i data-lucide="lock" class="w-3 h-3"></i></span>`
+                         : `<button type="button" class="ord-pay-edit ord-tk-edit" data-id="${Number(p.id)}" aria-label="Cambiar la forma de pago" title="Cambiar la forma de pago"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>`;
 
             return `
                 <li class="ord-tk-row">
                     <i data-lucide="${icon}" class="w-4 h-4 ${tone} shrink-0 mt-0.5"></i>
                     <div class="min-w-0 flex-1">
-                        <p class="ord-tk-name">${esc(p.method || 'Sin método')}${cross}</p>
+                        <p class="ord-tk-name">${esc(p.method || 'Sin método')}${cross}${edit}</p>
                         <p class="ord-tk-meta">${meta}</p>
                         ${change}
                     </div>
@@ -1042,9 +1069,18 @@ class Cuts extends Templates {
                 </li>`;
         }).join('');
 
+        // La leyenda explica el ícono que sí está en pantalla (alpha › editHint).
+        const editable = canEdit && payments.some((p) => !closed(p));
+        const hint     = !canEdit || !payments.length ? ''
+                       : `<p class="ord-tk-hint"><i data-lucide="${editable ? 'pencil' : 'lock'}" class="w-3 h-3 shrink-0 mt-0.5"></i><span>${editable
+                           ? 'El lápiz cambia la <b>forma de pago</b> mientras el turno de ese pago siga abierto. El importe no cambia.'
+                           : 'La <b>forma de pago</b> solo se corrige con el turno abierto. Estos pagos ya entraron en un turno cerrado.'}</span></p>`;
+
         const line = (label, value, cls = '') => `<div class="ord-tk-sum-row ${cls}"><span>${label}</span><span>${value}</span></div>`;
 
         const rest = !alive          ? line('Cancelado', 'No suma en lo vendido', 'is-muted')
+                   : bal             ? line(layaway ? 'Apartado · resta' : 'Pendiente', money(bal.rest), 'is-due')
+                                       + (bal.date ? line(layaway ? 'Recoger antes del' : 'Fecha de pago', ordDate(bal.date), 'is-muted') : '')
                    : credit          ? line('A crédito', money(credit), 'is-due')
                    : balance > 0.005 ? line('Saldo', money(balance), 'is-due')
                    : balance < -0.005 ? line('Saldo a favor', money(Math.abs(balance)), 'is-favor')
@@ -1058,6 +1094,7 @@ class Cuts extends Templates {
                     <small>${payments.length} ${payments.length === 1 ? 'pago' : 'pagos'}</small>
                 </header>
                 ${payments.length ? `<ul class="ord-tk-list">${rows}</ul>` : '<p class="ord-tk-empty">Sin pagos registrados.</p>'}
+                ${hint}
                 <div class="ord-tk-sum">
                     ${discount > 0 ? line('Subtotal', money(o.subtotal)) : ''}
                     ${discount > 0 ? line('Descuento', `−${money(discount)}`, 'is-discount') : ''}
@@ -1067,6 +1104,95 @@ class Cuts extends Templates {
                     ${rest}
                 </div>
             </section>`;
+    }
+
+    // -- Cambiar la forma de un pago --
+
+    /*  alpha › order-visor › editPaymentMethodPrompt: el lápiz del «Historial de
+        pagos», en el ticket de la lista y en el abierto desde el Corte Z.
+        «Cambiar forma de pago» de pos-pedidos (Dueño y Supervisor) y con el
+        turno del pago abierto; ctrl-cobro lo vuelve a revisar. Las formas son
+        las de la sucursal que cobró (payOptions › branches), como en el detalle. */
+    async changeMethod(ticket, paymentId) {
+        const p = (ticket.payments || []).find((x) => Number(x.id) === paymentId);
+
+        if (!p) return;
+
+        const id   = Number(ticket.order.id);
+        const opts = await useFetch({ url: 'ctrl/ctrl-cobro.php', data: { opc: 'payOptions', id } });
+
+        if (!opts || opts.status != 200) return this.methodFail('No se abrió el cambio de forma de pago', opts);
+
+        const branch  = (opts.branches || []).find((b) => Number(b.id) === Number(p.branch_id));
+        const methods = ((branch && branch.methods) || opts.methods || []).map((m) => ({ id: Number(m.id), valor: m.name }));
+
+        if (!methods.length) return this.methodFail('Sin formas de pago', { status: 422, message: 'La sucursal que cobró este pago no tiene formas de pago activas.' });
+
+        this.csModal({
+            id:         'modalCutsPayMethod',
+            title:      'Cambiar forma de pago',
+            subtitle:   `${this.titles[ticket.kind] || 'Pedido'} ${ticket.folio} · ${p.method || 'Sin método'} ${money(p.amount)}`,
+            lucideIcon: 'arrow-left-right',
+            width:      'max-w-lg',
+            saveText:   'Guardar',
+            cancelText: 'Cancelar',
+            info:       'El importe no cambia. Solo se puede mientras el turno de ese pago siga abierto.',
+            json: [
+                { id: 'cut_pm_method', lbl: 'Forma de pago', tipo: 'select', empty: false, class: 'w-full', value: Number(p.method_id) || methods[0].id, data: methods }
+            ],
+            onSave: (values, close) => this.saveMethod(id, paymentId, Number(values.cut_pm_method) || 0, close)
+        });
+    }
+
+    async saveMethod(id, paymentId, methodId, close) {
+        if (this.saving) return;
+        if (!methodId) return this.methodFail('Elige la forma de pago', { status: 422, message: 'Falta la forma de pago nueva.' });
+
+        this.saving = true;
+
+        const button = $('#modalCutsPayMethod .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: 'ctrl/ctrl-cobro.php', data: { opc: 'changePaymentMethod', id, payment_id: paymentId, method_id: methodId } });
+
+        this.saving = false;
+        button.prop('disabled', false);
+
+        if (!data || data.status != 200) return this.methodFail('No se cambió la forma de pago', data);
+
+        close();
+        await this.refreshTicket(id);
+
+        alert({ icon: data.unchanged ? 'info' : 'success', title: data.message, timer: 1800 });
+    }
+
+    // Tras el cambio: el ticket otra vez y, si vino del Corte Z, también el corte (sus formas de pago cambian).
+    async refreshTicket(id) {
+        const key  = this.selected;
+        const view = this.view;
+
+        const [ticket, day] = await Promise.all([
+            useFetch({ url: 'ctrl/ctrl-tickets.php', data: { opc: 'getTicket', id } }),
+            view === 'days' ? useFetch({ url: 'ctrl/ctrl-cierre.php', data: { opc: 'getDay', date: key, detail: 1, report: 1 } }) : null
+        ]);
+
+        if (this.view !== view || this.selected !== key) return;
+
+        if (day && day.status == 200 && !day.hidden) this.current = day;
+        if (!ticket || ticket.status != 200 || !ticket.order) return;
+
+        if (view === 'days') this.over = ticket;
+        else this.current = ticket;
+
+        this.paintPaper();
+    }
+
+    methodFail(title, data) {
+        alert({
+            icon:     data && [403, 404, 409, 422].includes(Number(data.status)) ? 'warning' : 'error',
+            title,
+            text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar.',
+            btn1:     true,
+            btn1Text: 'Entendido'
+        });
     }
 
     // «Bitácora» (Historial de actividad en order-visor), lo más nuevo arriba. Los íconos, los del detalle del pedido.
@@ -1127,6 +1253,13 @@ class Cuts extends Templates {
 
         if (this.view === 'turns') orderTurn.open(this.current.turn.id);
         else orderClosure.open(this.current.date);
+    }
+
+    // «Corregir turno»: la Declaración de caja con lo Esperado al lado. Al guardar se repintan la lista y el papel.
+    fixCurrent() {
+        if (!this.current || this.view !== 'turns' || !this.current.turn) return;
+
+        orderTurn.declare(this.current.turn, { fix: true, done: () => this.lsCuts() });
     }
 
     printCurrent() {

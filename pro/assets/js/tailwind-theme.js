@@ -77,19 +77,11 @@
         '#5030A5': '67 38 144'   // Claro: #432690, el del login
     };
 
-    /*  LOS DOS MODOS DE LA APLICACION. No hay mas temas que elegir: claro u
-        oscuro. El modo de cada quien se guarda en users.theme_code
-        ('light' | 'dark') y lo reparte la barra (auth/src/js/navbar.js).
-
-          light  la marca sobre blanco, como el login claro y la landing:
-                 morado #5030A5 en acento, botones y detalles.
-          dark   Huubie UI (la guia de estilos): pagina #111928, barra #141D2B,
-                 rail #0F172A, botones azul #1C64F2 y morado #7C3AED en foco y
-                 hover. */
-    var MODES = {
-        light: { code: 'light', name: 'Claro',  accent: '#5030A5', primary: '#5030A5', secondary: '#5030A5', sidebar: '',        scheme: 'light' },
-        dark:  { code: 'dark',  name: 'Oscuro', accent: '#1C64F2', primary: '#1C64F2', secondary: '#7C3AED', sidebar: '#0F172A', scheme: 'huubie' }
-    };
+    /*  Los temas son los del catalogo (tabla themes, Developer › Personalización)
+        y los reparte la barra (auth/src/js/navbar.js), como en inventory. Este
+        es solo el respaldo de la primera carga en un navegador que nunca ha
+        guardado uno: el Claro de pro, morado #5030A5 sobre blanco. */
+    var DEFAULT = { accent: '#5030A5', primary: '#5030A5', secondary: '#5030A5', sidebar: '', scheme: 'light', chrome: '' };
 
     var GRAY = {
         50: '249 250 251', 100: '243 244 246', 200: '229 231 235', 300: '209 213 219',
@@ -237,6 +229,11 @@
         applyScheme(scheme);
         applySidebar(palette && palette.sidebar);
 
+        // Barra oscura sobre página clara (Barra oscura, Marino): themes.css
+        // cuelga de aquí el fondo gris y la tinta más oscura.
+        if (palette && palette.chrome === 'dark') document.documentElement.setAttribute('data-chrome', 'dark');
+        else document.documentElement.removeAttribute('data-chrome');
+
         var secondary = palette && channels(palette.secondary) ? palette.secondary : palette && palette.accent;
 
         setScale(style, 'brand', ramp(palette && palette.accent));
@@ -269,7 +266,7 @@
 
     function save(palette) {
         try {
-            localStorage.setItem(KEY, JSON.stringify({ accent: palette.accent, primary: palette.primary, secondary: palette.secondary || palette.accent, sidebar: palette.sidebar || '', scheme: palette.scheme || 'light' }));
+            localStorage.setItem(KEY, JSON.stringify({ accent: palette.accent, primary: palette.primary, secondary: palette.secondary || palette.accent, sidebar: palette.sidebar || '', scheme: palette.scheme || 'light', chrome: palette.chrome || '' }));
         } catch (e) { /* modo privado: se aplica pero no se recuerda */ }
     }
 
@@ -389,19 +386,7 @@
         }).observe(root, { childList: true });
     }
 
-    // Pinta un modo y lo deja guardado para la siguiente carga.
-    function setMode(code) {
-        var mode = MODES[code] || MODES.light;
-
-        apply(mode);
-        save(mode);
-
-        return mode;
-    }
-
     window.InventoryPalette = {
-        MODES: MODES,
-        setMode: setMode,
         ramp: ramp,
         sidebarTone: sidebarTone,
         apply: apply,
@@ -416,10 +401,10 @@
     try {
         var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
 
-        // Sin nada guardado (primera vez en este navegador): modo claro.
-        apply(saved || MODES.light);
+        // Sin nada guardado (primera vez en este navegador): Claro.
+        apply(saved || DEFAULT);
     } catch (e) {
-        apply(MODES.light);   // sin localStorage
+        apply(DEFAULT);   // sin localStorage
     }
 
     // Recarga pedida por el navbar al cambiar de claro a oscuro (o al revés):

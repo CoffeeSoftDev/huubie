@@ -353,8 +353,8 @@ class Customers extends Templates {
         // Crédito: solo quien puede activar o desactivar clientes. El ctrl ignora estos campos a los demás.
         if (this.allow('delete')) {
             json.push(
-                { id: 'cf_credit', lbl: 'Puede comprar a crédito', tipo: 'switch', value: customer ? Number(customer.credit_enabled) : 0, help: 'En «Vender» se podrá dejar el resto a su cuenta.', class: 'w-full' },
-                { id: 'cf_limit', lbl: 'Límite de crédito ($)', tipo: 'number', min: 0, step: '0.01', ph: '0.00', value: customer && Number(customer.credit_limit) > 0 ? customer.credit_limit : '', help: 'Lo más que puede deber a la vez.', class: 'w-full' }
+                { id: 'cf_credit', lbl: 'Puede comprar a crédito', tipo: 'switch', value: customer ? Number(customer.credit_enabled) : 0, help: 'En Ventas, lo que no pague se puede dejar a crédito.', class: 'w-full' },
+                { id: 'cf_limit', lbl: 'Límite de crédito ($)', tipo: 'number', min: 0, step: '0.01', ph: 'Sin tope', value: customer && Number(customer.credit_limit) > 0 ? customer.credit_limit : '', help: 'Lo más que puede deber a la vez. Vacío o 0 = sin tope.', class: 'w-full' }
             );
         }
 
@@ -394,8 +394,7 @@ class Customers extends Templates {
             const credit = Number(values.cf_credit) === 1;
             const limit  = String(values.cf_limit || '').trim() === '' ? 0 : ordAmount(values.cf_limit);
 
-            if (limit === null)       return this.warn('El límite de crédito no es un monto válido (hasta $999,999, con 2 decimales).');
-            if (credit && limit <= 0) return this.warn('Para dar crédito escribe un límite mayor a $0.');
+            if (limit === null) return this.warn('El límite de crédito no es un monto válido (hasta $999,999, con 2 decimales).');
 
             payload.credit_enabled = credit ? 1 : 0;
             payload.credit_limit   = limit;
@@ -571,12 +570,14 @@ class Customers extends Templates {
 
         if (!c.enabled && !c.has_debt && !c.has_wallet && !moves.length) return '';
 
+        // La cuenta pendiente sale aparte de lo que debe a crédito (plan-ventas-saldo); con 5 mosaicos, nombres cortos para que quepan.
         const tiles = [
-            { label: 'Debe a crédito', value: c.debt, tone: c.has_debt ? 'is-credit' : '' },
+            { label: c.has_pending ? 'A crédito' : 'Debe a crédito', value: c.has_pending ? c.credit_debt : c.debt, tone: c.has_credit_debt ? 'is-credit' : '' },
+            c.has_pending ? { label: 'Pendiente', value: c.pending, tone: 'is-credit' } : null,
             { label: 'Límite', value: c.enabled ? c.limit : 'Sin crédito', tone: c.enabled ? '' : 'is-off' },
             { label: 'Disponible', value: c.enabled ? c.available : '-', tone: c.enabled ? '' : 'is-off' },
             { label: 'Monedero', value: c.wallet, tone: c.has_wallet ? 'is-wallet' : '' }
-        ];
+        ].filter(Boolean);
 
         const pay = c.can_pay
             ? '<button type="button" class="cus-pay"><i data-lucide="hand-coins" class="w-4 h-4"></i><span>Abonar</span></button>'
@@ -592,14 +593,14 @@ class Customers extends Templates {
                     <p class="cus-credit-title">Crédito y monedero</p>
                     ${pay}
                 </div>
-                <div class="cus-tiles">
+                <div class="cus-tiles${tiles.length === 5 ? ' is-five' : ''}">
                     ${tiles.map((t) => `<div class="cus-tile ${t.tone}"><span class="cus-tile-label">${esc(t.label)}</span><span class="cus-tile-value">${esc(t.value)}</span></div>`).join('')}
                 </div>
                 ${list}
             </section>`;
     }
 
-    // Un cargo (venta a crédito) o un abono de la cuenta.
+    // Un cargo (venta a crédito o cuenta pendiente) o un abono de la cuenta.
     moveRow(m) {
         const sub = [m.folio, m.date, m.method].filter(Boolean);
 
@@ -629,7 +630,7 @@ class Customers extends Templates {
 
         this.csModal({
             id:         'modalCreditPay',
-            title:      'Abonar a crédito',
+            title:      c.has_pending ? 'Abonar a la cuenta' : 'Abonar a crédito',
             subtitle:   `${data.customer.name || 'Sin nombre'} · debe ${c.debt}`,
             lucideIcon: 'hand-coins',
             width:      'max-w-md',
@@ -1080,7 +1081,9 @@ class Receipts extends Templates {
 
         if (items.length > 1) options.push({ id: 0, valor: `Todo lo que debe · ${money(res.debt)} (del más viejo al más nuevo)` });
 
-        items.forEach((s) => options.push({ id: s.id, valor: `${s.folio} · ${s.kind === 'credit' ? 'venta a crédito' : 'pedido'} · debe ${money(s.left)}` }));
+        const kinds = { credit: 'venta a crédito', pending: 'cuenta pendiente', layaway: 'apartado', order: 'pedido' };
+
+        items.forEach((s) => options.push({ id: s.id, valor: `${s.folio} · ${kinds[s.mode || s.kind] || 'pedido'} · debe ${money(s.left)}` }));
 
         (res.quotes || []).forEach((q) => options.push({ id: q.id, valor: `${q.folio} · cotización · anticipo de hasta ${money(q.left)}` }));
 
@@ -1212,7 +1215,7 @@ class Receipts extends Templates {
     }
 
     partText(p) {
-        if (p.after <= 0.005) return p.kind === 'credit' ? 'liquidada' : 'queda pagado';
+        if (p.after <= 0.005) return p.kind === 'credit' ? 'liquidada' : p.kind === 'layaway' ? 'liquidado: listo para entregar' : 'queda pagado';
 
         return p.quote ? `anticipo · resta ${money(p.after)}` : `resta ${money(p.after)}`;
     }

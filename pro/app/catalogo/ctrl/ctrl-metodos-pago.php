@@ -4,7 +4,11 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-catalogo.php';
 
-// Pestaña Métodos de pago: cada sucursal da de alta los suyos, Monedero incluido; company_id NULL es del sistema (hoy ninguno).
+/*  Pestaña Métodos de pago (decisión del usuario, 30/11/2026):
+    - Base (Efectivo, Tarjeta, Transferencia, Monedero): de la empresa, branch_id NULL.
+      Cualquier sucursal la edita, la ordena o la desactiva, y el cambio es para todas.
+    - Terminal: la da de alta cada sucursal («Nuevo método») y sale siempre después de las base.
+    company_id NULL es del sistema (hoy ninguno). */
 class ctrl extends core {
 
     public function formOptions() {
@@ -45,7 +49,7 @@ class ctrl extends core {
                 'Efectivo' => yesNo($item['is_cash']),
                 'Visible'  => yesNo($item['is_visible']),
                 'Puntos'   => yesNo($item['earns_points']),
-                'Origen'   => originBadge($item['company_id']),
+                'Origen'   => $this->scopeChip($item),
                 'Estado'   => renderActive($item['active']),
                 'a'        => $this->rowActions('paymentMethods', $id, $item['active'], $this->isTemplate($item))
             ];
@@ -94,7 +98,7 @@ class ctrl extends core {
         $in = $this->paymentMethodInput();
         if (isset($in['status'])) return $in;
 
-        $dup = $this->duplicateError($in, $id);
+        $dup = $this->duplicateError($in, $id, $this->isBase($this->qGetPaymentMethod($id, $this->branchId())));
         if ($dup) return $dup;
 
         return $this->attempt(function () use ($in, $id) {
@@ -120,61 +124,103 @@ class ctrl extends core {
         if ($fail) return $fail;
 
         $active = $this->flag('active');
+        $where  = $this->isBase($this->qGetPaymentMethod($id, $this->branchId())) ? ' en todas las sucursales' : '';
 
-        return $this->attempt(function () use ($active, $id) {
+        return $this->attempt(function () use ($active, $id, $where) {
             $this->must($this->qUpdatePaymentMethod([
                 'values' => ['active', 'updated_at = NOW()'],
                 'where'  => ['id'],
                 'data'   => [$active, $id]
             ]), 'statusPaymentMethod');
 
-            return $this->ok($active === 1 ? 'Método de pago activado.' : 'Método de pago desactivado.');
+            return $this->ok(($active === 1 ? 'Método de pago activado' : 'Método de pago desactivado') . $where . '.');
         }, 'No se pudo cambiar el estado del método de pago.');
     }
 
     /*  Orden manual arrastrando la fila (paymentMethods.bindSort). ids: los de
-        la tabla, separados por coma, en el orden en que quedaron. Esos ids se
-        acomodan en los lugares que ya ocupaban y los demás de la sucursal (los
-        del otro estado) no se mueven; luego se renumeran 1, 2, 3…, primero los
-        activos. Ese orden es el que sale al cobrar, en el turno y en los
-        cierres (todos ordenan por sort). */
+        la tabla, separados por coma, en el orden en que quedaron. Las base y
+        las terminales se ordenan cada una en su grupo (las terminales siempre
+        van después): esos ids se acomodan en los lugares que ya ocupaban, los
+        del otro estado no se mueven, y el grupo se renumera 1, 2, 3…, activos
+        primero. El orden de las base es el de todas las sucursales. Es el que
+        sale al cobrar, en el turno y en los cierres. */
     public function orderPaymentMethods() {
         $fail = $this->needBranch();
         if ($fail) return $fail;
 
         $given = array_map('intval', array_filter(explode(',', (string) $this->post('ids')), 'strlen'));
-        $rows  = $this->qOwnPaymentMethods($this->branchId());
-        $own   = array_map(fn ($row) => (int) $row['id'], $rows);
+        $base  = $this->qBasePaymentMethods($this->branchId());
+        $own   = $this->qOwnPaymentMethods($this->branchId());
+        $known = array_map(fn ($row) => (int) $row['id'], array_merge($base, $own));
 
-        // Solo métodos propios de la sucursal, sin repetir (las plantillas no se ordenan).
-        if (!$given || count(array_unique($given)) !== count($given) || array_diff($given, $own)) {
+        // Solo base de la empresa y terminales de la sucursal, sin repetir (las plantillas no se ordenan).
+        if (!$given || count(array_unique($given)) !== count($given) || array_diff($given, $known)) {
             return $this->fail(400, 'El orden no es válido. Recarga la tabla e inténtalo de nuevo.');
         }
 
-        // Cada lugar que ocupaba uno de la tabla lo toma el siguiente en el orden nuevo.
-        $queue = $given;
-        $ids   = [];
-        foreach ($own as $id) {
-            $ids[] = in_array($id, $given, true) ? array_shift($queue) : $id;
-        }
+        $plan    = $this->sortPlan($base, $given) + $this->sortPlan($own, $given);
+        $current = array_column(array_merge($base, $own), 'sort', 'id');
 
-        $current = array_column($rows, 'sort', 'id');
-
-        return $this->attempt(function () use ($ids, $current) {
-            $this->transaction(function () use ($ids, $current) {
-                foreach ($ids as $i => $methodId) {
-                    if ((int) $current[$methodId] === $i + 1) continue;
+        return $this->attempt(function () use ($plan, $current) {
+            $this->transaction(function () use ($plan, $current) {
+                foreach ($plan as $methodId => $sort) {
+                    if ((int) $current[$methodId] === $sort) continue;
 
                     $this->must($this->qUpdatePaymentMethod([
                         'values' => ['sort'],
                         'where'  => ['id'],
-                        'data'   => [$i + 1, $methodId]
+                        'data'   => [$sort, $methodId]
                     ]), 'orderPaymentMethods');
                 }
             });
 
             return $this->ok('Orden actualizado.');
         }, 'No se pudo cambiar el orden.');
+    }
+
+    // [id => sort nuevo] de un grupo: cada lugar que ocupaba uno de la tabla lo toma el siguiente en el orden nuevo.
+    // Grupo que no viene en la tabla = [] (no se renumera).
+    private function sortPlan(array $rows, array $given) {
+        $ids   = array_map(fn ($row) => (int) $row['id'], $rows);
+        $moved = array_values(array_intersect($given, $ids));
+
+        if (!$moved) return [];
+
+        $queue = $moved;
+        $plan  = [];
+        foreach ($ids as $i => $id) {
+            $plan[in_array($id, $moved, true) ? array_shift($queue) : $id] = $i + 1;
+        }
+
+        return $plan;
+    }
+
+    // -- Anticipo de apartado --
+
+    /*  Lo mínimo que se cobra al apartar en Ventas, en % del total (plan-ventas-saldo.html, D2).
+        Vive en fayxzvov_pos.branch_setting, una fila por sucursal; sin fila vale 30. */
+    public function getSaleRules() {
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        return ['status' => 200, 'data' => ['layaway_min_percent' => $this->qLayawayMinPercent($this->branchId())]];
+    }
+
+    public function editSaleRules() {
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        $percent = $this->percent('layaway_min_percent', null);
+
+        if ($percent === null) return $this->fail(400, 'El anticipo mínimo debe ser un número de 0 a 100.');
+
+        return $this->attempt(function () use ($percent) {
+            $this->must($this->qSaveLayawayMinPercent($this->branchId(), $percent), 'editSaleRules');
+
+            return $this->ok($percent > 0
+                ? 'Anticipo mínimo de apartado: ' . (float) $percent . ' %.'
+                : 'Los apartados ya no piden anticipo mínimo.');
+        }, 'No se pudo guardar el anticipo mínimo.');
     }
 
     // -- Auxiliares --
@@ -218,27 +264,42 @@ class ctrl extends core {
         ];
     }
 
-    // Respuesta 409 si el nombre o la clave ya están ocupados; null si están libres.
-    private function duplicateError($in, $exceptId = 0) {
+    /*  Respuesta 409 si el nombre o la clave ya están ocupados; null si están libres.
+        $isBase: una base se ve en todas las sucursales, así que choca también con
+        las terminales de las demás. */
+    private function duplicateError($in, $exceptId = 0, $isBase = false) {
         $branch = $this->branchId();
 
-        $dup = $this->qFindPaymentMethodByName($branch, $in['name'], $exceptId);
+        $dup = $this->qFindPaymentMethodByName($branch, $in['name'], $exceptId, $isBase);
 
-        if ($dup) {
-            return $this->isTemplate($dup)
-                ? $this->fail(409, 'Ya existe un método del sistema con ese nombre.')
-                : $this->duplicated($dup, 'un método de pago con ese nombre');
-        }
+        if ($dup) return $this->duplicateOf($dup, 'ese nombre');
 
         if ($in['code'] === null) return null;
 
-        $dup = $this->qFindPaymentMethodByCode($branch, $in['code'], $exceptId);
+        $dup = $this->qFindPaymentMethodByCode($branch, $in['code'], $exceptId, $isBase);
 
-        if (!$dup) return null;
+        return $dup ? $this->duplicateOf($dup, 'esa clave') : null;
+    }
 
-        return $this->isTemplate($dup)
-            ? $this->fail(409, 'Ya existe un método del sistema con esa clave.')
-            : $this->duplicated($dup, 'un método de pago con esa clave');
+    private function duplicateOf($dup, $what) {
+        if ($this->isTemplate($dup)) return $this->fail(409, "Ya existe un método del sistema con {$what}.");
+
+        if ($dup['branch_id'] !== null && (int) $dup['branch_id'] !== $this->branchId()) {
+            return $this->fail(409, "Otra sucursal ya tiene un método de pago con {$what}.");
+        }
+
+        return $this->duplicated($dup, "un método de pago con {$what}");
+    }
+
+    // Base = de la empresa (branch_id NULL), la ven todas sus sucursales.
+    private function isBase($item) {
+        return $item && $item['company_id'] !== null && $item['branch_id'] === null;
+    }
+
+    private function scopeChip($item) {
+        if ($this->isTemplate($item)) return originBadge(null);
+
+        return $this->isBase($item) ? chip('Base', 'sky') : chip('Sucursal', 'slate');
     }
 
     // Respuesta de error si el método no existe en la sucursal o es del sistema; null si se puede cambiar.
@@ -312,12 +373,14 @@ class ctrl extends core {
     }
 
     /*  Agarradera para arrastrar la fila (paymentMethods.bindSort la busca por
-        .cp-orden-grip). Las plantillas de Huubie no se arrastran: llevan un
-        hueco del mismo ancho para que los distintivos queden alineados. */
+        .cp-orden-grip). data-group: una base solo se mueve entre las base y una
+        terminal entre las terminales. Las plantillas de Huubie no se arrastran:
+        llevan un hueco del mismo ancho para que los distintivos queden alineados. */
     private function sortGrip($item) {
         if ($this->isTemplate($item)) return '<span class="cp-orden-hueco" aria-hidden="true"></span>';
 
-        return '<span class="cp-orden-grip" data-id="' . (int) $item['id'] . '" role="button" aria-label="Arrastra para cambiar el orden">'
+        return '<span class="cp-orden-grip" data-id="' . (int) $item['id'] . '" data-group="' . ($this->isBase($item) ? 'base' : 'own') . '"'
+             . ' role="button" aria-label="Arrastra para cambiar el orden">'
              . $this->lucideSvg('grip-vertical')
              . '</span>';
     }

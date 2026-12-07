@@ -613,11 +613,12 @@ class ctrl extends core {
                 $key      = mb_strtolower($category, 'UTF-8');
 
                 if (!isset($categories[$key])) {
-                    $categories[$key] = ['id' => (int) $p['category_id'], 'name' => $category, 'icon' => '', 'total' => 0];
+                    $categories[$key] = ['id' => (int) $p['category_id'], 'name' => $category, 'icon' => '', 'color' => '', 'total' => 0];
                 }
 
-                // Ícono elegido en Catálogo › Categorías; '' = la pantalla lo elige por el nombre.
-                if ($categories[$key]['icon'] === '') $categories[$key]['icon'] = $p['category_icon'];
+                // Ícono y color elegidos en Catálogo › Categorías; '' = la pantalla lo elige por el nombre / gris.
+                if ($categories[$key]['icon'] === '')  $categories[$key]['icon']  = $p['category_icon'];
+                if ($categories[$key]['color'] === '') $categories[$key]['color'] = $p['category_color'];
 
                 $categories[$key]['total']++;
                 $categoryId = $categories[$key]['id'];

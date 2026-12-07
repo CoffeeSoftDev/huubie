@@ -39,9 +39,12 @@ class App extends Templates {
         INV_ACTIONS = r.actions || [];
 
         this.dataInit = {
+            user_id:     r.user_id || '',
             branch_id:   r.branch_id || '',
             branch:      (r.scope || {}).branch || '',
             sucursales:  r.sucursales       || [],
+            destinos:    r.destinos         || r.sucursales || [],
+            verAlmacen:  String(r.ver_almacen) !== '0',
             origenes:    r.origenes_entrada || [],
             estados:     r.estados_entrada  || [],
             almacenes:   r.almacenes        || [],
@@ -56,6 +59,7 @@ class App extends Templates {
         this.subId = this.dataInit.branch_id;
 
         this.render();
+        entradasView.resumeNuevaEntrada();
     }
 
     render() {
@@ -333,6 +337,7 @@ class Entradas extends Templates {
                 cantReal:  Number(d.quantity || 0),
                 confirmada: false,
                 costo:     Number(d.cost || 0),
+                precio:    Number(d.sale_price || 0),
                 stockPrev: Number(d.previous_stock || 0),
                 lote:      d.batch_code || '',
                 caduca:    d.expires_at || '',
@@ -358,10 +363,16 @@ class Entradas extends Templates {
         this.renderEntradaDoc(e);
     }
 
+    // Producción: sin costo ni importe; solo el precio del producto.
+    soloPrecio(e) {
+        return e.origenCode === 'PRODUCCION';
+    }
+
     // El comprobante en una ventana aparte, listo para imprimir (el de inventory).
     renderEntradaDoc(e) {
         const esc      = invEsc;
-        const costs    = app.dataInit.costs;
+        const precio   = this.soloPrecio(e);
+        const costs    = app.dataInit.costs && !precio;
         const fmtMoney = invMoney;
         const fmtUds   = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const DOW      = ['Dom', 'Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab'];
@@ -388,7 +399,7 @@ class Entradas extends Templates {
         const rowsHtml = productos.map((it) => {
             const q  = Number(it.cant || 0);
             const cu = Number(it.costo || 0);
-            return `<tr><td class="prod"><span class="prod-name">${esc(it.nombre)}</span>${it.sku ? ` <span class="sku">${esc(it.sku)}</span>` : ''}</td><td class="c">${fmtUds(q)}</td>${costs ? `<td class="r">${fmtMoney(cu)}</td><td class="r">${fmtMoney(q * cu)}</td>` : ''}<td class="c">${esc(it.unidad || '-')}</td></tr>`;
+            return `<tr><td class="prod"><span class="prod-name">${esc(it.nombre)}</span>${it.sku ? ` <span class="sku">${esc(it.sku)}</span>` : ''}</td><td class="c">${fmtUds(q)}</td>${precio ? `<td class="r">${fmtMoney(it.precio)}</td>` : ''}${costs ? `<td class="r">${fmtMoney(cu)}</td><td class="r">${fmtMoney(q * cu)}</td>` : ''}<td class="c">${esc(it.unidad || '-')}</td></tr>`;
         }).join('');
 
         const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Entrada ${esc(e.folio || '')}</title>
@@ -398,7 +409,7 @@ class Entradas extends Templates {
         <div class="sheet">
             <div class="doc-header"><div><div class="doc-title">Comprobante de Entrada</div><div style="font-size:12px;color:#555;margin-top:3px">${esc(e.sucursal || '')}${e.almacen ? ' &middot; ' + esc(e.almacen) : ''}</div></div><div><div class="folio">${esc(e.folio || '-')}</div>${e.estado ? `<span class="status">${esc(e.estado)}</span>` : ''}</div></div>
             <div class="info-grid"><div class="info-item"><span class="k">Tipo de entrada</span><span class="v">${esc(e.origen || '-')}</span></div>${e.proveedor ? `<div class="info-item"><span class="k">Proveedor</span><span class="v">${esc(e.proveedor)}</span></div>` : ''}${e.factura ? `<div class="info-item"><span class="k">Folio factura</span><span class="v">${esc(e.factura)}</span></div>` : ''}<div class="info-item"><span class="k">Fecha</span><span class="v">${esc(fmtFecha(e.fechaIso))}</span></div><div class="info-item"><span class="k">Sucursal</span><span class="v">${esc(e.sucursal || '-')}</span></div><div class="info-item"><span class="k">Almacén</span><span class="v">${esc(e.almacen || '-')}</span></div>${e.destino ? `<div class="info-item"><span class="k">Área</span><span class="v">${esc(e.destino)}</span></div>` : ''}<div class="info-item"><span class="k">Registrado por</span><span class="v">${esc(e.registrado || '-')}</span></div></div>
-            <table><thead><tr><th>Producto</th><th class="c">Cant</th>${costs ? '<th class="r">Costo unit.</th><th class="r">Importe</th>' : ''}<th class="c">Unidad</th></tr></thead><tbody>${rowsHtml || `<tr><td colspan="${costs ? 5 : 3}" class="c">Sin productos</td></tr>`}</tbody></table>
+            <table><thead><tr><th>Producto</th><th class="c">Cant</th>${precio ? '<th class="r">Precio</th>' : ''}${costs ? '<th class="r">Costo unit.</th><th class="r">Importe</th>' : ''}<th class="c">Unidad</th></tr></thead><tbody>${rowsHtml || `<tr><td colspan="${costs ? 5 : precio ? 4 : 3}" class="c">Sin productos</td></tr>`}</tbody></table>
             <div class="totals"><div class="totals-box"><div class="totals-row"><span>Tipos de producto</span><span>${productos.length}</span></div><div class="totals-row${costs ? '' : ' grand'}"><span>Unidades</span><span>${fmtUds(totals.uds)}</span></div>${costs ? `<div class="totals-row grand"><span>Costo total</span><span>${fmtMoney(totals.costo)}</span></div>` : ''}</div></div>
             ${e.nota ? `<div style="margin-top:18px;border-left:3px solid #000;background:#f7f7f7;padding:10px 14px;font-size:12px;color:#222"><b style="display:block;margin-bottom:3px;text-transform:uppercase;font-size:10px;letter-spacing:.5px;color:#555">Nota</b>${esc(e.nota)}</div>` : ''}
         </div></body></html>`;
@@ -421,6 +432,7 @@ class EntradasView extends Templates {
     constructor(link, divModule) {
         super(link, divModule);
         this.PROJECT_NAME = 'entradas';
+        this.sending      = false;   // registrando una entrada nueva (addEntrada)
     }
 
     renderDetail(entrada) {
@@ -578,8 +590,11 @@ class EntradasView extends Templates {
     // -- Nueva entrada --
 
     // Antes de la captura se eligen Tipo de entrada, Sucursal, Almacén y Fecha.
-    // El ctrl los revisa (verifyNuevaEntrada) y la captura abre con ellos.
-    openNuevaEntrada() {
+    // El ctrl los revisa (verifyNuevaEntrada) y la captura abre con ellos. Con una captura
+    // sin terminar, primero se ofrece continuarla. `saved` = {tipo, fecha} ya elegidos.
+    openNuevaEntrada(saved = null) {
+        if (this.sending || this.askBorrador(() => this.openNuevaEntrada(saved))) return;
+
         const hoy = moment().format('YYYY-MM-DD');
 
         this.createModalForm({
@@ -607,6 +622,10 @@ class EntradasView extends Templates {
         $('#ne_date_inflow').attr('max', hoy);
         this.mountNuevaEntradaIconos();
         this.mountNuevaEntradaProveedor();
+
+        if (saved && saved.tipo && $(`#ne_inflow_origin_id option[value="${saved.tipo}"]`).length) $('#ne_inflow_origin_id').val(saved.tipo);
+        if (saved && saved.fecha) $('#ne_date_inflow').val(saved.fecha);
+
         this.syncNuevaEntradaTipo();
     }
 
@@ -638,16 +657,18 @@ class EntradasView extends Templates {
                 lbl:      'Sucursal destino',
                 class:    'col-12',
                 value:    curSub,
-                data:     app.dataInit.sucursales || [],
+                data:     app.dataInit.destinos || [],
+                onchange: 'entradasView.changeNuevaEntradaSucursal()',
                 required: true
             },
+            // Oculto por la opción del Catálogo: el ctrl usa el almacén «Por defecto».
             {
                 opc:      'select',
                 id:       'warehouse_id',
                 lbl:      'Almacén',
-                class:    'col-12',
+                class:    app.dataInit.verAlmacen ? 'col-12' : 'col-12 hidden',
                 data:     this.almacenesDe(curSub),
-                required: true
+                required: app.dataInit.verAlmacen
             },
             {
                 opc:      'input',
@@ -748,6 +769,133 @@ class EntradasView extends Templates {
         if (!exige) $('#ne_supplier_id').val('');
     }
 
+    /*  Otra sucursal = cambiar la de la barra (todo Inventarios trabaja con
+        ella). La barra recarga la página; al volver, resumeNuevaEntrada abre
+        esta ventana de nuevo con el tipo y la fecha que ya se habían elegido. */
+    changeNuevaEntradaSucursal() {
+        const $sel = $('#ne_branch_id');
+        const id   = String($sel.val());
+
+        if (id === String(app.subId)) return;
+
+        if (!(window.navbar && typeof window.navbar.selectBranch === 'function')) {
+            $sel.val(String(app.subId));
+            return this.alertBox({ type: 'warning', title: 'Cambia la sucursal en la barra de arriba.' });
+        }
+
+        try {
+            sessionStorage.setItem('invNuevaEntrada', JSON.stringify({
+                branch: id,
+                tipo:   $('#ne_inflow_origin_id').val() || '',
+                fecha:  $('#ne_date_inflow').val() || ''
+            }));
+        } catch (e) {}
+
+        // Si la barra no pudo cambiarla (avisa ella), el select regresa a la actual.
+        $sel.val(String(app.subId));
+        window.navbar.selectBranch(id);
+    }
+
+    // Al cargar la página: la ventana que se quedó abierta o, si la hay, la captura sin terminar.
+    resumeNuevaEntrada() {
+        let saved = null;
+
+        try {
+            saved = JSON.parse(sessionStorage.getItem('invNuevaEntrada') || 'null');
+            sessionStorage.removeItem('invNuevaEntrada');
+        } catch (e) {}
+
+        if (!app.canCapture()) return;
+
+        if (!saved || String(saved.branch) !== String(app.subId)) {
+            this.askBorrador();
+            return;
+        }
+
+        this.openNuevaEntrada(saved);
+    }
+
+    /*  Borrador: la captura de una entrada nueva se guarda sola en este navegador,
+        por usuario y sucursal (EntradaForm.saveBorrador). Si se cierra la aplicación
+        o no se pudo registrar, se ofrece continuarla al volver a Entradas o con
+        «Agregar Entrada». Se borra al registrarla, al cancelarla o al descartarla. */
+    borradorKey() {
+        return `pro:inventarios:entrada:v1:${app.dataInit.user_id}:${app.subId}`;
+    }
+
+    readBorrador() {
+        try {
+            const b = JSON.parse(localStorage.getItem(this.borradorKey()) || 'null');
+
+            return b && Array.isArray(b.productos) && b.productos.length ? b : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    writeBorrador(b) {
+        try {
+            if (b) localStorage.setItem(this.borradorKey(), JSON.stringify(Object.assign(b, { at: Date.now() })));
+            else localStorage.removeItem(this.borradorKey());
+        } catch (e) {}
+    }
+
+    // true = hay uno y se preguntó. next: a dónde sigue quien lo descarta.
+    askBorrador(next = null) {
+        const b  = this.readBorrador();
+        const id = 'alertBorradorEntrada';
+
+        if (!b) return false;
+        if ($('#' + id).length) return true;
+
+        const n = b.productos.length;
+
+        this.alertBox({
+            id:          id,
+            type:        'confirm',
+            icon:        'file-clock',
+            title:       'Tienes una entrada sin terminar',
+            detailHtml:  `<span class="block">${this.temaHtml(b.tipo || 'Entrada')} · ${n} ${n === 1 ? 'producto' : 'productos'}</span><span class="block">Guardada el ${moment(b.at).format('DD/MM/YYYY')} a las ${moment(b.at).format('HH:mm')}</span>`,
+            okLabel:     'Continuar',
+            cancelLabel: 'Descartar',
+            onOk:        () => this.openBorrador(b),
+            onCancel:    () => {
+                this.writeBorrador(null);
+                if (next) next();
+            }
+        });
+
+        // El fondo del alertBox elige «Descartar»; aquí solo cierra y el borrador se queda.
+        $('#' + id).find('[data-ab-backdrop]').off('click').on('click', () => $('#' + id).remove());
+
+        return true;
+    }
+
+    openBorrador(b) {
+        const tipo    = this.captureOrigins().some((o) => String(o.id) === String(b.origen));
+        const almacen = (app.dataInit.almacenes || []).some((a) => String(a.id) === String(b.warehouse_id));
+
+        this.openEntradaForm(Object.assign(
+            { fecha: b.fecha, supplier_id: b.supplier_id, nota: b.nota },
+            tipo ? { origen: b.origen } : {},
+            almacen ? { warehouse_id: b.warehouse_id } : {}
+        ));
+
+        const lost = this.entradaFormInstance().restoreBorrador(b);
+
+        if (lost) {
+            this.alertBox({
+                type:  'warning',
+                title: lost === 1 ? 'Un producto ya no lleva inventario en la sucursal y no se recuperó' : `${lost} productos ya no llevan inventario en la sucursal y no se recuperaron`
+            });
+        }
+    }
+
+    // Texto en el color del tema, sin partirse en dos renglones (inventarios.css › .inv-tema).
+    temaHtml(text) {
+        return `<b class="inv-tema">${invEsc(text)}</b>`;
+    }
+
     // Almacenes activos de la sucursal.
     almacenesDe(branchId) {
         const almacenes = (app.dataInit.almacenes || []).filter((a) => String(a.branch_id) === String(branchId));
@@ -814,10 +962,48 @@ class EntradasView extends Templates {
                     costo:       Number(d.cost || 0),
                     costoSinTax: Number(d.tax) > 0 ? Number(d.cost || 0) / (1 + Number(d.tax) / 100) : Number(d.cost || 0),
                     tax:         Number(d.tax || 0),
+                    precio:      Number(d.sale_price || 0),
                     stock:       0,
                     image:       d.image || ''
                 });
             })
+        });
+    }
+
+    // La captura ya se cerró: si no se registra, sigue en el borrador.
+    async addEntrada(payload) {
+        this.sending = true;
+
+        const r = await useFetch({ url: apiEntradas, data: { opc: 'saveEntrada', payload: JSON.stringify(this.buildEntradaPayload(payload)) } }).catch(() => null);
+
+        this.sending = false;
+
+        if (!r || r.status !== 200) {
+            this.alertBox({
+                type:       'error',
+                title:      r ? r.message || 'No se pudo registrar la entrada' : 'No hubo respuesta al registrar la entrada',
+                detailHtml: `${r ? '' : 'Revisa en la lista si quedó registrada. '}Lo que capturaste sigue guardado: continúalo con «Agregar Entrada».`
+            });
+            return;
+        }
+
+        this.writeBorrador(null);
+        this.noticeEntrada(r);
+
+        // Se recarga la lista y se abre el visor con la entrada recién creada.
+        const lista = entradas.lsEntradas();
+        entradas.lsKpis();
+        await lista;
+        if (r.folio && r.id) app.selectEntrada(r.folio, r.id);
+    }
+
+    // Qué se registró, el folio en grande con el color del tema y lo que sigue, en texto normal.
+    noticeEntrada(r) {
+        this.alertBox({
+            type:       r.pending ? 'message' : 'success',
+            title:      r.pending ? 'Orden de producción registrada' : 'Entrada registrada',
+            detailHtml: `<span class="block text-[20px] leading-tight">${this.temaHtml(r.folio)}</span>${r.pending ? '<span class="block mt-2">Suma al almacén cuando se confirme.</span>' : ''}`,
+            timer:      r.pending ? 0 : 1600
         });
     }
 
@@ -908,21 +1094,8 @@ class EntradasView extends Templates {
                     this.alertBox({ type: 'error', title: (r && r.message) || 'No se pudo crear el proveedor' });
                 }
             } : null,
-            onAdd: async (payload) => {
-                const r = await useFetch({ url: apiEntradas, data: { opc: 'saveEntrada', payload: JSON.stringify(this.buildEntradaPayload(payload)) } });
-
-                if (r && r.status === 200) {
-                    this.alertBox({ type: r.pending ? 'message' : 'success', title: r.message || ('Entrada ' + r.folio + ' registrada'), timer: r.pending ? 0 : 1600 });
-
-                    // Se recarga la lista y se abre el visor con la entrada recién creada.
-                    const lista = entradas.lsEntradas();
-                    entradas.lsKpis();
-                    await lista;
-                    if (r.folio && r.id) app.selectEntrada(r.folio, r.id);
-                } else {
-                    this.alertBox({ type: 'error', title: (r && r.message) || 'No se pudo registrar la entrada' });
-                }
-            },
+            onBorrador: (b) => this.writeBorrador(b),
+            onAdd:      (payload) => this.addEntrada(payload),
             onLoadFormatos: async () => {
                 const r = await useFetch({ url: apiEntradas, data: { opc: 'lsFormatos' } });
                 return (r && r.status === 200) ? (r.formatos || []) : [];
@@ -960,7 +1133,8 @@ class EntradasView extends Templates {
 
     // -- Visor de la derecha (el de inventory) --
     // Pendiente y con permiso de confirmar: la cantidad es un campo (lo que de verdad salió).
-    // Sin «ver costos» no hay columnas de precio ni total en pesos.
+    // Sin «ver costos» no hay columnas de precio ni total en pesos. Producción enseña el
+    // precio del producto y ningún costo (Entradas.soloPrecio).
 
     entradaDetailPanel(options) {
         const defaults = {
@@ -1025,8 +1199,9 @@ class EntradasView extends Templates {
         const isCancelled = e.estado === 'Cancelada';
         const isPending   = e.estado === 'Pendiente';
         const editQty     = isPending && opts.actions.confirm;
-        const costs       = !!opts.costs;
-        const eP          = opts.estadoPalettes[e.estado] || { bg: 'rgba(156,163,175,0.15)', fg: '#9CA3AF' };
+        const precio      = entradas.soloPrecio(e);
+        const costs       = !!opts.costs && !precio;
+        const eP         = opts.estadoPalettes[e.estado] || { bg: 'rgba(156,163,175,0.15)', fg: '#9CA3AF' };
         const fmtUds      = (n) => (n % 1 === 0) ? String(n) : Number(n).toFixed(2);
 
         const productosHtml = (e.productos || []).map((p) => {
@@ -1044,7 +1219,7 @@ class EntradasView extends Templates {
                         <p class="text-[11px] font-medium text-gray-700 leading-tight">${esc(p.nombre)}${p.sku ? ` <span class="text-[10px] font-normal text-gray-400">${esc(p.sku)}</span>` : ''}</p>
                         ${lote}
                     </td>
-                    ${costs ? `<td class="!py-1 !px-1 text-right text-[11px] text-gray-500 whitespace-nowrap">${fmtMoney(p.costo)}</td>` : ''}
+                    ${costs || precio ? `<td class="!py-1 !px-1 text-right text-[11px] text-gray-500 whitespace-nowrap">${fmtMoney(precio ? p.precio : p.costo)}</td>` : ''}
                     <td class="!py-1 !px-1 text-center text-[11px]">${qty}</td>
                     ${costs ? `<td class="!py-1 !px-1 text-right text-[11px] font-semibold text-gray-700 whitespace-nowrap" id="${opts.id}_sub_${p.detailId}">${fmtMoney(subtotal)}</td>` : ''}
                     <td class="!py-1 !pl-1 !pr-2 text-center text-[11px] text-gray-500">${esc(p.unidad || '-')}</td>
@@ -1122,7 +1297,7 @@ class EntradasView extends Templates {
                             <thead>
                                 <tr class="text-[10px] uppercase tracking-wider text-gray-400 bg-gray-50 border-b border-gray-200">
                                     <th class="text-left font-semibold text-[10px] !py-1.5 !pl-2 !pr-2">Producto</th>
-                                    ${costs ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Precio</th>' : ''}
+                                    ${costs || precio ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Precio</th>' : ''}
                                     <th class="text-center font-semibold text-[10px] !py-1.5 !px-1">Cant</th>
                                     ${costs ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Importe</th>' : ''}
                                     <th class="text-center font-semibold text-[10px] !py-1.5 !pl-1 !pr-2">Unidad</th>

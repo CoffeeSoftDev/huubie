@@ -47,7 +47,24 @@ class ctrl extends coreCatalogo {
             ];
         }, $this->qWarehouseRows($this->companyId(), $this->activeFilter(), $this->isAdmin() ? null : $this->branchId()));
 
-        return $this->listed('almacenes', $row);
+        // El select «Almacén en Nueva entrada» de la barra de la pestaña.
+        return $this->listed('almacenes', $row) + ['inflow_show_warehouse' => $this->qInflowShowWarehouse($this->companyId())];
+    }
+
+    // Opción de la empresa: 1 = «Nueva entrada» pide el almacén; 0 = usa el «Por defecto».
+    public function setInflowWarehouse() {
+        $fail = $this->needSave(1);
+        if ($fail) return $fail;
+
+        $value = $this->flag('inflow_show_warehouse');
+
+        return $this->attempt(function () use ($value) {
+            $this->must($this->qSaveInflowShowWarehouse($this->companyId(), $value), 'setInflowWarehouse');
+
+            return $this->ok($value === 1
+                ? 'Nueva entrada pedirá el almacén.'
+                : 'Nueva entrada usará el almacén «Por defecto» de la sucursal.');
+        }, 'No se pudo guardar la opción.');
     }
 
     public function getAlmacen() {

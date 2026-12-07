@@ -30,7 +30,13 @@ class ctrl extends core {
 
         return $this->baseInit([
             'branch_id'        => $this->branchId(),
+            // De quién es el borrador de la captura (se guarda en el navegador).
+            'user_id'          => $this->userId(),
             'sucursales'       => $this->branchOptions(),
+            // «Nueva entrada» › Sucursal destino: elegir otra cambia la sucursal de la barra.
+            'destinos'         => $this->allowedBranchOptions(),
+            // 0 = «Nueva entrada» no pide almacén (Catálogo de insumos › Almacenes).
+            'ver_almacen'      => $this->qInflowShowWarehouse($this->companyId()),
             'origenes_entrada' => array_map(function ($o) use ($capture) {
                 return [
                     'id'                => (string) $o['id'],
@@ -130,7 +136,8 @@ class ctrl extends core {
                 'Origen'          => $this->placeCell($r['warehouse'], $r['area'])
             ];
 
-            if ($costs) $row['Costo'] = $this->money($r['total']);
+            // Producción no enseña costos (ni aquí, ni en la captura, ni en el detalle).
+            if ($costs) $row['Costo'] = $r['origin_code'] === 'PRODUCCION' ? '-' : $this->money($r['total']);
 
             $row['Estado']     = $this->statusBadge($r['status']);
             $row['Registrado'] = h($users[(int) $r['user_id']] ?? '-');
@@ -362,6 +369,7 @@ class ctrl extends core {
                     'quantity'        => (float) $d['quantity'],
                     'cost'            => $costs ? (float) $d['cost'] : 0,
                     'tax'             => $costs ? (float) $d['tax'] : 0,
+                    'sale_price'      => (float) $d['sale_price'],
                     'previous_stock'  => (float) $d['previous_stock'],
                     'resulting_stock' => (float) $d['resulting_stock'],
                     'batch_code'      => $d['batch_code'],
@@ -423,7 +431,13 @@ class ctrl extends core {
         if (!$origin) return $this->fail(400, 'Elige un tipo de entrada que tu rol pueda capturar.');
 
         if ($this->postId('branch_id') !== $this->branchId()) return $this->fail(400, 'La entrada es de la sucursal de arriba: cámbiala ahí.');
-        if (!$this->ownWarehouse($this->postId('warehouse_id'))) return $this->fail(400, 'Elige un almacén de la sucursal.');
+
+        // Sin el campo Almacén (opción del Catálogo), la entrada va al «Por defecto» de la sucursal.
+        $warehouse = $this->qInflowShowWarehouse($this->companyId()) === 1
+            ? $this->ownWarehouse($this->postId('warehouse_id'))
+            : $this->defaultWarehouse();
+
+        if (!$warehouse) return $this->fail(400, 'Elige un almacén de la sucursal.');
 
         $bad = $this->badDate($this->post('date_inflow'));
         if ($bad) return $this->fail(400, $bad);
@@ -438,11 +452,29 @@ class ctrl extends core {
             'data'   => [
                 'origen'       => (string) $origin['id'],
                 'branch_id'    => (string) $this->branchId(),
-                'warehouse_id' => (string) $this->postId('warehouse_id'),
+                'warehouse_id' => (string) $warehouse['id'],
                 'fecha'        => $this->post('date_inflow'),
                 'supplier_id'  => $needs ? (string) $supplierId : ''
             ]
         ];
+    }
+
+    // El folio de factura del payload; Producción no lleva factura (null).
+    private function invoiceInput($origin, $p) {
+        if ($origin['code'] === 'PRODUCCION') return null;
+
+        return mb_substr(trim((string) ($p['invoice_folio'] ?? '')), 0, 50, 'UTF-8') ?: null;
+    }
+
+    // El almacén «Por defecto» de la sucursal; si ninguno lo es, el primero.
+    private function defaultWarehouse() {
+        $list = $this->warehouses();
+
+        foreach ($list as $w) {
+            if ((int) $w['is_default'] === 1) return $w;
+        }
+
+        return $list ? $list[0] : null;
     }
 
     private function captureOrigin($id) {
@@ -500,7 +532,7 @@ class ctrl extends core {
 
         $pending = (int) $origin['starts_pending'] === 1;
         $note    = mb_substr(trim((string) ($p['note'] ?? '')), 0, 255, 'UTF-8') ?: null;
-        $invoice = mb_substr(trim((string) ($p['invoice_folio'] ?? '')), 0, 50, 'UTF-8') ?: null;
+        $invoice = $this->invoiceInput($origin, $p);
 
         return $this->attempt(function () use ($origin, $warehouse, $area, $date, $supplierId, $lines, $pending, $note, $invoice, $voucher) {
             $saved = $this->transaction(function () use ($origin, $warehouse, $area, $date, $supplierId, $lines, $pending, $note, $invoice, $voucher) {
@@ -730,7 +762,7 @@ class ctrl extends core {
         if (isset($lines['status'])) return $lines;
 
         $note    = mb_substr(trim((string) ($p['note'] ?? '')), 0, 255, 'UTF-8') ?: null;
-        $invoice = mb_substr(trim((string) ($p['invoice_folio'] ?? '')), 0, 50, 'UTF-8') ?: null;
+        $invoice = $this->invoiceInput($origin, $p);
 
         return $this->attempt(function () use ($id, $origin, $warehouse, $area, $date, $supplierId, $lines, $note, $invoice, $voucher) {
             $folio = $this->transaction(function () use ($id, $origin, $warehouse, $area, $date, $supplierId, $lines, $note, $invoice, $voucher) {

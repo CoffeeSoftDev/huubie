@@ -112,8 +112,10 @@ function ordPrint(title, body) {
 /*  Escribe la hoja en el iframe oculto y la manda a imprimir. La usan ordPrint
     (pedido, cortes y cierre) y ordPrintTicket (venta); cada una trae su CSS.
     Si la hoja lleva imágenes (el logo del ticket) espera a que carguen, 2 s
-    como mucho: con solo el tiempo fijo el logo podía salir en blanco. */
-function ordPrintDoc(title, css, body) {
+    como mucho: con solo el tiempo fijo el logo podía salir en blanco.
+    done (opcional): se llama una vez, al cerrar el diálogo de impresión
+    (afterprint, o al regresar print() si el navegador espera al diálogo). */
+function ordPrintDoc(title, css, body, done) {
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${esc(title)}</title>
         <style>${css}</style></head><body>${body}</body></html>`;
 
@@ -136,14 +138,33 @@ function ordPrintDoc(title, css, body) {
     // pending: hay una impresión en camino. pedido.js no regresa a la lista hasta que salga.
     ordPrintDoc.pending = true;
 
+    let finished = false;
+
+    const finish = () => {
+        if (finished) return;
+
+        finished = true;
+
+        if (typeof done === 'function') done();
+    };
+
     Promise.race([images, limit]).then(() => setTimeout(() => {
         // Otra impresión ya quitó este iframe.
-        if (frame.contentWindow) {
-            frame.contentWindow.focus();
-            frame.contentWindow.print();
+        if (!frame.contentWindow) {
+            ordPrintDoc.pending = false;
+            return finish();
         }
 
+        const started = Date.now();
+
+        frame.contentWindow.addEventListener('afterprint', finish);
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+
         ordPrintDoc.pending = false;
+
+        // Chrome espera al diálogo dentro de print(): si tardó, el diálogo ya se cerró.
+        if (Date.now() - started > 300) finish();
     }, 250));
 }
 
@@ -175,14 +196,12 @@ const ORD_TICKET_CSS = `
     hr { height: 0; margin: 0; border: 0; border-top: 1px dashed #e5e7eb; }
     .tk { width: 100%; padding: 12px; background: #fff; color: #111827; }
     .tk-head { display: flex; flex-direction: column; align-items: center; margin: 9px 0 12px; }
-    .tk-logo { width: 96px; height: 96px; margin-bottom: 3px; border-radius: 50%; }
+    .tk-logo { width: 60px; height: 60px; margin-bottom: 3px; border-radius: 50%; }   /* venta y pedido: el mismo logo chico que el corte de turno (.sh-logo) */
     .tk-logo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-    .tk-logo span { color: #fff; font-size: 36px; font-weight: 700; }
+    .tk-logo span { color: #fff; font-size: 24px; font-weight: 700; }
     .tk-logo.is-img { overflow: hidden; }
     .tk-logo.is-none { display: flex; align-items: center; justify-content: center; background: #7c3aed; }
     .tk-logo.is-img span, .tk-logo.is-none img { display: none; }
-    .tk-order .tk-logo { width: 64px; height: 64px; }   /* ticket de pedido: logo más chico que el de venta */
-    .tk-order .tk-logo span { font-size: 24px; }
     .tk-company, .tk-branch, .tk-tag, .tk-reason, .tk-stamp, .tk-notes div, .tk-small { font-size: 9px; line-height: 12px; }
     .tk-company { margin-bottom: 3px; font-weight: 600; text-transform: uppercase; }
     .tk-branch { text-transform: uppercase; }
@@ -269,6 +288,13 @@ function ordTicketHtml(t, opts = {}) {
     const tip    = Number(t.tip) > 0;
     const credit = Number(t.credit) > 0.005;
     const points = Number(t.points) > 0.005;
+
+    // Ventas: apartado (se entrega al liquidar) o cuenta pendiente, con lo que resta y su fecha.
+    const bal     = t.balance && Number(t.balance.rest) > 0.005 ? t.balance : null;
+    const layaway = bal && bal.mode === 'layaway';
+    const balance = !bal ? ''
+        : `<div class="tk-bold">${layaway ? 'APARTADO · Resta' : 'Pendiente'}: ${money(bal.rest)}</div>`
+        + (bal.date ? `<div>${layaway ? 'Recoger antes del' : 'Fecha de pago'}: ${ordDate(bal.date)}</div>` : '');
     const reason = t.discount && t.discount.reason ? ' · ' + esc(t.discount.reason) : '';
 
     /*  Sellos de la tarjeta (Lealtad): los que sumó y cómo quedó. El premio ya sale como el descuento.
@@ -336,7 +362,8 @@ function ordTicketHtml(t, opts = {}) {
                 ${tip ? `<div class="tk-bold">Cobrado: ${money(t.charged)}</div>` : ''}
                 ${payments}
                 ${credit ? `<div class="tk-bold">A crédito: ${money(t.credit)}</div>` : ''}
-                ${points ? `<div>Puntos al monedero: ${amount(money(t.points))}</div>` : ''}
+                ${balance}
+                ${points ?`<div>Puntos al monedero: ${amount(money(t.points))}</div>` : ''}
                 ${stamps}
                 ${Number(t.saved) > 0.005 ? `<div class="tk-bold">Ahorraste: ${money(t.saved)}</div>` : ''}
             </div>

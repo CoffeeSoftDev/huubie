@@ -13,8 +13,9 @@
         cambia en Meta hay que cambiarla aqui. Nombres en el .env
         (WHATSAPP_META_TPL_*), ver _WhatsAppMeta.php.
       - Quien debe: lo mismo que ve el cliente en su portal (portalDebts):
-        pedidos con anticipo o pendientes y ventas a credito. Las cotizaciones
-        sin anticipo no cuentan. Un renglon por cliente y sucursal.
+        pedidos con anticipo o pendientes, ventas a credito, cuentas pendientes
+        y apartados. Las cotizaciones sin anticipo no cuentan. Un renglon por
+        cliente y sucursal.
       - Quien recibe hoy: telefono de 10 digitos, sin BAJA (wa_chat.opt_out),
         sin recordatorio en los ultimos 7 dias (por telefono, en toda la
         empresa; uno fallido no cuenta) y uno solo por cliente: si debe en
@@ -56,9 +57,10 @@ trait WhatsAppReminders {
     }
 
     /*  Las ventas de la sucursal que pueden deber algo, con las reglas de
-        portalDebts: pedidos (1) en Cotizacion o Pendiente y ventas a credito
-        (3) pendientes con su cargo vivo. La cartera del agente del dueño (F6)
-        usa la misma lista. */
+        portalDebts: pedidos (1) en Cotizacion o Pendiente y ventas (3)
+        pendientes con su cargo vivo (credito o cuenta pendiente) o sin
+        entregar (apartado, plan-ventas-saldo). La cartera del agente del
+        dueño (F6) usa la misma lista. */
     protected function qWaDebtSales($branchId) {
         return $this->qRows("
             SELECT s.id, s.customer_id, s.sale_type_id, s.sale_status_id, s.created_at,
@@ -72,10 +74,13 @@ trait WhatsAppReminders {
                     (s.sale_type_id = 1 AND s.sale_status_id IN (1, 2))
                     OR (
                         s.sale_type_id = 3 AND s.sale_status_id = 2
-                        AND EXISTS (
-                            SELECT 1 FROM {$this->pos}receivable r
-                            WHERE r.sale_id = s.id AND r.kind = 'cargo'
-                                AND IFNULL(r.active, 1) = 1 AND r.deleted_at IS NULL
+                        AND (
+                            s.delivery_status = 0
+                            OR EXISTS (
+                                SELECT 1 FROM {$this->pos}receivable r
+                                WHERE r.sale_id = s.id AND r.kind = 'cargo'
+                                    AND IFNULL(r.active, 1) = 1 AND r.deleted_at IS NULL
+                            )
                         )
                     )
                 )

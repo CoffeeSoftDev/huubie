@@ -7,6 +7,18 @@
     white-space: nowrap;
 }
 
+/* Un dato resaltado con el color del tema (Entradas: el folio del aviso y el tipo del
+   borrador), sin partirse en dos renglones. En oscuro, un tono más claro para que se lea. */
+.inv-tema {
+    color: rgb(var(--brand-600, 192 90 64));
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+body.dark-mode .inv-tema {
+    color: rgb(var(--brand-300, 232 166 143));
+}
+
 /* Catálogo de insumos: diez pestañas. Más juntas que en el Catálogo de venta
    para que quepan en una fila; con la ventana angosta se recorren de lado. */
 #tabbarCatalogo.cp-tabs-juntas button.cs-tab {

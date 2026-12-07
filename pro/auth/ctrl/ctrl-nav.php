@@ -8,10 +8,10 @@ require_once __DIR__ . '/../../core/helpers/_CoffeeSoft.php';
 
 /*  Lo que piden la barra superior y el rail lateral de cada pagina.
 
-      session        quien entro, su empresa, sus sucursales y su modo (claro u oscuro)
+      session        quien entro, su empresa, sus sucursales y los temas
       rail           el menu lateral de la pagina que pregunta (y sus salidas
                      fijas: Mi perfil y, para el dueño, Configuración)
-      theme          guarda el modo elegido
+      theme          guarda el tema elegido
       switchBranch   cambia la sucursal activa
       lsAvisos       los avisos de la campana: en pro todavia no hay, va vacio
 
@@ -23,10 +23,6 @@ class ctrl extends mdl {
     // Las que solo leen la sesion: se suelta antes de atenderlas para no formar
     // en fila las demas peticiones que la pagina lanza al mismo tiempo.
     const READ_ONLY = ['session', 'rail', 'theme', 'lsAvisos'];
-
-    // La aplicacion solo tiene dos modos. Sus colores estan en
-    // assets/js/tailwind-theme.js (MODES); aqui solo se guarda cual eligio cada quien.
-    const MODES = ['light', 'dark'];
 
     const ROUTE_HOME     = 'app/home/';
     const ROUTE_PROFILE  = 'app/perfil/';
@@ -41,7 +37,14 @@ class ctrl extends mdl {
     const MERGED = ['pos-calendario' => 'pos-pedidos'];
 
     function session() {
-        $row = $this->getNavUser([Session::user()]);
+        $row    = $this->getNavUser([Session::user()]);
+        $themes = $this->themes();
+        $codes  = array_column($themes, 'code');
+
+        // Un tema elegido que despues se apago (o que su empresa ya no tiene)
+        // no esta en la lista: esa persona ve el de por defecto.
+        $current = $row['theme_code'] ?? null;
+        if (!in_array($current, $codes, true)) $current = $this->defaultTheme($themes);
 
         return [
             'status' => 200,
@@ -61,7 +64,8 @@ class ctrl extends mdl {
                 'locked'   => Plan::companyId() > 0 && !Plan::state()['ok'] ? 1 : 0,
                 'notices'  => $this->notices(),
                 'branches' => $this->branches(),
-                'theme'    => $this->mode($row['theme_code'] ?? null),
+                'themes'   => $themes,
+                'theme'    => $current,
             ]
         ];
     }
@@ -88,17 +92,18 @@ class ctrl extends mdl {
     }
 
     function theme() {
-        $code = trim((string) $_POST['code']);
+        $code  = trim((string) $_POST['code']);
+        $codes = array_column($this->themes(), 'code');
 
-        if (!in_array($code, self::MODES, true)) {
-            return ['status' => 400, 'message' => 'Ese modo no existe.'];
+        if (!in_array($code, $codes, true)) {
+            return ['status' => 403, 'message' => 'Ese tema no está disponible para tu empresa.'];
         }
 
         $ok = $this->updateUserTheme([$code, Session::user()]);
 
         return $ok === true
-             ? ['status' => 200, 'message' => 'Modo guardado.']
-             : ['status' => 500, 'message' => 'No se pudo guardar el modo.'];
+             ? ['status' => 200, 'message' => 'Tema guardado.']
+             : ['status' => 500, 'message' => 'No se pudo guardar el tema.'];
     }
 
     function switchBranch() {
@@ -332,20 +337,59 @@ class ctrl extends mdl {
         return $list;
     }
 
-    // -- Modo --
+    // -- Temas --
 
-    /*  users.theme_code guarda 'light' o 'dark'. Quien nunca eligio ve el claro.
-        Puede traer el code de un tema de cuando habia catalogo (themes): esa
-        persona sigue en oscuro si la pagina de su tema lo era. */
-    private function mode($code) {
-        $code = trim((string) $code);
+    /*  El catalogo es la tabla themes (Developer › Personalización), igual que
+        en inventory: root elige entre todos; los demas, entre el de por defecto
+        y los que Developer le habilito a su empresa (company_themes). */
+    private function themes() {
+        $rows = !empty($_SESSION['is_root'])
+              ? $this->listThemes()
+              : $this->listThemesByCompany([Plan::companyId()]);
 
-        if (in_array($code, self::MODES, true)) return $code;
-        if ($code === '') return 'light';
+        $themes = [];
 
-        $scheme = $this->getThemeScheme([$code]);
+        foreach ($rows as $t) {
+            $themes[] = [
+                'code'      => $t['code'],
+                'name'      => $t['name'],
+                'tipo'      => $t['tipo'],
+                'color'     => $t['color'],
+                'image'     => $t['tipo'] === 'imagen' ? $this->themeImageUrl($t['image']) : '',
+                'accent'    => $t['accent'],
+                'primary'   => $t['primary_color'],
+                'secondary' => $t['secondary_color'],
+                'sidebar'   => $t['sidebar_color'] ?: '',
+                'scheme'    => $t['scheme'],
+                'mode'      => $t['mode'],
+                'badge'     => $t['badge'] ?: '',
+                'default'   => (int) $t['is_default'],
+            ];
+        }
 
-        return $scheme !== null && $scheme !== 'light' ? 'dark' : 'light';
+        return $themes;
+    }
+
+    private function defaultTheme($themes) {
+        foreach ($themes as $theme) {
+            if ($theme['default'] === 1) return $theme['code'];
+        }
+
+        return empty($themes) ? '' : $themes[0]['code'];
+    }
+
+    // themes.image es relativa a pro/ ('uploads/themes/x.png'). El ?v= cambia al
+    // resubirla: el archivo conserva su nombre y el navegador serviria la vieja.
+    private function themeImageUrl($image) {
+        $image = trim((string) $image);
+        if ($image === '') return '';
+
+        $file = __DIR__ . '/../../' . $image;
+        if (!is_file($file)) return '';
+
+        $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '', 3)), '/');
+
+        return $base . '/' . $image . '?v=' . filemtime($file);
     }
 }
 

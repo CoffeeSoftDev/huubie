@@ -9,8 +9,11 @@ header("Access-Control-Allow-Headers: Content-Type"); // Encabezados permitidos
 
 require_once '../mdl/mdl-pedidos.php';
 require_once '../../conf/_Message.php';
+require_once 'saldo-pedido.php';
 
-class ctrl extends MPedidos{
+// SaldoPedido extiende MPedidos y agrega las reglas de saldo (pagado y entregado,
+// no bajar de lo cobrado, estado segun el saldo).
+class ctrl extends SaldoPedido{
 
     const ROL_PRODUCCION = 8;
 
@@ -171,6 +174,15 @@ class ctrl extends MPedidos{
     function addProduct() {
         $status  = 500;
         $message = 'No se pudo agregar el producto';
+        $estado  = null;
+
+        // Pagado y entregado: no se agrega. Pagado sin entregar si: el pedido sube y
+        // syncStatus() lo regresa a PENDIENTE con la diferencia por cobrar.
+        $denegado = $this->deliveredDenial($_POST['pedidos_id'] ?? null);
+
+        if ($denegado) {
+            return $denegado + ['list' => (array) $this->getOrderById([$_POST['pedidos_id'] ?? null])];
+        }
 
         $_POST['date_creation'] = date('Y-m-d H:i:s');
         $_POST['status']        = 1;
@@ -180,9 +192,10 @@ class ctrl extends MPedidos{
         if ($create) {
             $status  = 200;
             $message = 'Producto agregado correctamente';
-            
+
             // Actualizar el total de la orden
             $this->updateTotalOrder($_POST['pedidos_id']);
+            $estado = $this->syncStatus($_POST['pedidos_id']);
         }
 
         $orderProducts = $this->getOrderById([$_POST['pedidos_id']]);
@@ -191,9 +204,10 @@ class ctrl extends MPedidos{
         }
 
         return [
-            'status'  => $status,
-            'message' => $message,
-            'list'    => $orderProducts
+            'status'   => $status,
+            'message'  => $message,
+            'list'     => $orderProducts,
+            'reopened' => $estado === 2
         ];
 
     }
@@ -287,10 +301,15 @@ class ctrl extends MPedidos{
             if ($p['id'] == $id) { $prevProd = $p; break; }
         }
 
+        $denegado = $quantity > 0 ? $this->quantityDenial($pedidos_id, $prevProd, $quantity) : null;
+
         // Validar que la cantidad sea mayor a 0
         if ($quantity <= 0) {
             $status = 400;
             $message = 'La cantidad debe ser mayor a 0';
+        } elseif ($denegado) {
+            $status  = $denegado['status'];
+            $message = $denegado['message'];
         } else {
             $values = $this->util->sql([
                 'quantity' => $quantity,
@@ -305,6 +324,7 @@ class ctrl extends MPedidos{
 
                 // Actualizar el total de la orden
                 $this->updateTotalOrder($pedidos_id);
+                $this->syncStatus($pedidos_id);
 
                 // Bitacora: el cambio de cantidad sube o baja el precio de linea. Solo
                 // en EDICION; al armar un pedido nuevo (isEdit=0) no se registra.
@@ -333,6 +353,26 @@ class ctrl extends MPedidos{
             'message' => $message,
             'list' => $orderProducts
         ];
+    }
+
+    // Subir una cantidad: no en un pedido pagado y entregado. Bajarla: no si el pedido
+    // queda valiendo menos de lo cobrado.
+    private function quantityDenial($pedidos_id, $prevProd, $quantity) {
+        if (!$prevProd) return null;
+
+        $antes = intval($prevProd['quantity'] ?? 0);
+
+        if ($quantity === $antes) return null;
+
+        $entregado = $this->deliveredDenial($pedidos_id);
+
+        if ($entregado) return $entregado;
+
+        if ($quantity > $antes) return null;
+
+        $nuevoTotal = $this->linesTotal($pedidos_id) - floatval($prevProd['price'] ?? 0) * ($antes - $quantity);
+
+        return $this->belowPaidDenial($pedidos_id, $nuevoTotal);
     }
 
     function removeProduct() {
@@ -388,8 +428,10 @@ class ctrl extends MPedidos{
             $status = 200;
             $message = 'Producto eliminado del pedido correctamente';
 
-            // Actualizar el total de la orden
+            // Actualizar el total de la orden. Si se quito lo que se habia agregado a un
+            // pagado, syncStatus() lo regresa a PAGADO.
             $this->updateTotalOrder($pedidos_id);
+            $this->syncStatus($pedidos_id);
 
             // Solo se registra en la bitacora si es EDICION de un pedido existente.
             // Al crear (armado inicial en el catalogo) no se loguea cada producto: el
@@ -444,9 +486,10 @@ class ctrl extends MPedidos{
         if ($pagado <= 0) return null;
 
         // Con dinero cobrado la baja deja de ser un permiso del rol: solo procede
-        // sobre la linea repetida, que es el rastro de la doble captura. Cualquier
+        // sobre la linea repetida, que es el rastro de la doble captura, o sobre la
+        // agregada despues del ultimo cobro (lo que el cliente aun no paga). Cualquier
         // otra correccion pasa por cancelar el folio y generar uno nuevo.
-        if (empty($linea['is_repeated'])) {
+        if (empty($linea['is_repeated']) && !$this->addedAfterLastPayment($pedidos_id, $linea)) {
             return [
                 'status'  => 409,
                 'message' => 'Esta partida no se puede eliminar. Si hay que corregir el pedido, cancela el folio y genera uno nuevo.'

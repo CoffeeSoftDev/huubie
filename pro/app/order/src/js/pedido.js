@@ -6,6 +6,8 @@
     o con «Volver a pedidos») la página regresa sola a la lista en cuanto
     termina lo que siga: el aviso de guardado, la ventana de pagos, el turno o
     la impresión del ticket. Mientras, la página queda vacía, sin aviso.
+    Quien llegó desde Ventas (?from=ventas) y guardó un pedido nuevo no va a
+    la lista: la página se recarga lista para capturar otro (formSaved).
 
     OrderPage hace de `orders` para el turno, el cobro y la franja: can(),
     paintTurn(), lsOrders(), y fetchInit() y repaint() para el cambio de
@@ -45,6 +47,7 @@ class OrderPage extends Templates {
         this.PROJECT_NAME = 'OrderPage';
         this.leaveTimer   = null;
         this.calm         = 0;
+        this.again        = false;   // al cerrar la captura se abre otro pedido nuevo (formSaved)
     }
 
     init() {
@@ -118,9 +121,16 @@ class OrderPage extends Templates {
     formOpened(order) {
         this.stopLeave();
 
+        this.again = false;
+
         document.title = order ? `Huubie · Pedido P${order.folio || order.id}` : 'Huubie · Nuevo pedido';
 
         history.replaceState(null, '', this.url('pedido.php', order ? order.id : 0));
+    }
+
+    // OrderForm.finish() avisa antes de cerrar. Un pedido nuevo (order null) de quien vino de Ventas: sigue otro.
+    formSaved(order) {
+        this.again = !order && new URLSearchParams(location.search).get('from') === 'ventas';
     }
 
     // OrderForm.close() avisa: guardó o salió sin guardar. Se regresa a la lista al quedar libre, sin aviso.
@@ -164,7 +174,7 @@ class OrderPage extends Templates {
     leave() {
         this.stopLeave();
 
-        location.href = this.url('lista-pedidos.php', 0);
+        location.href = this.url(this.again ? 'pedido.php' : 'lista-pedidos.php', 0);
     }
 
     // -- Aviso de la página --

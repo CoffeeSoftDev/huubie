@@ -224,7 +224,7 @@ class Pedidos extends MPedidos{
             // clic no se salta las reglas de estado, rol y sucursal de dropdownOrder().
             // Las celdas con clase repiten las del componente (alineacion, px-3 py-2
             // truncate) porque 'class' reemplaza las que pone createCoffeTable.
-            $dropdown   = dropdownOrder($order['id'], $order['idStatus'], floatval($order['discount'] ?? 0), $order['subsidiaries_id'] ?? null);
+            $dropdown   = dropdownOrder($order['id'], $order['idStatus'], floatval($order['discount'] ?? 0), $order['subsidiaries_id'] ?? null, $order['is_delivered'] ?? 0);
             $verPedido  = "app.showOrder({$order['id']})";
             $pagos      = "app.historyPay({$order['id']})";
             $puedePagar = in_array($pagos, array_column($dropdown, 'onclick'));
@@ -489,7 +489,7 @@ class Pedidos extends MPedidos{
         $prevOrder = is_array($prevOrder) && isset($prevOrder[0]) ? $prevOrder[0] : [];
 
         $requiereClave = ($prevOrder['status'] ?? null) == 3;
-        $denegado      = $this->paidOrderEditDenial($requiereClave, $_POST['password'] ?? '');
+        $denegado      = $this->paidOrderEditDenial($requiereClave, $_POST['password'] ?? '', $prevOrder['is_delivered'] ?? 0);
 
         if ($denegado) return $denegado;
 
@@ -564,13 +564,20 @@ class Pedidos extends MPedidos{
         ];
     }
 
-    private function paidOrderEditDenial($requiereClave, $password) {
+    // Admin y cajero editan cualquier pedido liquidado; los supervisores (6, 7), solo
+    // mientras no se haya entregado (is_delivered != 1).
+    private function paidOrderEditDenial($requiereClave, $password, $isDelivered = 0) {
         if (!$requiereClave) return null;
 
-        if (!in_array($_SESSION['ROLID'] ?? 0, [1, 2])) {
+        $rol        = $_SESSION['ROLID'] ?? 0;
+        $supervisor = in_array($rol, [6, 7]) && intval($isDelivered) != 1;
+
+        if (!in_array($rol, [1, 2]) && !$supervisor) {
             return [
                 'status'  => 403,
-                'message' => 'Solo un administrador o un cajero puede editar un pedido liquidado.'
+                'message' => in_array($rol, [6, 7])
+                    ? 'El pedido ya se entregó: un supervisor solo puede editar pedidos liquidados sin entregar.'
+                    : 'Solo un administrador, un cajero o un supervisor puede editar un pedido liquidado.'
             ];
         }
 
@@ -593,9 +600,12 @@ class Pedidos extends MPedidos{
     }
 
     function verifyOrderEditKey() {
+        $ls = $this->getOrderID([$_POST['id']]);
+
         $denegado = $this->paidOrderEditDenial(
             $this->isOrderPaid($_POST['id']),
-            $_POST['password'] ?? ''
+            $_POST['password'] ?? '',
+            $ls[0]['is_delivered'] ?? 0
         );
 
         if ($denegado) return $denegado;
@@ -2647,12 +2657,16 @@ class Pedidos extends MPedidos{
 }
 
 
-function dropdownOrder($id, $status, $discount = 0, $orderSub = null) {
+function dropdownOrder($id, $status, $discount = 0, $orderSub = null, $isDelivered = 0) {
     $instancia = 'app';
     $impresion = 'payment';
     $rolId     = $_SESSION['ROLID'] ?? 0;
     $owner     = $_SESSION['OWNER'] ?? 0;
     $hasDiscount = $discount > 0;
+
+    // Supervisor (6, 7): edita un pedido pagado mientras no se haya entregado. Pasa
+    // por editOrderPaid (contraseña), igual que el cajero.
+    $supervisorEdita = in_array($rolId, [6, 7]) && $status == 3 && intval($isDelivered) != 1;
 
     if ($rolId != 1 && $orderSub !== null && $orderSub != ($_SESSION['SUB'] ?? null)) {
         $lectura = [
@@ -2662,6 +2676,8 @@ function dropdownOrder($id, $status, $discount = 0, $orderSub = null) {
         if ($rolId == 2 && $status != 4) {
             $accion    = $status == 3 ? 'editOrderPaid' : 'editOrder';
             $lectura[] = ['Editar', 'icon-pencil', "{$instancia}.{$accion}({$id})"];
+        } elseif ($supervisorEdita) {
+            $lectura[] = ['Editar', 'icon-pencil', "{$instancia}.editOrderPaid({$id})"];
         }
 
         $lectura[] = ['Imprimir', 'icon-print', "{$instancia}.printOrder({$id})"];
@@ -2712,7 +2728,7 @@ function dropdownOrder($id, $status, $discount = 0, $orderSub = null) {
             $options[] = ['Pagar', 'icon-money', "{$instancia}.historyPay({$id})"];
         }
 
-        if ($rolId == 1 || $rolId == 2) {
+        if ($rolId == 1 || $rolId == 2 || $supervisorEdita) {
             $options[] = ['Editar', 'icon-pencil', "{$instancia}.editOrderPaid({$id})"];
         }
 

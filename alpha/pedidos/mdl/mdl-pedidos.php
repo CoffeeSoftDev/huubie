@@ -1003,6 +1003,27 @@ class MPedidos extends CRUD {
         return isset($res[0]['total_paid']) ? (float)$res[0]['total_paid'] : 0.0;
     }
 
+    // Estado de cobro del pedido: estado, entrega, total, descuento, lo cobrado y la
+    // fecha del ultimo cobro. Lo usan las reglas de ctrl/saldo-pedido.php.
+    public function getOrderPayState($array) {
+        $query = "
+            SELECT
+                o.id,
+                o.status,
+                o.is_delivered,
+                o.total_pay,
+                o.discount,
+                COALESCE(SUM(op.pay), 0) AS paid,
+                MAX(op.date_pay)         AS last_pay
+            FROM {$this->bd}`order` o
+            LEFT JOIN {$this->bd}order_payments op ON op.order_id = o.id
+            WHERE o.id = ?
+            GROUP BY o.id, o.status, o.is_delivered, o.total_pay, o.discount
+        ";
+        $res = $this->_Read($query, $array);
+        return is_array($res) && !empty($res) ? $res[0] : null;
+    }
+
     // Pago igual (pedido, importe y metodo) registrado desde la fecha dada. Lo usa el
     // candado contra el doble clic en los botones de cobro.
     public function getRecentPayment($array) {

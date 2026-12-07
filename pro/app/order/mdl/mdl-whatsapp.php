@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../../core/helpers/_WhatsApp.php';
       ctrl-pedidos  addOrder           el pedido que se guarda Pendiente sin anticipo.
       ctrl-pedidos  resendOrderNotice  «Enviar por WhatsApp» del detalle (lo manda otra vez).
       ctrl-turno    closeTurn          el corte Z.
+      ctrl-turno    fixCount           la corrección de la declaración de caja.
       ctrl-cierre   closeDay           el cierre del dia.
 
     Reglas que no se ven en el codigo de un vistazo:

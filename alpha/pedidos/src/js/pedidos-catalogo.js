@@ -693,6 +693,10 @@ class Pos extends Templates {
             totalPaid: 0,
             isEdit: false,
             isPaid: false,
+            // Pagado sin entregar: se agrega y se sube; lo que ya estaba (minQuantities,
+            // Map order_package.id -> cantidad original) no se quita ni baja.
+            paidOpen: false,
+            minQuantities: null,
             // Baja autorizada de una linea bloqueada: solo admin y supervisor.
             canForceRemove: false,
             animateId: null
@@ -715,7 +719,18 @@ class Pos extends Templates {
         // de solo lectura: sin −/+ y sin editar. En un pedido liquidado va bloqueado
         // todo el armado: subir una cantidad tambien es agregar producto. La unica
         // excepcion es la baja autorizada (canForceRemove), que sigue otro camino.
-        const isLocked = (item) => opts.isPaid || (opts.isEdit && item.is_today === false);
+        // Pagado sin entregar (paidOpen) no bloquea lineas: la regla va por minQty.
+        const isLocked = (item) => !opts.paidOpen && (opts.isPaid || (opts.isEdit && item.is_today === false));
+
+        // Cantidad original de una linea que ya estaba en el pedido pagado; null si es
+        // nueva o si no es modo paidOpen. Las llaves del Map pueden venir como texto.
+        const minQtyOf = (item) => {
+            if (!opts.paidOpen || !opts.minQuantities) return null;
+            for (const [id, qty] of opts.minQuantities) {
+                if (String(id) === String(item.id)) return qty;
+            }
+            return null;
+        };
 
         const isDark = opts.theme === "dark";
         const textColor = isDark ? "text-white" : "text-gray-800";
@@ -818,7 +833,20 @@ class Pos extends Templates {
 
         // Pedido con dinero cobrado y sin ninguna linea repetida: no hay nada que dar
         // de baja, asi que el panel ocupa el lugar del boton explicando que sigue.
-        const paidNote = (opts.isPaid && opts.canForceRemove && !(opts.data || []).some(item => item.is_repeated))
+        // Pagado sin entregar: la nota explica que se puede agregar pero no quitar.
+        const paidNote = opts.paidOpen
+            ? $("<div>", {
+                class: "mx-3 mb-3 p-3 bg-[#1a2332] border border-[#374151] rounded-lg flex-shrink-0",
+                css: { borderLeftWidth: "2px", borderLeftColor: "#fbbf24" }
+            }).append(
+                $("<p>", { class: "text-xs font-semibold text-white", text: "Pedido pagado, sin entregar" }),
+                $("<p>", {
+                    class: "text-[11px] text-gray-400 mt-1 leading-relaxed",
+                    text: `Puedes agregar artículos o subir cantidades. Lo que ya tenía no se quita ni se baja: `
+                        + `no puede valer menos de los ${formatPrice(opts.totalPaid)} ya cobrados.`
+                })
+            )
+            : (opts.isPaid && opts.canForceRemove && !(opts.data || []).some(item => item.is_repeated))
             ? $("<div>", {
                 class: "mx-3 mb-3 p-3 bg-[#1a2332] border border-[#374151] rounded-lg flex-shrink-0",
                 css: { borderLeftWidth: "2px", borderLeftColor: "#76A9FA" }
@@ -883,6 +911,9 @@ class Pos extends Templates {
             const quantityRow = $("<div>", { class: "flex items-center gap-2" });
 
             const locked = isLocked(item);
+            // Piso de la cantidad: 1, o lo que ya tenia la linea en un pedido pagado.
+            const minQty = minQtyOf(item);
+            const piso   = Math.max(1, minQty ?? 1);
 
             const quantityInput = $("<input>", {
                 type: "number",
@@ -924,10 +955,10 @@ class Pos extends Templates {
                 quantityInput.on("focusout", function() {
                     const $input = $(this);
                     let newQty = parseInt($input.val(), 10);
-                    if (isNaN(newQty) || newQty < 1) {
-                        newQty = 1;
-                        $input.val(1);
-                        item.quantity = 1;
+                    if (isNaN(newQty) || newQty < piso) {
+                        newQty = piso;
+                        $input.val(piso);
+                        item.quantity = piso;
                     }
                     opts.onQuanty(item.id, 1, item.quantity);
                 });
@@ -935,11 +966,14 @@ class Pos extends Templates {
 
             // Linea de un dia anterior: cantidad fija, solo input de lectura (sin −/+).
             const buttons = locked ? [quantityInput] : [
+                // Tooltip con .attr(): 'title' en las props lo toma $.fn.title
+                // (complementos.js) y lo vuelve un popover que no se cierra.
                 $("<button>", {
-                    class: "w-6 h-6 rounded bg-[#374151] hover:bg-[#4B5563] text-white flex items-center justify-center transition-colors",
+                    class: `w-6 h-6 rounded bg-[#374151] hover:bg-[#4B5563] text-white flex items-center justify-center transition-colors${minQty !== null && item.quantity <= piso ? ' opacity-40 cursor-not-allowed' : ''}`,
+                    attr: minQty !== null ? { title: `Ya estaba pagado: no baja de ${minQty}` } : {},
                     html: "−",
                     click: () => {
-                        if (item.quantity > 1) {
+                        if (item.quantity > piso) {
                             item.quantity--;
                             opts.onQuanty(item.id, 0, item.quantity);
                             opts.data = data;
@@ -981,7 +1015,8 @@ class Pos extends Templates {
             // En una bloqueada (dia anterior o pedido liquidado) deja de ser armado y
             // pasa por confirmacion con motivo, asi que aqui no se toca la lista: el
             // panel se repinta con lo que responda el backend, que puede negarla.
-            if (!locked) {
+            // En un pagado sin entregar, solo lo agregado ahora se quita (minQty null).
+            if (!locked && minQty === null) {
                 buttons.push(
                     $("<button>", {
                         class: "text-gray-400 hover:text-red-400 transition-colors",
@@ -1055,6 +1090,17 @@ class Pos extends Templates {
             } else {
                 $saldo.text(formatPrice(finalTotal)).addClass('text-white');
             }
+
+            // Pedido pagado: Terminar solo sirve para cobrar lo agregado (paidOpen con
+            // saldo). Sin saldo, o ya entregado, queda apagado.
+            if (opts.isPaid) {
+                const cobrar = opts.paidOpen && saldo > 0.009;
+
+                $('#finishOrder')
+                    .prop('disabled', !cobrar)
+                    .attr('title', cobrar ? 'Cobrar la diferencia' : 'El pedido ya está liquidado')
+                    .toggleClass('opacity-50 cursor-not-allowed pointer-events-none', !cobrar);
+            }
         }
 
         // 🔁 Delegación segura para botones
@@ -1115,6 +1161,9 @@ class CatalogProduct extends Pos {
         // Pedido liquidado en edicion: el armado queda congelado (catalogo y cobro
         // bloqueados) y solo siguen abiertos los datos de entrega del formulario.
         this.layoutPaid = false;
+        // Pedido liquidado SIN entregar: el catalogo se abre para agregar; lo que ya
+        // tenia (originalQuantities) no se quita ni baja.
+        this.paidOpen = false;
         // Snapshot de cantidades originales por linea (order_package.id -> quantity)
         // al abrir la edicion de un pedido; en edicion no se permite bajar de ahi.
         this.originalQuantities = null;
@@ -1165,14 +1214,14 @@ class CatalogProduct extends Pos {
                 {
                     id: "pedido",
                     tab: isEditMode ? "Información del pedido" : "Crear orden de pedido",
-                    // En un pedido liquidado el catalogo va bloqueado, asi que la vista
-                    // abre en la informacion del pedido, que es lo unico editable.
-                    active: !isEditMode || this.layoutPaid
+                    // En un pedido liquidado y entregado el catalogo va bloqueado, asi que
+                    // la vista abre en la informacion del pedido, que es lo unico editable.
+                    active: !isEditMode || (this.layoutPaid && !this.paidOpen)
                 },
                 {
                     id: "package",
                     tab: "Catálogo de productos",
-                    active: isEditMode && !this.layoutPaid
+                    active: isEditMode && (!this.layoutPaid || this.paidOpen)
                 }
             ]
         });
@@ -1273,7 +1322,7 @@ class CatalogProduct extends Pos {
         this.createProductGrid({
             data: pos.products || [],
             onClick: (item) => {
-                if (this.layoutPaid) return;
+                if (this.layoutPaid && !this.paidOpen) return;
                 this.addProduct(item.id)
             }
         });
@@ -1283,7 +1332,7 @@ class CatalogProduct extends Pos {
 
         // Al final: showOrder repinta el panel (y con el, el boton Terminar), asi que
         // el bloqueo se aplica despues de que existan los dos lados del POS.
-        if (this.layoutPaid) this.lockPaidCatalog();
+        if (this.layoutPaid && !this.paidOpen) this.lockPaidCatalog();
     }
 
     // Pedido liquidado: el armado ya se cobro y no admite productos nuevos, asi que
@@ -1333,6 +1382,8 @@ class CatalogProduct extends Pos {
             },
             isEdit: this.layoutEdit,
             isPaid: this.layoutPaid,
+            paidOpen: this.layoutPaid && this.paidOpen,
+            minQuantities: this.originalQuantities,
             canForceRemove: this.layoutEdit && (this.rolId == 1 || this.rolId == 6),
             onPrint: () => {
                 this.printOrder(idFolio);
@@ -1384,11 +1435,35 @@ class CatalogProduct extends Pos {
             }
         });
 
+        // Rechazo del ctrl (pedido pagado y entregado): se avisa y el panel se queda
+        // con lo que hay en la BD.
+        if (pos?.status != 200) {
+            alert({
+                icon:  'info',
+                title: 'No se agregó',
+                text:  pos?.message || 'No se pudo agregar el producto al pedido.',
+                btn1:  true
+            });
+
+            if (Array.isArray(pos?.list)) this.showOrder(pos.list);
+            return;
+        }
+
         // Solo la linea recien agregada se anima: es la de mayor id (autoincrement
         // del INSERT que hace addProduct en el backend).
         const list = pos.list || [];
         const newId = list.length ? Math.max(...list.map(i => parseInt(i.id, 10))) : null;
         this.showOrder(list, newId);
+
+        // Primer agregado a un pedido pagado: el ctrl lo regreso a PENDIENTE.
+        if (pos.reopened) {
+            alert({
+                icon:  'info',
+                title: 'El pedido quedó pendiente',
+                text:  'Se agregó un artículo a un pedido pagado. Cobra la diferencia con «Terminar».',
+                btn1:  true
+            });
+        }
     }
 
     async removeProduct(id) {
@@ -1670,7 +1745,19 @@ class CatalogProduct extends Pos {
                 isEdit: this.layoutEdit ? 1 : 0
             }
         });
-        this.showOrder(response.list)
+
+        // Rechazo del ctrl (bajaria de lo cobrado, o pedido pagado y entregado): el
+        // panel ya habia movido la cantidad, se repinta con la de la BD.
+        if (response?.status != 200 && response?.message) {
+            alert({
+                icon:  'info',
+                title: 'No se cambió la cantidad',
+                text:  response.message,
+                btn1:  true
+            });
+        }
+
+        if (Array.isArray(response?.list)) this.showOrder(response.list);
     }
 
     // aux method.

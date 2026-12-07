@@ -296,12 +296,15 @@ trait WhatsAppAgentAI {
         ", [$customerId, $branchId]);
     }
 
+    // Base de la empresa y luego las terminales de la sucursal, en el orden de caja.
     protected function qAgentPayMethods($branchId) {
         return $this->qRows("
-            SELECT name
-            FROM {$this->pos}payment_method
-            WHERE branch_id = ? AND IFNULL(active, 1) = 1 AND IFNULL(is_visible, 1) = 1
-            ORDER BY sort, id
+            SELECT pm.name
+            FROM {$this->pos}payment_method pm
+            INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE (pm.branch_id = sb.id OR (pm.branch_id IS NULL AND pm.company_id = sb.company_id))
+                AND IFNULL(pm.active, 1) = 1 AND IFNULL(pm.is_visible, 1) = 1
+            ORDER BY pm.branch_id IS NOT NULL, pm.sort, pm.name, pm.id
         ", [$branchId]);
     }
 
@@ -956,10 +959,14 @@ trait WhatsAppAgentAI {
         }
 
         $debts = $this->portalDebts((int) $ctx['customer']['id'], $ctx['branch_id'], date('Y-m-d', $this->inboxNow()));
-        $map   = function ($i) {
+        $kinds = ['credit' => 'venta a crédito', 'pending' => 'cuenta pendiente', 'layaway' => 'apartado (se entrega al liquidar)', 'order' => 'pedido'];
+        $map   = function ($i) use ($kinds) {
+            $until = (string) ($i['until'] ?? '');
+
             return [
                 'folio'  => $i['folio'],
-                'tipo'   => $i['kind'] === 'credit' ? 'venta a crédito' : 'pedido',
+                'tipo'   => $kinds[$i['mode'] ?? $i['kind']] ?? 'pedido',
+                'limite' => $until !== '' ? date('d/m/Y', strtotime($until)) : '',
                 'total'  => $this->agentMoney($i['total']),
                 'pagado' => $this->agentMoney($i['paid']),
                 'resta'  => $this->agentMoney($i['left']),

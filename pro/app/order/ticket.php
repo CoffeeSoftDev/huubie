@@ -12,14 +12,18 @@
 
     Muestra lo mismo que el ticket impreso, menos lo que no le toca al cliente:
     sin telefono ni correo, la tarjeta con sus ultimos 4 digitos, quien atendio
-    solo con su nombre y una venta cancelada sin el motivo interno. */
+    solo con su nombre y una venta cancelada sin el motivo interno.
+
+    Un apartado (sin entregar) dice lo que resta y hasta cuando se recoge; una
+    cuenta pendiente, lo que resta y su fecha de pago si la tiene (SaleBalance). */
 
 require_once __DIR__ . '/mdl/mdl-order.php';
 require_once __DIR__ . '/mdl/mdl-ticket.php';
+require_once __DIR__ . '/mdl/mdl-saldo.php';
 
 class PublicTicket extends mdl {
 
-    use TicketLink;
+    use TicketLink, SaleBalance;
 
     const SALE_TYPE = 3;
     const CANCELLED = 4;
@@ -40,9 +44,14 @@ class PublicTicket extends mdl {
         $total    = round((float) $s['total'], 2);
         $paid     = round((float) $s['paid'], 2);
         $discount = round((float) $s['discount_amount'], 2);
-        $charge   = $alive ? $this->qReceivable($saleId, 'cargo') : null;
+        $rest     = $alive ? max(round($total + $tip - $paid, 2), 0) : 0;
+        $charge   = $alive ? $this->qSaleChargeInfo($saleId) : null;
+        $pending  = $this->isPendingCharge($charge);
         $points   = $alive ? $this->qReceivable($saleId, 'puntos') : null;
-        $credit   = $charge ? max(round($total + $tip - $paid, 2), 0) : 0;
+        $credit   = $charge && !$pending ? $rest : 0;
+        $balance  = $rest <= 0.005 ? null
+                  : ($this->isLayaway($s) ? ['mode' => 'layaway', 'rest' => $rest, 'date' => substr((string) $s['delivery_date'], 0, 10)]
+                  : ($pending ? ['mode' => 'pending', 'rest' => $rest, 'date' => substr((string) $charge['due_date'], 0, 10)] : null));
         $cardType = trim((string) $s['card_type']);
         $cardNum  = preg_replace('/\s+/', '', (string) $s['card_number']);
         $reason   = trim((string) $s['discount_reason']) !== '' ? $s['discount_reason'] : ($cardType !== '' ? 'Tarjeta ' . $cardType : '');
@@ -68,8 +77,11 @@ class PublicTicket extends mdl {
             'discount'  => $discount > 0 ? ['amount' => $discount, 'reason' => $reason] : null,
             'total'     => $total,
             'tip'       => $tip,
-            'charged'   => round($total + $tip - $credit, 2),
+            'charged'   => round($total + $tip - $credit - ($balance ? $balance['rest'] : 0), 2),
             'credit'    => $credit,
+            'balance'   => $balance,
+            // Un apartado ya liquidado y sin entregar: pagado, pero aún en la tienda.
+            'ready'     => $alive && !$balance && (int) $s['delivery_status'] === 0,
             'points'    => $points ? round((float) $points['amount'], 2) : 0,
             'payments'  => array_map(fn ($p) => [
                 'method'   => $p['method'] !== '' ? $p['method'] : 'Sin método',
@@ -95,6 +107,8 @@ class PublicTicket extends mdl {
                 s.total,
                 s.created_at,
                 s.sale_status_id,
+                s.delivery_status,
+                s.delivery_date,
                 IFNULL(c.name, '')   AS customer,
                 IFNULL(dr.name, '')  AS discount_reason,
                 IFNULL(cd.number, '') AS card_number,
@@ -119,7 +133,7 @@ class PublicTicket extends mdl {
         ", [$id, self::SALE_TYPE]);
     }
 
-    // El cargo a credito o los puntos de la venta (como qSaleCharge y qSalePoints).
+    // Los puntos de la venta (como qSalePoints). El cargo lo lee qSaleChargeInfo.
     private function qReceivable($saleId, $kind) {
         return $this->qRow("
             SELECT id, amount
@@ -166,10 +180,20 @@ if ($t && strtotime($t['date'])) {
     $stamp = date('j', $ts) . ' ' . $months[(int) date('n', $ts) - 1] . ' ' . date('Y · H:i', $ts);
 }
 
+// 'YYYY-mm-dd' → «5 dic 2026».
+$day = function ($d) use ($months) {
+    $ts = strtotime((string) $d);
+
+    return $ts ? date('j', $ts) . ' ' . $months[(int) date('n', $ts) - 1] . ' ' . date('Y', $ts) : '';
+};
+
 if ($t) {
-    $state = $t['cancelled']
-        ? ['cancel', 'Cancelada']
-        : ($t['credit'] > 0.005 ? ['credit', 'A crédito'] : ['paid', 'Pagada']);
+    $layaway = $t['balance'] && $t['balance']['mode'] === 'layaway';
+    $state   = $t['cancelled'] ? ['cancel', 'Cancelada']
+             : ($layaway        ? ['layaway', 'Apartado']
+             : ($t['balance']   ? ['credit', 'Pendiente de pago']
+             : ($t['ready']     ? ['layaway', 'Listo para recoger']
+             : ($t['credit'] > 0.005 ? ['credit', 'A crédito'] : ['paid', 'Pagada']))));
 
     $title = ($t['company'] !== '' ? $t['company'] : $t['branch']) . ' · Ticket V' . $t['folio'];
 } else {
@@ -194,6 +218,7 @@ if ($t) {
             --accent: #0F172A;
             --paid-bg: #DCFCE7;   --paid-ink: #166534;
             --credit-bg: #FEF3C7; --credit-ink: #92400E;
+            --layaway-bg: #EDE9FE; --layaway-ink: #5B21B6;
             --cancel-bg: #FEE2E2; --cancel-ink: #991B1B;
         }
         @media (prefers-color-scheme: dark) {
@@ -206,6 +231,7 @@ if ($t) {
                 --accent: #E2E8F0;
                 --paid-bg: #14532D;   --paid-ink: #BBF7D0;
                 --credit-bg: #78350F; --credit-ink: #FDE68A;
+                --layaway-bg: #4C1D95; --layaway-ink: #DDD6FE;
                 --cancel-bg: #7F1D1D; --cancel-ink: #FECACA;
             }
         }
@@ -245,6 +271,7 @@ if ($t) {
         .tk-pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
         .tk-pill.paid   { background: var(--paid-bg);   color: var(--paid-ink); }
         .tk-pill.credit { background: var(--credit-bg); color: var(--credit-ink); }
+        .tk-pill.layaway { background: var(--layaway-bg); color: var(--layaway-ink); }
         .tk-pill.cancel { background: var(--cancel-bg); color: var(--cancel-ink); }
         .tk-hr { margin: 16px 0; border: 0; border-top: 1px dashed var(--line); }
         .tk-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 3px 0; }
@@ -344,12 +371,23 @@ if ($t) {
         <?php if ($t['credit'] > 0.005): ?>
         <div class="tk-row strong"><span>A crédito</span><span><?= $h($m($t['credit'])) ?></span></div>
         <?php endif; ?>
+        <?php if ($t['balance']): ?>
+        <div class="tk-row strong"><span><?= $layaway ? 'Resta del apartado' : 'Pendiente de pago' ?></span><span><?= $h($m($t['balance']['rest'])) ?></span></div>
+        <?php if ($day($t['balance']['date']) !== ''): ?>
+        <div class="tk-row muted"><span><?= $layaway ? 'Recoger antes del' : 'Fecha de pago' ?></span><span><?= $h($day($t['balance']['date'])) ?></span></div>
+        <?php endif; ?>
+        <?php endif; ?>
         <?php if ($t['points'] > 0.005): ?>
         <div class="tk-row muted"><span>Puntos a tu monedero</span><span><?= $h($m($t['points'])) ?></span></div>
         <?php endif; ?>
 
         <?php if ($t['cancelled']): ?>
         <p class="tk-void">Esta venta fue cancelada.</p>
+        <?php elseif ($layaway): ?>
+        <p class="tk-thanks">Tu apartado está guardado.</p>
+        <p class="tk-small">Se entrega al liquidar lo que resta.</p>
+        <?php elseif ($t['ready']): ?>
+        <p class="tk-thanks">Tu apartado está liquidado: pasa a recogerlo.</p>
         <?php else: ?>
         <p class="tk-thanks">¡Gracias por tu compra!</p>
         <?php endif; ?>

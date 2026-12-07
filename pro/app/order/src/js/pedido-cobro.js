@@ -18,7 +18,7 @@
     Lo que no cabe se recorre por dentro. Los importes solo aceptan dígitos y
     punto (clean): no se puede escribir un número negativo.
 
-    Registrar siempre pregunta «¿Registrar pago?»; si cobra otra sucursal,
+    «Cobrar» (F2) siempre pregunta «¿Registrar pago?»; si cobra otra sucursal,
     avisa del cobro cruzado. Quitar un pago se hace en la misma ventana y pide
     el motivo; con el pedido liquidado, también la contraseña. Sin saldo, sin
     turno o sin formas de pago la forma queda apagada y dice por qué.
@@ -51,6 +51,7 @@ class OrderPay extends Templates {
         this.modal        = null;
         this.draft        = null;
         this.asking       = false;
+        this.saveKey      = 'F2';   // la tecla que cobra (bindKeys), junto al botón
     }
 
     // -- Entrada --
@@ -551,19 +552,19 @@ class OrderPay extends Templates {
         return r.m.hint;
     }
 
-    // Como alpha: «Registrar $X en {forma}», con el ícono de la forma. Devuelve [texto, ícono].
+    // Como en Ventas: «Cobrar», con el ícono de la forma. El importe va arriba en grande. Devuelve [texto, ícono].
     saveLabel(c) {
         if (c.bad || c.over > 0.005 || c.applied <= 0) {
-            return c.applied <= 0 && c.d.amount > 0 && !c.bad ? ['Aplicar descuento', 'percent'] : ['Registrar pago', 'check'];
+            return c.applied <= 0 && c.d.amount > 0 && !c.bad ? ['Aplicar descuento', 'percent'] : ['Cobrar', 'check'];
         }
 
         if (this.thenDeliver && c.applied + 0.005 >= c.balance) return ['Cobrar y entregar', 'package-check'];
 
-        if (c.payments.length > 1) return [`Registrar ${money(c.applied)} en ${c.payments.length} formas`, 'layers'];
+        if (c.payments.length > 1) return ['Cobrar', 'layers'];
 
         const m = this.methodOf(c.payments[0].method_id);
 
-        return m ? [`Registrar ${money(c.applied)} en ${m.name}`, m.icon] : [`Registrar ${money(c.applied)}`, 'check'];
+        return ['Cobrar', m ? m.icon : 'check'];
     }
 
     // -- Piezas de la ventana --
@@ -1013,7 +1014,7 @@ class OrderPay extends Templates {
 
         return '<div class="pa-foot">'
             +   res
-            +   `<button type="button" class="pa-save${lock && !ask ? ' is-off' : ''}" id="paSave" data-act="save"><span class="pa-save-ico" id="paSaveIco" data-icon="check">${this.ico('check')}</span><span id="paSaveLabel">${ask ? this.draftLabel() : 'Registrar pago'}</span></button>`
+            +   `<button type="button" class="pa-save${lock && !ask ? ' is-off' : ''}" id="paSave" data-act="save"><span class="pa-save-ico" id="paSaveIco" data-icon="check">${this.ico('check')}</span><span id="paSaveLabel">${ask ? this.draftLabel() : 'Cobrar'}</span>${this.saveKey ? `<kbd class="ord-key">${this.saveKey}</kbd>` : ''}</button>`
             + '</div>';
     }
 

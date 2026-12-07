@@ -12,8 +12,10 @@
         toda la empresa, pero cada sucursal cobra lo suyo: el enlace solo
         muestra los folios de su sucursal y el abono entra al turno de ella.
       - Lo que ve el cliente (portalDebts):
-          items   pedidos (sale_type_id 1) con anticipo que siguen debiendo y
-                  ventas a credito (sale_type_id 3, Pendiente, con su cargo vivo).
+          items   pedidos (sale_type_id 1) con anticipo que siguen debiendo,
+                  ventas a credito y cuentas pendientes (sale_type_id 3,
+                  Pendiente, con su cargo vivo) y apartados (sale_type_id 3,
+                  Pendiente, sin entregar y sin cargo).
           quotes  cotizaciones vigentes: sin pagos, con total y con entrega de
                   hoy en adelante. No deben nada todavia; el cliente puede
                   mandar su anticipo.
@@ -105,7 +107,10 @@ trait CustomerPortal {
         ", [$customerId, $branchId]);
     }
 
-    // qCreditSales (mdl-credito) con la sucursal: el portal solo cobra lo de la suya.
+    /*  qCreditSales (mdl-credito) con la sucursal: el portal solo cobra lo de la
+        suya. Mas los apartados (V sin entregar, sin cargo: plan-ventas-saldo).
+        charge = descripcion del cargo vivo ('' = apartado); due_date = fecha de
+        pago de una cuenta pendiente. */
     protected function qPortalCredit($customerId, $branchId) {
         return $this->qRows("
             SELECT
@@ -113,27 +118,33 @@ trait CustomerPortal {
                 IFNULL(s.total, 0)       AS total,
                 IFNULL(s.tip_amount, 0)  AS tip_amount,
                 s.created_at,
+                s.delivery_status,
+                s.delivery_date,
+                IFNULL(r.description, '') AS charge,
+                r.due_date,
+                r.id                      AS charge_id,
                 {$this->qPaidSql('s')}   AS paid
             FROM {$this->pos}sale s
+            LEFT JOIN {$this->pos}receivable r
+                ON r.id = (SELECT MIN(x.id)
+                             FROM {$this->pos}receivable x
+                            WHERE x.sale_id = s.id
+                              AND x.kind = 'cargo'
+                              AND IFNULL(x.active, 1) = 1
+                              AND x.deleted_at IS NULL)
             WHERE s.customer_id = ?
                 AND s.branch_id = ?
                 AND s.sale_type_id = 3
                 AND s.sale_status_id = 2
                 AND IFNULL(s.active, 1) = 1
-                AND EXISTS (
-                    SELECT 1
-                    FROM {$this->pos}receivable r
-                    WHERE r.sale_id = s.id
-                        AND r.kind = 'cargo'
-                        AND IFNULL(r.active, 1) = 1
-                        AND r.deleted_at IS NULL
-                )
+                AND (r.id IS NOT NULL OR s.delivery_status = 0)
             ORDER BY s.id
         ", [$customerId, $branchId]);
     }
 
     /*  Lo que debe el cliente en la sucursal, el folio mas viejo primero.
-        items   lo que ya debe (pedidos con anticipo y ventas a credito).
+        items   lo que ya debe (pedidos con anticipo, ventas a credito, cuentas
+                pendientes y apartados).
         quotes  cotizaciones vigentes al $today ('Y-m-d').
         debt    suma de lo que resta de items. Las cotizaciones no cuentan. */
     protected function portalDebts($customerId, $branchId, $today) {
@@ -150,11 +161,13 @@ trait CustomerPortal {
             $sale = [
                 'id'         => (int) $row['id'],
                 'kind'       => 'order',
+                'mode'       => 'order',
                 'folio'      => 'P' . (int) $row['id'],
                 'status'     => (int) $row['sale_status_id'],
                 'total'      => $total,
                 'paid'       => $paid,
                 'left'       => $left,
+                'until'      => '',
                 'date'       => (string) ($row['delivery_date'] ?? ''),
                 'time'       => (string) ($row['delivery_time'] ?? ''),
                 'created_at' => (string) $row['created_at']
@@ -177,15 +190,23 @@ trait CustomerPortal {
 
             if ($left <= 0.005) continue;
 
+            $layaway = $row['charge_id'] === null;
+            $pending = !$layaway && strpos((string) $row['charge'], 'Pendiente venta ') === 0;
+
+            /*  kind 'credit' = tiene cargo (a credito o cuenta pendiente): su abono
+                va tambien a receivable. 'layaway' = solo payment. mode lo dice
+                para mostrarlo; until = recoger antes de (apartado) o fecha de pago. */
             $items[] = [
                 'id'         => (int) $row['id'],
-                'kind'       => 'credit',
+                'kind'       => $layaway ? 'layaway' : 'credit',
+                'mode'       => $layaway ? 'layaway' : ($pending ? 'pending' : 'credit'),
                 'folio'      => 'V' . (int) $row['id'],
                 'status'     => 2,
                 'total'      => $total,
                 'paid'       => $paid,
                 'left'       => $left,
                 'date'       => substr((string) $row['created_at'], 0, 10),
+                'until'      => substr((string) ($layaway ? $row['delivery_date'] : ($pending ? $row['due_date'] : '')), 0, 10),
                 'time'       => '',
                 'created_at' => (string) $row['created_at']
             ];

@@ -8,9 +8,11 @@
     de otro día no vuelve al abrir Ventas (restoreTickets lo descarta).
 
     Credito y monedero (V3) salen del cliente elegido: opts.customers trae su
-    saldo de monedero (wallet) y su credito disponible (credit). El monedero es
-    un metodo de pago mas, solo si hay saldo; «Resto a crédito» manda lo que
-    falte a la cuenta del cliente y la venta queda pendiente.
+    saldo de monedero (wallet) y su credito: credit_on (puede comprar a credito),
+    credit_open (sin tope) y credit (lo que le queda, si tiene tope). El monedero
+    es un metodo de pago mas, solo si hay saldo. Si no paga todo, «¿Cómo queda
+    el saldo?» deja lo que falte a crédito o aparta (opts.balance: anticipo
+    mínimo y si el rol puede vender a crédito) y la venta queda pendiente.
 
     Tarjeta de lealtad (V4): se lee en «Cliente, tarjeta y nota» y vive en el
     ticket (tk.card). Si su tipo descuenta, ese es el descuento de la venta
@@ -20,7 +22,7 @@
 
     El cobro (SalePay) es la misma ventana de pagos de Pedidos (OrderPay):
     una fila por forma de pago como Soft, con el cambio arriba, el monedero,
-    el resto a crédito y la tarjeta de la venta. Ctrl + Enter cobra sin
+    cómo queda el saldo y la tarjeta de la venta. Ctrl + Enter cobra sin
     «¿Cobrar venta?» (SalePay.quickCharge).
 
     Los avisos salen con alertBox, no con SweetAlert (SaleNotice).
@@ -35,6 +37,12 @@
     Si el servidor calculó otra cosa responde 409 con las promos al día
     (promoRefresh) y el ticket se repinta. Cada 30 s se revisa si alguna
     empezó o terminó (promoTick).
+
+    Ticket del kiosco (K1, kiosco.php; hoy sin botón, ver catalogActions):
+    kioskTicket() abre por su folio (K15) lo que el cliente pidió en el kiosco.
+    Sus productos entran al ticket (tk.kiosk guarda folio y número de llamado)
+    y se cobra como cualquier venta; addSale manda kiosk_id y el servidor lo
+    marca cobrado. Si el ticket se vacía, el enlace con el kiosco se suelta.
 
     Manda el ctrl (ctrl-ventas.php): aqui solo se arma la venta y se avisa
     antes de mandar. `orders` apunta a esta pantalla porque el turno y el
@@ -163,7 +171,7 @@ class Sale extends OrderForm {
         this.paintLocks();
     }
 
-    // Ventas no tiene «Pastel personalizado».
+    // Ventas no tiene «Pastel personalizado». «Ticket del kiosco» (kioskTicket) está oculto.
     catalogActions() {
         const actions = [
             {
@@ -202,6 +210,7 @@ class Sale extends OrderForm {
         });
 
         this.ticketTabs();
+        this.paintKioskTag();
     }
 
     // Pestañas de tickets en espera, arriba del ticket. posTicket() vacía el panel
@@ -384,8 +393,8 @@ class Sale extends OrderForm {
     }
 
     /*  Buscar cliente: si lo escrito no está en la lista, en lugar de «No se
-        encontraron resultados» sale «Agregar cliente «…»» (addCustomerOption).
-        Enter hace lo mismo. Mismos ajustes de select2 que pone coffeeForm.
+        encontraron resultados» sale «Agregar cliente «…»» (OrderForm, igual que
+        en Nuevo pedido). Mismos ajustes de select2 que pone coffeeForm.
         Con un cliente elegido sale la × (o Supr / Retroceso con el foco en el
         campo): lo quita y el ticket regresa a «Público en general» (valor '0',
         la opción que pone coffeeForm con «selected»). */
@@ -415,61 +424,7 @@ class Sale extends OrderForm {
                 e.preventDefault();
             });
 
-        select.on('select2:open', () => {
-            $('.select2-container--open .select2-search__field')
-                .off('keydown.saleCustomer')
-                .on('keydown.saleCustomer', (e) => {
-                    if (e.key !== 'Enter' || !$('.select2-container--open .sale-cus-add').length) return;
-
-                    e.preventDefault();
-                    e.stopPropagation();
-                    this.addTypedCustomer();
-                });
-        });
-    }
-
-    // La opción va dentro de la lista de select2; mousedown no le quita el foco al buscador.
-    addCustomerOption() {
-        const term  = this.customerTerm();
-        const label = $('<span>').text('Agregar cliente');
-
-        if (term) label.append(' ', $('<b>').text(`«${term}»`));
-
-        return $('<button>', { type: 'button', class: 'sale-cus-add' })
-            .append($('<i>', { class: 'icon-user-add' }), label)
-            .on('mousedown', (e) => e.preventDefault())
-            .on('click', () => this.addTypedCustomer());
-    }
-
-    addTypedCustomer() {
-        const term = this.customerTerm();
-
-        $('#of_customer_id').select2('close');
-        this.customer(term);
-    }
-
-    // Lo escrito en el buscador de clientes (abierto).
-    customerTerm() {
-        return String($('.select2-container--open .select2-search__field').val() || '').trim();
-    }
-
-    /*  «Nuevo» y «Agregar cliente» del buscador. Lo que se escribió llega puesto:
-        si son números va en Teléfono y si no, en Nombre; el cursor queda en el otro. */
-    customer(term = '') {
-        super.customer();
-
-        const text = String(term || '').trim().replace(/\s+/g, ' ');
-
-        if (!text || !$('#modalOrderCustomer').length) return;
-
-        if (/^[\d\s()+-]+$/.test(text)) {
-            $('#ocu_phone').val(text.replace(/\D/g, '').slice(0, 16));
-            $('#ocu_name').trigger('focus');
-            return;
-        }
-
-        $('#ocu_name').val(text.slice(0, 120));
-        $('#ocu_phone').trigger('focus');
+        this.enterAddsCustomer();
     }
 
     refreshSummary() {
@@ -481,7 +436,8 @@ class Sale extends OrderForm {
         if (card) parts.push(`Tarjeta ${card.type}`);
         if (this.currentTicket().coupon) parts.push(`Cupón ${this.currentTicket().coupon}`);
         if (account && account.wallet > 0.005) parts.push(`Monedero ${money(account.wallet)}`);
-        if (account && account.credit > 0.005) parts.push(`Crédito ${money(account.credit)}`);
+        if (account && account.creditOpen) parts.push('Con crédito');
+        else if (account && account.creditOn && account.credit > 0.005) parts.push(`Crédito ${money(account.credit)}`);
         if (note) parts.push('Con nota');
 
         $('#posOrderTkSummary').text(parts.join(' · '));
@@ -508,6 +464,14 @@ class Sale extends OrderForm {
     // sale-lines: estilo de la partida en Ventas (order.css). typing: la cantidad se escribe.
     // stepDelete false: el «−» no se vuelve bote; con cantidad 1 queda apagado.
     renderLines() {
+        // Ticket del kiosco sin productos: ya no se cobra ese ticket con esta venta.
+        const tk = this.currentTicket();
+
+        if (tk && tk.kiosk && !this.lines.length) {
+            tk.kiosk = null;
+            this.paintKioskTag();
+        }
+
         this.refreshPromo();
 
         this.posTicketLines({
@@ -521,11 +485,21 @@ class Sale extends OrderForm {
             onUpdate:   (index, quantity) => this.setQuantity(index, quantity),
             onEdit:     (index) => this.editLine(index),
             onDelete:   (index) => this.removeLine(index),
-            onDiscount: (index) => this.discountLine(index)
+            onDiscount: (index) => this.discountLine(index),
+            onPreview:  (index) => this.previewLine(index)
         });
 
         this.flash = -1;
         this.renderTotals();
+    }
+
+    // La foto de la partida abre la vista previa del catálogo (sin «Agregar»: ya está en la venta).
+    // Si el producto ya no está en el catálogo, se edita la partida como antes.
+    previewLine(index) {
+        const line = this.lines[index];
+        const done = line && line.type === 'product' && this.catalogView && this.catalogView.preview(line.product_id);
+
+        if (!done) this.editLine(index);
     }
 
     // La partida con descuento o promoción lo dice debajo del nombre y su importe ya va neto.
@@ -925,6 +899,12 @@ class Sale extends OrderForm {
             ? `<p class="text-[14px] text-amber-700 mb-0">A crédito <b>${money(data.credit)}</b></p>`
             : '';
 
+        // Apartado: lo que resta y la fecha para recoger.
+        const bal     = data.balance;
+        const balance = bal
+            ? `<p class="text-[14px] text-amber-700 mb-0">Apartado · resta <b>${money(bal.rest)}</b></p><p class="text-[12.5px] text-gray-500 mb-0">Recoger antes del ${esc(bal.date ? this.pay.dayText(bal.date) : '')}. Se entrega al liquidar.</p>`
+            : '';
+
         const points = Number(data.points) > 0.005
             ? `<p class="text-[14px] text-emerald-700 mb-0">Puntos <b>${money(data.points)}</b> al monedero</p>`
             : '';
@@ -952,7 +932,7 @@ class Sale extends OrderForm {
         const asking = alert({
             icon:     'success',
             title:    data.message,
-            html:     `${moment.html}${change}<p class="text-[14px] mb-0">Cobrado <b>${money(t.charged)}</b></p>${credit}${points}${stamps}${level}`,
+            html:     `${moment.html}${change}<p class="text-[14px] mb-0">${bal && bal.mode === 'layaway' ? 'Anticipo' : 'Cobrado'} <b>${money(t.charged)}</b></p>${credit}${balance}${points}${stamps}${level}`,
             btn1:     this.canSell('print'),
             btn1Text: 'Imprimir ticket',
             btn2:     true,
@@ -1079,10 +1059,12 @@ class Sale extends OrderForm {
         tk.note        = '';
         tk.card        = null;
         tk.coupon      = '';
+        tk.kiosk       = null;
         tk.day         = this.today();
 
         this.lines = [];
         this.flash = -1;
+        this.paintKioskTag();
 
         this.ticketForm();
         this.renderLines();
@@ -1357,6 +1339,135 @@ class Sale extends OrderForm {
         });
     }
 
+    // -- Ticket del kiosco --
+
+    // El folio impreso en el ticket del kiosco (K15), escrito o leído con el escáner.
+    kioskTicket() {
+        if (!this.turnReady('cobrar un ticket del kiosco')) return;
+
+        this.subModal({
+            id:         'modalSaleKiosk',
+            title:      'Ticket del kiosco',
+            subtitle:   'Escribe el folio o léelo con el escáner',
+            lucideIcon: 'scan-barcode',
+            width:      'max-w-md',
+            saveText:   'Abrir ticket',
+            json: [
+                { id: 'ok_folio', lbl: 'Folio del ticket', required: true, maxlength: 12, ph: 'Ej. K15', help: 'Viene abajo del código de barras del ticket.', class: 'w-full' }
+            ],
+            onSave: (values, close) => this.loadKiosk(values, close)
+        });
+
+        $('#ok_folio').attr({ autocomplete: 'off', spellcheck: 'false' }).trigger('focus');
+    }
+
+    /*  Pone en la venta lo que el cliente pidió en el kiosco. Si el ticket actual ya
+        tiene productos, el del kiosco va en un ticket nuevo. Los precios son los del
+        catálogo de hoy (el servidor los vuelve a calcular al cobrar). */
+    async loadKiosk(values, close) {
+        if (this.reading) return;
+
+        const folio = String(values.ok_folio || '').toUpperCase().replace(/\s+/g, '');
+
+        if (!/^K?\d{1,9}$/.test(folio)) return this.warn('Escribe el folio del ticket del kiosco, por ejemplo K15.');
+
+        const id   = Number(folio.replace('K', ''));
+        const open = this.tickets.find((t) => t.kiosk && Number(t.kiosk.id) === id);
+
+        if (open) {
+            close();
+            if (open.n !== this.active) this.switchTo(open.n);
+
+            return alert({ icon: 'info', title: 'Ese ticket ya está abierto', text: `El ticket K${id} del kiosco ya está en el Ticket ${open.n}. Cóbralo desde ahí.`, btn1: true, btn1Text: 'Entendido' });
+        }
+
+        this.reading = true;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'getKioskTicket', folio: folio } });
+
+        this.reading = false;
+
+        if (!data || data.status != 200 || !data.ticket) return this.warnFail(data, 'No se abrió el ticket del kiosco');
+
+        if (this.lines.length && this.tickets.length >= this.maxTickets) {
+            return this.warn(`Cobra o vacía un ticket primero: puedes tener hasta ${this.maxTickets} abiertos.`);
+        }
+
+        close();
+
+        if (this.lines.length) this.addTab();
+
+        const k       = data.ticket;
+        const tk      = this.currentTicket();
+        const missing = [];
+
+        (k.lines || []).forEach((l) => {
+            const p = (this.opts.products || []).find((x) => Number(x.id) === Number(l.product_id));
+
+            if (!p) {
+                missing.push(l.name);
+                return;
+            }
+
+            this.lines.push({
+                id:         0,
+                type:       'product',
+                product_id: Number(p.id),
+                name:       p.name,
+                price:      Number(p.price),
+                quantity:   Number(l.quantity),
+                details:    '',
+                dedication: ''
+            });
+        });
+
+        if (!this.lines.length) return this.warn(`Ningún producto del ticket ${k.folio} está en el catálogo de Ventas.`);
+
+        tk.kiosk = this.kioskOf(k);
+
+        // La nota de la venta lleva el número de llamado (sale en el ticket de la caja).
+        const note = $('#of_note');
+
+        if (note.length && !String(note.val() || '').trim()) {
+            note.val(`Kiosco ${k.folio} · número ${k.call_number} · ${k.service === 'here' ? 'comer aquí' : 'para llevar'}`);
+        }
+
+        this.paintKioskTag();
+        this.renderLines();
+        this.showList();
+        this.persistTickets();
+
+        if (missing.length) {
+            alert({
+                icon:     'warning',
+                title:    'Faltan productos',
+                text:     `No están en el catálogo de Ventas: ${missing.join(', ')}. Agrégalos a mano si el cliente los quiere.`,
+                btn1:     true,
+                btn1Text: 'Entendido'
+            });
+        }
+    }
+
+    // Lo que se guarda del ticket del kiosco en el ticket en espera (o null si no sirve).
+    kioskOf(raw) {
+        const id = raw && typeof raw === 'object' ? Number(raw.id) : 0;
+
+        if (!Number.isInteger(id) || id <= 0) return null;
+
+        return { id: id, folio: 'K' + id, call_number: Number(raw.call_number) || 0, service: raw.service === 'here' ? 'here' : 'togo' };
+    }
+
+    // Etiqueta junto al título del ticket: «Kiosco K15 · #3».
+    paintKioskTag() {
+        const tk    = this.currentTicket();
+        const k     = tk ? tk.kiosk : null;
+        const title = $('#posOrderTk .pos-tk-title');
+
+        title.find('.pos-tk-kiosk').remove();
+
+        if (k) title.append($('<span>', { class: 'pos-tk-tag pos-tk-kiosk', text: `Kiosco ${k.folio}${k.call_number ? ' · #' + k.call_number : ''}` }));
+    }
+
     // -- Tarjeta de lealtad --
 
     // Lee el número escrito (o el del lector). Con tarjeta puesta, el mismo botón la quita.
@@ -1412,7 +1523,7 @@ class Sale extends OrderForm {
         if (!this.opts.customers) this.opts.customers = [];
 
         const prev    = this.opts.customers.find((x) => String(x.id) === String(c.id));
-        const balance = { wallet: Number(c.wallet) || 0, credit: Number(c.credit) || 0 };
+        const balance = { wallet: Number(c.wallet) || 0, credit: Number(c.credit) || 0, credit_on: Number(c.credit_on) || 0, credit_open: Number(c.credit_open) || 0 };
 
         if (prev) Object.assign(prev, balance);
         else this.opts.customers.push({ id: Number(c.id), valor: String(c.valor || ''), ...balance });
@@ -1685,12 +1796,12 @@ class Sale extends OrderForm {
         return $('#of_customer_id option:selected').text().split(' · ')[0].trim();
     }
 
-    // Monedero y crédito disponible del cliente elegido. null = Público en general.
+    // Monedero y crédito del cliente elegido (creditOn = puede comprar a crédito, creditOpen = sin tope). null = Público en general.
     customerAccount() {
         const id = String($('#of_customer_id').val() || '');
         const c  = id === '' || id === '0' ? null : (this.opts.customers || []).find((x) => String(x.id) === id);
 
-        return c ? { id: Number(c.id), wallet: Number(c.wallet) || 0, credit: Number(c.credit) || 0 } : null;
+        return c ? { id: Number(c.id), wallet: Number(c.wallet) || 0, credit: Number(c.credit) || 0, creditOn: Number(c.credit_on) === 1, creditOpen: Number(c.credit_open) === 1 } : null;
     }
 
     // Tras cobrar con monedero o a crédito, el saldo en pantalla es el que quedó guardado.
@@ -1699,8 +1810,10 @@ class Sale extends OrderForm {
 
         if (!c) return;
 
-        c.wallet = Number(account.wallet) || 0;
-        c.credit = Number(account.credit) || 0;
+        c.wallet      = Number(account.wallet) || 0;
+        c.credit      = Number(account.credit) || 0;
+        c.credit_on   = Number(account.credit_on) || 0;
+        c.credit_open = Number(account.credit_open) || 0;
     }
 
     // Ya neto de los descuentos y las promociones de cada producto.
@@ -2055,6 +2168,7 @@ class Sale extends OrderForm {
             note:        '',
             card:        null,
             coupon:      '',
+            kiosk:       null,
             day:         this.today()
         };
     }
@@ -2206,6 +2320,8 @@ class Sale extends OrderForm {
                     card:        keep,
                     // El cupón se vuelve a revisar al cobrar (si ya no vale, el servidor lo dice).
                     coupon:      String(t.coupon || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20),
+                    // El ticket del kiosco se vuelve a revisar al cobrar (ya cobrado o de otro día: el servidor lo dice).
+                    kiosk:       lines.length ? this.kioskOf(t.kiosk) : null,
                     day:         String(t.day || '') || today
                 };
             })
@@ -2303,8 +2419,12 @@ class Sale extends OrderForm {
       - Teclas: ↑ / ↓ cambian de fila (quickKey).
       - Monedero: una forma de pago más, solo si el cliente tiene saldo. La
         fila que cubre lo que falta no pasa de ese saldo (autoCap).
-      - «Resto a crédito»: lo que falte va a la cuenta del cliente (si tiene
-        crédito disponible) y la venta queda pendiente.
+      - «¿Cómo queda el saldo?» (plan-ventas-saldo.html, como Pulpos desde el
+        06/12/2026): si no paga todo, lo que falte queda A crédito (el cliente
+        con su crédito encendido, con tope o sin tope, y el rol con la casilla
+        «Vender a crédito»; fecha de pago opcional) o se Aparta (anticipo
+        mínimo de la sucursal y fecha para recoger; se entrega al liquidar).
+        Las dos piden cliente y la venta queda pendiente.
       - Tarjeta de lealtad: si su tipo descuenta, ese es el descuento; con los
         sellos completos, «Canjear premio».
     Al confirmar se manda addSale (no payOrder): la venta se crea ya cobrada. */
@@ -2315,7 +2435,9 @@ class SalePay extends OrderPay {
     constructor(link, div_modulo) {
         super(link, div_modulo);
         this.PROJECT_NAME = 'SalePay';
-        this.onCredit     = false;
+        this.balanceMode  = '';   // '' | 'credit' | 'layaway'
+        this.pickupDate   = '';
+        this.dueDate      = '';
         this.redeem       = false;
         this.card         = null;
         this.account      = null;
@@ -2332,10 +2454,12 @@ class SalePay extends OrderPay {
         const turn     = dataInit.turn;
         const branchId = Number(dataInit.branch_id) || 0;
 
-        this.account  = sale.customerAccount();
-        this.card     = sale.currentTicket().card || null;
-        this.onCredit = false;
-        this.redeem   = false;
+        this.account     = sale.customerAccount();
+        this.card        = sale.currentTicket().card || null;
+        this.balanceMode = '';
+        this.pickupDate  = this.dayPlus(15);   // Sugerida; se elige otra con 7 / 15 / 30 días o el calendario.
+        this.dueDate     = '';
+        this.redeem      = false;
 
         // El monedero se ofrece solo si el cliente trae saldo.
         const methods = (sale.opts.methods || []).slice();
@@ -2385,23 +2509,41 @@ class SalePay extends OrderPay {
     }
 
     /*  Las cuentas de OrderPay más las de la venta. short = lo que falta por
-        cubrir; con «Resto a crédito» eso es lo que va a la cuenta del cliente. */
+        cubrir; con una forma de saldo elegida, rest = lo que queda a deber
+        (credit es ese mismo monto solo si es a crédito). */
     calc() {
         const c       = super.calc();
-        const free    = this.account ? this.account.credit : 0;
         const inPurse = ordRound(c.payments.reduce((sum, p) => sum + ((this.methodOf(p.method_id) || {}).wallet ? p.amount : 0), 0));
+        const mode    = this.balanceMode;
+
+        this.readDates();
 
         c.short      = Math.max(0, ordRound(c.balance - c.applied));
-        c.credit     = this.onCredit ? c.short : 0;
+        c.mode       = c.short > 0.005 ? mode : '';
+        c.rest       = c.mode ? c.short : 0;
+        c.credit     = c.mode === 'credit' ? c.rest : 0;
         c.walletOver = !!this.account && inPurse > this.account.wallet + 0.005;
-        c.creditOver = c.credit > 0.005 && c.credit > free + 0.005;
+        c.creditOver = c.credit > 0.005 && c.credit > this.creditFree() + 0.005;
+
+        // Apartado: lo cobrado hoy tiene que llegar al anticipo mínimo (mismo redondeo que layawayMinimum del servidor).
+        c.layawayMin   = c.mode === 'layaway' ? this.layawayMinimum(c.balance) : 0;
+        c.layawayShort = c.mode === 'layaway' ? Math.max(0, ordRound(c.layawayMin - c.applied)) : 0;
+        c.pickup       = c.mode === 'layaway' ? this.pickupDate : '';
+        c.dueDate      = c.mode === 'credit' ? this.dueDate : '';
 
         return c;
     }
 
+    // Lo que el cliente todavía puede deber: Infinity = sin tope, 0 = sin crédito.
+    creditFree() {
+        if (!this.account || !this.account.creditOn) return 0;
+
+        return this.account.creditOpen ? Infinity : this.account.credit;
+    }
+
     // Lo que frena el cobro, en orden. '' = se puede cobrar.
     problem(c) {
-        const free = this.account ? this.account.credit : 0;
+        const today = String(dataInit.today || '');
 
         if (c.d.error)             return c.d.error;
         if (c.bad)                 return `El monto de ${c.bad.name} no es válido.`;
@@ -2410,29 +2552,43 @@ class SalePay extends OrderPay {
         if (c.walletOver)          return `El monedero de ${this.o.customer} solo tiene ${money(this.account.wallet)}.`;
         if (c.payments.length > 6) return 'Un cobro admite hasta 6 métodos de pago.';
         if (c.missing > 0.005)     return `Faltan ${money(c.missing)} por recibir en efectivo.`;
-        if (c.creditOver)          return `El crédito disponible de ${this.o.customer} es ${money(free)} y faltan ${money(c.credit)}. Cobra hoy la diferencia.`;
+        if (c.creditOver)          return `El crédito disponible de ${this.o.customer} es ${money(this.creditFree())} y faltan ${money(c.credit)}. Cobra hoy la diferencia o aparta la venta.`;
 
-        if (!this.onCredit && c.short > 0.005) {
-            return `Faltan ${money(c.short)} por cobrar. ${free > 0.005 ? 'Escríbelos en otra forma de pago o usa «Resto a crédito».' : 'Escríbelos en otra forma de pago.'}`;
+        if (c.layawayShort > 0.005) {
+            return `El anticipo mínimo es ${money(c.layawayMin)} (${this.layawayPercent()} % del total). Faltan ${money(c.layawayShort)}.`;
+        }
+
+        if (c.mode === 'layaway' && !this.validDay(c.pickup)) return 'Elige hasta qué día se aparta.';
+        if (c.mode === 'layaway' && c.pickup < today)        return 'La fecha para recoger no puede ser de un día pasado.';
+        if (c.mode === 'credit' && c.dueDate !== '' && !this.validDay(c.dueDate)) return 'La fecha de pago no es válida.';
+        if (c.mode === 'credit' && c.dueDate !== '' && c.dueDate < today)         return 'La fecha de pago no puede ser de un día pasado.';
+
+        if (!c.mode && c.short > 0.005) {
+            return `Faltan ${money(c.short)} por cobrar. Escríbelos en otra forma de pago${this.account ? ' o elige cómo queda el saldo' : ''}.`;
         }
 
         return '';
     }
 
-    // «Cobrar $X en {forma}»; con crédito, lo que se cobra hoy y el resto a la cuenta. Devuelve [texto, ícono].
+    /*  El botón dice solo «Cobrar» (01/12/2026: sin monto ni forma; el monto y lo
+        que pasa ya van en el renglón de la izquierda, paintResult) y la tecla F2
+        al lado (saveKey). El ícono sigue a la forma. Crédito sin cobro y apartado son
+        otra acción y conservan su texto. Devuelve [texto, ícono]. */
     saveLabel(c) {
         if (c.credit > 0.005) {
             return c.applied > 0
-                ? [`Cobrar ${money(c.applied)} · resto a crédito`, 'calendar-clock']
+                ? ['Cobrar', 'calendar-clock']
                 : [`Vender a crédito · ${money(c.credit)}`, 'calendar-clock'];
         }
 
+        if (c.mode === 'layaway') return [`Apartar · anticipo ${money(c.applied)}`, 'package-check'];
+
         if (c.bad || c.over > 0.005 || c.applied <= 0) return ['Cobrar', 'check'];
-        if (c.payments.length > 1) return [`Cobrar ${money(c.applied)} en ${c.payments.length} formas`, 'layers'];
+        if (c.payments.length > 1) return ['Cobrar', 'layers'];
 
         const m = this.methodOf(c.payments[0].method_id);
 
-        return m ? [`Cobrar ${money(c.applied)} en ${m.name}`, m.icon] : [`Cobrar ${money(c.applied)}`, 'check'];
+        return ['Cobrar', m ? m.icon : 'check'];
     }
 
     // Lo que va a pasar, en una sola línea del pie.
@@ -2441,7 +2597,6 @@ class SalePay extends OrderPay {
 
         if (!res) return;
 
-        const free = this.account ? this.account.credit : 0;
         const tail = 'Queda pagada';
 
         let st;   // [clase, etiqueta, monto, nota]
@@ -2451,10 +2606,12 @@ class SalePay extends OrderPay {
         else if (c.badRec)                                  st = ['is-bad', 'Corrige', '', 'Lo recibido en efectivo no es válido'];
         else if (c.over > 0.005)                            st = ['is-bad', 'Sobran', money(c.over), 'No se cobra de más: baja algún monto'];
         else if (c.walletOver)                              st = ['is-bad', 'Monedero insuficiente', '', `Tiene ${money(this.account.wallet)}`];
-        else if (c.creditOver)                              st = ['is-bad', 'Crédito insuficiente', '', `Disponible ${money(free)}`];
+        else if (c.creditOver)                              st = ['is-bad', 'Crédito insuficiente', '', `Disponible ${money(this.creditFree())}`];
         else if (c.missing > 0.005)                         st = ['is-bad', 'Faltan', money(c.missing), 'El efectivo recibido no alcanza'];
-        else if (c.credit > 0.005)                          st = ['is-info', 'A crédito', money(c.credit), 'Queda pendiente: se paga con abonos'];
-        else if (c.short > 0.005)                           st = ['is-bad', 'Faltan', money(c.short), free > 0.005 ? 'Agrega otra forma o usa «Resto a crédito»' : 'Agrega otra forma de pago'];
+        else if (c.layawayShort > 0.005)                    st = ['is-bad', 'Anticipo mínimo', money(c.layawayMin), `Faltan ${money(c.layawayShort)}`];
+        else if (c.credit > 0.005)                          st = ['is-info', 'A crédito', money(c.credit), c.dueDate ? `Paga antes del ${this.dayText(c.dueDate)}` : `Lo debe ${this.o.customer}`];
+        else if (c.mode === 'layaway')                      st = ['is-info', 'Apartado · resta', money(c.rest), this.validDay(c.pickup) ? `Se entrega al liquidar · recoger antes del ${this.dayText(c.pickup)}` : 'Elige hasta qué día se aparta'];
+        else if (c.short > 0.005)                           st = ['is-bad', 'Faltan', money(c.short), this.account ? 'Agrega otra forma o elige cómo queda el saldo' : 'Agrega otra forma de pago'];
         else if (c.change > 0.005)                          st = ['is-ok', 'Cambio', money(c.change), tail];
         else if (c.payments.length === 1 && c.cashPaid > 0) st = ['is-ok', 'Efectivo exacto', '', tail];
         else if (c.applied > 0)                             st = ['is-ok', 'Cobra', money(c.applied), tail];
@@ -2542,7 +2699,7 @@ class SalePay extends OrderPay {
             + '</div>';
     }
 
-    // A la derecha: quién cobra, la tarjeta, el crédito y el descuento.
+    // A la derecha: quién cobra, la tarjeta, cómo queda el saldo y el descuento.
     infoHtml(lock) {
         const off = lock ? ' disabled' : '';
         const cls = lock ? ' is-locked' : '';
@@ -2550,7 +2707,7 @@ class SalePay extends OrderPay {
         return this.branchesHtml(lock)
             + `<fieldset class="pa-set${cls}"${off}>`
             +   this.cardHtml()
-            +   this.creditHtml()
+            +   `<div class="pa-field pa-bal" id="paBalance">${this.balanceHtml()}</div>`
             +   `<div class="pa-disc-wrap" id="paDiscWrap">${this.discArea()}</div>`
             + '</fieldset>';
     }
@@ -2575,13 +2732,136 @@ class SalePay extends OrderPay {
             + `<button type="button" class="pa-extra-btn${this.redeem ? ' is-on' : ''}" id="paReward" data-act="reward" aria-pressed="${this.redeem}">${this.ico('gift')}<span>Canjear premio: <b>${esc(card.reward_name)}</b> (hasta ${money(card.reward_value)})</span></button>`;
     }
 
-    // Solo si el cliente tiene crédito disponible.
-    creditHtml() {
-        const free = this.account ? this.account.credit : 0;
+    // -- Cómo queda el saldo --
 
-        if (free <= 0.005) return '';
+    /*  Dos botones: A crédito y Apartar. El que no aplica se ve apagado y, al
+        tocarlo, dice por qué (balanceBlock). Debajo, una línea con lo que
+        significa y, según la forma, la fecha de pago o la de recoger. */
+    balanceHtml() {
+        const mode = this.balanceMode;
+        const opt  = (key, text) => {
+            const why = this.balanceBlock(key);
+            const on  = mode === key;
 
-        return `<button type="button" class="pa-extra-btn${this.onCredit ? ' is-on' : ''}" id="paCredit" data-act="credit" aria-pressed="${this.onCredit}" title="Crédito disponible: ${money(free)}">${this.ico('calendar-clock')}<span>Resto a crédito (${money(free)})</span></button>`;
+            return `<button type="button" class="pa-bal-btn${on ? ' is-on' : ''}${why ? ' is-off' : ''}" data-act="balance" data-value="${key}"`
+                 + ` aria-pressed="${on}"${why ? ` aria-disabled="true" title="${esc(why)}"` : ''}>${text}</button>`;
+        };
+
+        return this.label('¿Cómo queda el saldo?', 'Si falta')
+            + '<div class="pa-bal-opts" role="group" aria-label="Cómo queda el saldo">'
+            +   opt('credit', 'A crédito')
+            +   opt('layaway', 'Apartar')
+            + '</div>'
+            + `<p class="pa-hint pa-bal-hint">${esc(this.balanceHint())}</p>`
+            + this.balanceExtra();
+    }
+
+    // '' = se puede elegir; si no, la razón en una frase.
+    balanceBlock(key) {
+        const name = this.o && this.o.customer ? this.o.customer : 'el cliente';
+
+        if (!this.account) return 'Elige un cliente: «Público en general» no puede quedar a deber.';
+
+        if (key === 'credit') {
+            if (!(sale.opts.balance && sale.opts.balance.can_credit)) return 'Tu rol no puede vender a crédito: pídele al Dueño la casilla «Vender a crédito».';
+            if (!this.account.creditOn)                               return `${name} no puede comprar a crédito. Enciéndelo en su ficha de Clientes.`;
+            if (!(this.creditFree() > 0.005))                         return `${name} ya llegó a su límite de crédito.`;
+        }
+
+        return '';
+    }
+
+    // Lo que hace la forma elegida (o qué ofrece cada una si no hay ninguna).
+    balanceHint() {
+        const free = this.creditFree();
+
+        switch (this.balanceMode) {
+            case 'credit':  return `Se lleva el producto y paga después con abonos.${Number.isFinite(free) ? ` Disponible ${money(free)}.` : ''}`;
+            case 'layaway': return `Deja al menos ${this.layawayPercent()} % y se lleva el producto al liquidar.`;
+        }
+
+        return this.account ? 'Elige una si el cliente no paga todo hoy.' : 'Con un cliente elegido.';
+    }
+
+    // Apartado: hasta qué día (7, 15, 30 días o el calendario). A crédito: fecha de pago, opcional.
+    balanceExtra() {
+        const min = String(dataInit.today || '');
+
+        if (this.balanceMode === 'layaway') {
+            const chip = (days) => {
+                const day = this.dayPlus(days);
+
+                return `<button type="button" class="pa-bal-chip${this.pickupDate === day ? ' is-on' : ''}" data-act="pickup" data-value="${days}">${days} días</button>`;
+            };
+
+            return '<div class="pa-bal-date">'
+                +   '<span>Recoger antes del</span>'
+                +   `<input type="date" id="paPickup" class="pa-input" min="${esc(min)}" value="${esc(this.pickupDate)}" aria-label="Recoger antes del">`
+                + '</div>'
+                + `<div class="pa-bal-chips">${chip(7)}${chip(15)}${chip(30)}</div>`;
+        }
+
+        if (this.balanceMode === 'credit') {
+            return '<div class="pa-bal-date">'
+                +   '<span>Fecha de pago <small>(opcional)</small></span>'
+                +   `<input type="date" id="paDue" class="pa-input" min="${esc(min)}" value="${esc(this.dueDate)}" aria-label="Fecha de pago, opcional">`
+                + '</div>';
+        }
+
+        return '';
+    }
+
+    paintBalance() {
+        $('#paBalance').html(this.balanceHtml());
+        this.icons();
+    }
+
+    // Las fechas se leen del campo al calcular: el input de OrderPay ya repinta al teclear.
+    readDates() {
+        const pickup = document.getElementById('paPickup');
+        const due    = document.getElementById('paDue');
+
+        if (due) this.dueDate = String(due.value || '');
+
+        if (pickup) {
+            this.pickupDate = String(pickup.value || '');
+
+            // Una fecha escrita a mano apaga el atajo que ya no coincide.
+            $('#paBalance .pa-bal-chip').each((i, chip) => {
+                $(chip).toggleClass('is-on', this.dayPlus(Number(chip.dataset.value)) === this.pickupDate);
+            });
+        }
+    }
+
+    layawayPercent() {
+        const pct = Number(sale.opts.balance ? sale.opts.balance.layaway_min : 30);
+
+        return Number.isFinite(pct) ? pct : 30;
+    }
+
+    // Igual que layawayMinimum del servidor: % del total, al centavo hacia arriba.
+    layawayMinimum(due) {
+        return ordRound(Math.ceil(Number((due * this.layawayPercent()).toFixed(4))) / 100);
+    }
+
+    // 'YYYY-MM-DD' de hoy (dataInit.today) más n días.
+    dayPlus(days) {
+        const [y, m, d] = String(dataInit.today || '').split('-').map(Number);
+        const base      = y ? new Date(y, m - 1, d) : new Date();
+
+        base.setDate(base.getDate() + days);
+
+        return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+    }
+
+    validDay(value) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+    }
+
+    dayText(value) {
+        const [y, m, d] = String(value || '').split('-');
+
+        return d ? `${d}/${m}/${y}` : '';
     }
 
     // -- Descuento de la tarjeta --
@@ -2651,6 +2931,15 @@ class SalePay extends OrderPay {
         const row  = (dt, dd, rowCls = '', ddCls = '') => `<div${rowCls ? ` class="${rowCls}"` : ''}><dt>${dt}</dt><dd${ddCls ? ` class="${ddCls}"` : ''}>${dd}</dd></div>`;
         const why  = c.d.reason ? esc(c.d.reason.name) : (c.d.promo ? `promoción ${esc(c.d.promo.name)}` : (this.redeem ? 'premio de la tarjeta' : 'tarjeta'));
 
+        // Título, ícono y botón según cómo queda el saldo.
+        const head = c.mode === 'layaway' ? ['package-check', '¿Apartar la venta?', 'Sí, apartar']
+            : all ? ['calendar-clock', '¿Vender a crédito?', 'Sí, vender']
+            : ['banknote', '¿Cobrar venta?', 'Sí, cobrar'];
+
+        const owe = c.mode === 'layaway'
+            ? row('Resta', money(c.rest)) + row('Recoger antes del', esc(this.dayText(c.pickup))) + row('Almacén', 'Sale al entregarse')
+            : (c.dueDate ? row('Fecha de pago', esc(this.dayText(c.dueDate))) : '');
+
         let how = '';
 
         if (c.payments.length === 1)    how = row('Forma de pago', name(c.payments[0].method_id));
@@ -2658,18 +2947,19 @@ class SalePay extends OrderPay {
 
         return '<div class="pa-confirm" id="paConfirm" role="alertdialog" aria-modal="true" aria-labelledby="paConfirmTitle">'
             +   '<div class="pa-confirm-card">'
-            +     `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico(all ? 'calendar-clock' : 'banknote')}</div><h3 id="paConfirmTitle">${all ? '¿Vender a crédito?' : '¿Cobrar venta?'}</h3><p>Ticket ${Number(sale.active)} · ${esc(this.o.customer || this.noClient())}</p></div>`
+            +     `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico(head[0])}</div><h3 id="paConfirmTitle">${head[1]}</h3><p>Ticket ${Number(sale.active)} · ${esc(this.o.customer || this.noClient())}</p></div>`
             +     '<dl class="pa-confirm-rows">'
-            +       row('Se cobra', money(c.applied), 'is-big')
+            +       row(c.mode === 'layaway' ? 'Anticipo' : 'Se cobra', money(c.applied), 'is-big')
             +       how
             +       (c.change > 0.005 ? row('Recibe', `${money(c.cashGiven)} · cambio ${money(c.change)}`) : '')
             +       (c.d.amount > 0 ? row('Descuento', `−${money(c.d.amount)} · ${why}`) : '')
             +       (c.credit > 0.005 ? row('A crédito', money(c.credit)) : '')
+            +       owe
             +       row('Sucursal que cobra', `${esc(b.name)}${turn ? ` · ${turn}` : ''}`, '', 'is-brand')
             +     '</dl>'
             +     '<div class="pa-confirm-foot">'
             +       '<button type="button" class="pa-btn" data-act="confirm-no">Cancelar</button>'
-            +       `<button type="button" class="pa-btn is-primary" id="paConfirmYes" data-act="confirm-yes"><span data-label>${all ? 'Sí, vender' : 'Sí, cobrar'}</span></button>`
+            +       `<button type="button" class="pa-btn is-primary" id="paConfirmYes" data-act="confirm-yes"><span data-label>${head[2]}</span></button>`
             +     '</div>'
             +   '</div>'
             + '</div>';
@@ -2705,12 +2995,18 @@ class SalePay extends OrderPay {
                 lines:       JSON.stringify(sale.payload()),
                 payments:    c.payments.length ? JSON.stringify(c.payments) : '',
                 discount:    discount,
+                // Cómo queda lo que no se pagó (balanceInput en ctrl-ventas.php). credit se queda por las pantallas de antes.
+                balance:     c.mode || '',
                 credit:      c.credit > 0.005 ? '1' : '',
+                pickup_date: c.mode === 'layaway' ? c.pickup : '',
+                due_date:    c.mode === 'credit' ? c.dueDate : '',
                 card_id:     this.card ? this.card.id : '',
                 redeem:      this.card && this.redeem ? '1' : '',
                 // Lo que la pantalla calculó de promociones: el servidor lo compara (409 si cambió).
                 promos:      JSON.stringify(sale.promoPayload(c.d.promo || null)),
-                coupon:      sale.currentTicket().coupon || ''
+                coupon:      sale.currentTicket().coupon || '',
+                // Ticket del kiosco que se cobra con esta venta (el servidor lo marca cobrado).
+                kiosk_id:    sale.currentTicket().kiosk ? sale.currentTicket().kiosk.id : ''
             }
         });
 
@@ -2762,8 +3058,8 @@ class SalePay extends OrderPay {
         sale.afterSale(data);
     }
 
-    /*  Ctrl + Enter: cobra sin la confirmación. Sin montos escritos ni «Resto a
-        crédito», cobra todo en efectivo exacto (Efectivo cubre lo que falta,
+    /*  Ctrl + Enter: cobra sin la confirmación. Sin montos escritos ni forma de
+        saldo elegida, cobra todo en efectivo exacto (Efectivo cubre lo que falta,
         como al tocar su nombre). Si algo falta o no cuadra, avisa como «Cobrar». */
     quickCharge() {
         if (this.delPay || this.busy || !document.getElementById('paPayForm')) return;
@@ -2774,7 +3070,7 @@ class SalePay extends OrderPay {
 
         const home = Number(this.homeId());
 
-        if (!this.onCredit && !this.calc().payments.length && home) this.takeRest(home);
+        if (!this.balanceMode && !this.calc().payments.length && home) this.takeRest(home);
 
         const c   = this.calc();
         const why = this.problem(c);
@@ -2788,28 +3084,47 @@ class SalePay extends OrderPay {
     // -- Eventos --
 
     act(name, el) {
-        if (name === 'credit') return this.toggleCredit();
-        if (name === 'reward') return this.toggleReward();
+        if (name === 'balance') return this.toggleBalance(String(el.dataset.value || ''));
+        if (name === 'pickup')  return this.pickDays(Number(el.dataset.value) || 0);
+        if (name === 'reward')  return this.toggleReward();
 
         super.act(name, el);
     }
 
-    /*  Con «Resto a crédito» ninguna fila cubre lo que falta: se escribe lo que
-        paga hoy y el resto va a la cuenta. Al quitarlo queda como abrió: vacía. */
-    toggleCredit() {
+    /*  Con una forma de saldo elegida, ninguna fila cubre lo que falta: se escribe
+        lo que paga hoy y el resto queda a deber. Tocar la misma otra vez la quita
+        y queda como abrió: vacía. La que no aplica solo dice por qué. */
+    toggleBalance(key) {
+        const why = this.balanceBlock(key);
+
+        if (why) return this.warn(why);
+
         const old = this.fieldInput(this.auto);
 
-        this.onCredit = !this.onCredit;
+        this.balanceMode = this.balanceMode === key ? '' : key;
 
-        if (this.onCredit) {
+        if (this.balanceMode) {
             if (old) old.value = '';
             this.auto = 0;
         }
 
-        $('#paCredit').toggleClass('is-on', this.onCredit).attr('aria-pressed', String(this.onCredit));
-
+        this.paintBalance();
         this.paintCalc();
         this.focusField(this.homeId());
+    }
+
+    // Atajos del apartado: hoy + 7, 15 o 30 días.
+    pickDays(days) {
+        if (!days) return;
+
+        this.pickupDate = this.dayPlus(days);
+
+        $('#paPickup').val(this.pickupDate);
+        $('#paBalance .pa-bal-chip').each((i, chip) => {
+            $(chip).toggleClass('is-on', Number(chip.dataset.value) === days);
+        });
+
+        this.paintCalc();
     }
 
     // Canjear el premio de sellos: es el descuento de la venta, así que cierra y esconde el manual.

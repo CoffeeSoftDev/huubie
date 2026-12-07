@@ -508,6 +508,7 @@ class App extends Templates {
         // Entrada al flujo de CREACION: sin modo edicion ni snapshot de cantidades.
         normal.layoutEdit = false;
         normal.layoutPaid = false;
+        normal.paidOpen   = false;
         normal.originalQuantities = null;
         normal.render();
     }
@@ -545,6 +546,38 @@ class App extends Templates {
         });
 
         this.injectShiftPulseStyle();
+        this.floatRowMenu();
+    }
+
+    // -- Menu de acciones al frente --
+    // El menu de los tres puntos es absolute dentro de .table-responsive (overflow-x:auto),
+    // que lo recorta. Al abrirlo se pasa a fixed junto al boton para que salga al frente;
+    // si no cabe abajo, se abre hacia arriba. Fixed no sigue al scroll, asi que se cierra.
+    floatRowMenu() {
+        if (this.rowMenuBound) return;
+        this.rowMenuBound = true;
+
+        // Captura: corre antes del click del core (que hace stopPropagation y el toggle).
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest(`#tb${this.PROJECT_NAME} button.icon-dot-3`);
+            if (!btn) return;
+
+            setTimeout(() => {
+                const $menu = $(btn).next('ul.dropdown-menu');
+                if (!$menu.is(':visible')) return;
+
+                const r = btn.getBoundingClientRect();
+                const h = $menu.outerHeight();
+                const w = $menu.outerWidth();
+                const top = (r.bottom + 4 + h > window.innerHeight) ? r.top - h - 4 : r.bottom + 4;
+
+                $menu.css({ position: 'fixed', top, left: r.right - w, right: 'auto', marginTop: 0, zIndex: 9999 });
+            });
+        }, true);
+
+        window.addEventListener('scroll', () => {
+            $(`#tb${this.PROJECT_NAME} ul.dropdown-menu`).hide();
+        }, true);
     }
 
     // Buscador de folio o cliente. Se monta fuera de createTable (que reescribe su
@@ -857,6 +890,9 @@ class App extends Templates {
         // Pedido liquidado: ya se cobro y se entrego el ticket, asi que el armado
         // queda congelado; solo siguen abiertos los datos de entrega.
         normal.layoutPaid = order?.status == 3;
+        // Pagado pero sin entregar: el catalogo se abre para AGREGAR. Lo que ya tenia
+        // no se quita ni baja (originalQuantities); el ctrl revisa lo cobrado.
+        normal.paidOpen = normal.layoutPaid && order?.is_delivered != 1;
         // Snapshot fresco por sesion de edicion: initPos lo captura en la primera carga.
         normal.originalQuantities = null;
         normal.render();
@@ -881,9 +917,10 @@ class App extends Templates {
             success: (response) => {
                 if (response.status == 200) {
 
-                    // Pedido liquidado: no queda nada más que tocar (catálogo y cobro
-                    // bloqueados), así que se confirma el guardado y se vuelve al listado.
-                    if (normal.layoutPaid) {
+                    // Pedido liquidado y entregado: no queda nada más que tocar (catálogo y
+                    // cobro bloqueados), así que se confirma el guardado y se vuelve al
+                    // listado. Sin entregar sigue como una edición normal: al catálogo.
+                    if (normal.layoutPaid && !normal.paidOpen) {
                         this.getListClients();
 
                         alert({
@@ -1647,7 +1684,9 @@ class App extends Templates {
                     <div class="text-xs leading-relaxed">
                         <b class="text-amber-100 block">Pedido liquidado — no se puede editar sin autorización</b>
                         <span class="text-amber-200/80">
-                            Solo puedes cambiar fecha de entrega, hora de entrega, tipo de entrega y notas adicionales.
+                            ${normal.paidOpen
+                                ? 'Puedes cambiar fecha, hora y tipo de entrega y notas. En «Catálogo de productos» puedes agregar artículos; lo que ya tenía no se quita ni se baja.'
+                                : 'Solo puedes cambiar fecha de entrega, hora de entrega, tipo de entrega y notas adicionales.'}
                         </span>
                     </div>
                 </div>

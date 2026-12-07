@@ -118,6 +118,17 @@ button.ord-folio:hover {
 /* Lista de pedidos: folio sin negrita. Las demás tablas del módulo lo conservan. */
 #tbOrders button.ord-folio { font-weight: 400; }
 
+/* Vendido: el folio es el enlace a «Ver detalles» (ctrl-historial › cellFolio): color de la marca y subrayado. */
+#tbSaleHistory button.ord-folio {
+    color: rgb(var(--brand-600, 192 90 64));
+    text-decoration: underline;
+    text-decoration-color: rgb(var(--brand-600, 192 90 64) / .35);
+    text-underline-offset: 3px;
+}
+#tbSaleHistory button.ord-folio:hover { color: rgb(var(--brand-700, 168 74 51)); text-decoration-color: currentColor; }
+body.dark-mode #tbSaleHistory button.ord-folio { color: rgb(var(--brand-400, 214 128 104)); text-decoration-color: rgb(var(--brand-400, 214 128 104) / .4); }
+body.dark-mode #tbSaleHistory button.ord-folio:hover { color: #FFFFFF; text-decoration-color: currentColor; }
+
 /* Del turno abierto. */
 .ord-dot {
     width: 6px;
@@ -482,6 +493,14 @@ body.dark-mode .ord-ask-row > b { color: var(--dk-text, #F3F4F6); }
 body.dark-mode .ord-ask-row + .ord-ask-row { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-ask-row > b.is-none { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-ask-warn { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: #FCD34D; }
+
+/* «¿Cerrar el día?» con contornos cortos. El alertBox pide px-5 / pt-5 / pb-4 de Tailwind,
+   pero Bootstrap (cargado en la página) trae esas clases con !important y otra escala
+   (px-5 = 48 px, pb-4 = 24 px). Aquí: 18 px a los lados, 18 arriba, 14 entre bloques. */
+#ordAskCloseDay .tf-alert-card > div { padding-left: 18px !important; padding-right: 18px !important; }
+#ordAskCloseDay .tf-alert-card > div:first-child { padding-top: 18px !important; padding-bottom: 12px !important; }
+#ordAskCloseDay .tf-alert-card > div:not(:first-child) { padding-bottom: 14px !important; }
+#ordAskCloseDay .tf-ab-icon { margin-bottom: 10px; }
 
 /* -- Detalle: galeria y vista previa -- */
 .ord-thumbs {
@@ -1808,42 +1827,63 @@ body.dark-mode button.ord-cut-print { background: var(--dk-input, #111827); bord
 body.dark-mode kbd.ord-key { background: var(--dk-row, #283341); border-color: var(--dk-line, #374151); color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .cs-modal-save kbd.ord-key { border-color: rgb(255 255 255 / .35); background: rgb(255 255 255 / .2); color: #FFFFFF; }
 
-/* -- Confirmación de «Cerrar turno» (OrderTurn.saveClose) --
-   Va dentro del alert(): la diferencia en grande con el color de diffTone y,
-   abajo, esperado, contado y cobrado con el importe a la derecha. */
-.ord-close-diff { margin: 4px 0 12px; padding: 12px 16px; border: 1px solid; border-radius: 12px; text-align: center; }
-.ord-close-diff > span { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; opacity: .85; }
-.ord-close-diff > b { display: block; margin-top: 2px; font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.ord-close-diff.is-ok { color: #047857; border-color: #A7F3D0; background: #ECFDF5; }
-.ord-close-diff.is-over { color: #B45309; border-color: #FDE68A; background: #FFFBEB; }
-.ord-close-diff.is-short { color: #DC2626; border-color: #FECACA; background: #FEF2F2; }
-.ord-close-diff.is-blind { color: rgb(var(--gray-600, 87 83 78)); border-color: rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); }
-.ord-close-diff.is-blind > b { font-size: 16px; }
+/* -- Aviso de turno cerrado (OrderTurn.closeNext y fixNotice) --
+   Va dentro del alert(). Arriba la diferencia dicha en palabras y centrada
+   (01/12/2026: «Sobran $X en caja», «Faltan $X en caja», «La caja cuadra»; antes
+   era una franja con ícono y «Diferencia en caja»), con el monto en el color de
+   diffTone y debajo qué quiere decir. Abajo, cada forma con su monto y, debajo
+   del monto, su faltante o sobrante en chico (30/11/2026). */
+.ord-close-diff { margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; text-align: center; }
+.ord-close-diff p { margin: 0; }
+.ord-close-diff-msg { font-size: 16px; font-weight: 600; line-height: 1.35; color: rgb(var(--gray-900, 28 25 23)); }
+.ord-close-diff-msg b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ord-close-diff-sub { margin-top: 2px !important; font-size: 12.5px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-close-diff.is-ok    { background: #ECFDF5; }
+.ord-close-diff.is-over  { background: #FFFBEB; }
+.ord-close-diff.is-short { background: #FEF2F2; }
+.ord-close-diff.is-blind { background: rgb(var(--gray-50, 250 250 249)); }
+.ord-close-diff.is-ok .ord-close-diff-msg    { color: #047857; }
+.ord-close-diff.is-over .ord-close-diff-msg b  { color: #B45309; }
+.ord-close-diff.is-short .ord-close-diff-msg b { color: #DC2626; }
 
 .ord-close-rows { padding: 2px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; text-align: left; }
-.ord-close-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 14px; color: rgb(var(--gray-600, 87 83 78)); }
+.ord-close-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 7px 0; font-size: 13px; line-height: 1.35; color: rgb(var(--gray-600, 87 83 78)); }
 .ord-close-row + .ord-close-row { border-top: 1px solid rgb(var(--gray-100, 245 245 244)); }
-.ord-close-row > b { font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ord-close-row > span:first-child { min-width: 0; }
+.ord-close-amt { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; text-align: right; }
+.ord-close-amt b { font-size: 13.5px; font-weight: 600; color: rgb(var(--gray-900, 28 25 23)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ord-close-amt b i { font-style: normal; font-weight: 500; color: rgb(var(--gray-400, 168 162 158)); }
+.ord-close-amt small { font-size: 11px; font-weight: 600; color: rgb(var(--gray-500, 120 113 108)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ord-close-amt small.is-ok    { color: #047857; }
+.ord-close-amt small.is-over  { color: #B45309; }
+.ord-close-amt small.is-short { color: #DC2626; }
+.ord-close-row.is-total { padding: 8px 0 7px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
+.ord-close-row.is-total .ord-close-amt b { font-size: 14px; font-weight: 700; }
 .ord-close-note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.45; }
 
-/* «¿Qué sigue?» al cerrar turno (pedido-turno.js › closeNext): «Cerrar el día» es el botón
-   deny de SweetAlert (rojo de fábrica); va en el azul de «Cierre del día» de la franja. */
-.swal2-popup:has(.ord-close-next) .swal2-deny { background-color: #2A55A3 !important; font-size: 0.8rem !important; }
-.swal2-popup:has(.ord-close-next) .swal2-deny:focus { box-shadow: 0 0 0 3px rgb(42 85 163 / .3) !important; }
-.ord-close-next { font-weight: 600; }
-
-/* El mismo tercer botón en Ventas, donde alert() es SaleNotice (alertBox; ventas.js › show). */
+/* El tercer botón (btn3) del alert de Ventas, donde alert() es SaleNotice (alertBox; ventas.js › show). */
 button.sale-notice-deny { background-color: #2A55A3; }
 button.sale-notice-deny:hover { background-color: #234A8F; }
 
 body.dark-mode .ord-close-rows,
-body.dark-mode .ord-close-row + .ord-close-row { border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-close-row + .ord-close-row,
+body.dark-mode .ord-close-row.is-total { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-close-row { color: var(--dk-text-soft, #D1D5DB); }
-body.dark-mode .ord-close-row > b { color: var(--dk-text, #F3F4F6); }
-body.dark-mode .ord-close-diff.is-ok { color: #6EE7B7; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.35); }
-body.dark-mode .ord-close-diff.is-over { color: #FCD34D; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); }
-body.dark-mode .ord-close-diff.is-short { color: #FCA5A5; background: rgba(220, 38, 38, 0.14); border-color: rgba(220, 38, 38, 0.4); }
-body.dark-mode .ord-close-diff.is-blind { color: var(--dk-text-soft, #D1D5DB); background: var(--dk-row, #283341); border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-close-row.is-total,
+body.dark-mode .ord-close-amt b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-close-amt small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-close-amt small.is-ok    { color: #6EE7B7; }
+body.dark-mode .ord-close-amt small.is-over  { color: #FCD34D; }
+body.dark-mode .ord-close-amt small.is-short { color: #FCA5A5; }
+body.dark-mode .ord-close-diff-msg { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-close-diff-sub { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-close-diff.is-ok { background: rgba(16, 185, 129, 0.12); }
+body.dark-mode .ord-close-diff.is-over { background: rgba(245, 158, 11, 0.12); }
+body.dark-mode .ord-close-diff.is-short { background: rgba(220, 38, 38, 0.14); }
+body.dark-mode .ord-close-diff.is-blind { background: var(--dk-row, #283341); }
+body.dark-mode .ord-close-diff.is-ok .ord-close-diff-msg { color: #6EE7B7; }
+body.dark-mode .ord-close-diff.is-over .ord-close-diff-msg b { color: #FCD34D; }
+body.dark-mode .ord-close-diff.is-short .ord-close-diff-msg b { color: #FCA5A5; }
 
 /* -- Cierre de turno: módulo de alpha (OrderTurn.desk) --
    Panel a la izquierda (sucursal, fecha, turno, contado y botones) y el
@@ -1865,55 +1905,134 @@ body.dark-mode .ord-close-diff.is-blind { color: var(--dk-text-soft, #D1D5DB); b
    alto sin barra de scroll. La barra solo sale si el ticket de verdad no cabe (el Detallado). */
 .ord-desk-view .ord-desk-paper { max-height: max(360px, calc(100vh - 290px)); padding-bottom: 16px; }
 
-/* Cierre del día: las medidas del «Cierre del Día» de alpha (app.js › printDailyClose),
-   tomadas de su modal en pantalla: 940 px (82vw), cuerpo con 16 px, lateral de 220 px,
-   16 px entre columnas y la vista previa con 24 px de relleno, que deja la hoja en
-   622 px. El alto bajó de 62vh (mínimo 380, el de alpha) a 56vh (mínimo 360) el 29/11/2026:
-   la vista previa se veía muy grande. Sin pie: alpha solo se cierra con la ×.
-   El alto es fijo: si siguiera al papel, la ventana se recentraría con cada clic de
-   zoom y el botón se movería debajo del cursor. */
-#modalOrderClosure .cs-modal-panel { width: 82vw; max-width: 940px; }
+/* -- Cierre del día: la ventana «Corte Z» de Soft --
+   Propuesta A1 (docs/propuesta-cierre-dia-soft.html › 03b), con la distribución de la
+   ventana de Soft (02/12/2026): Sucursal a todo lo ancho; a la izquierda, en recuadro, la
+   Fecha con su jornada y lo del día; a la derecha Reporte, Hoja carta y Destino (íconos
+   en fila); abajo «Cerrar día» en verde a la izquierda y, a la derecha, el botón que saca
+   el corte (el «Ejecutar» de Soft, en morado claro) y «Cerrar». Sin la hoja: sale con
+   Destino = Pantalla, en #modalOrderClosureView (pedido-cierre.js › screenDay).
+   El pie de csModal no se usa: el de la ventana va en el cuerpo.
+   Solo bajo .ord-dz: el Cierre de turno sigue usando las .ord-desk-* de arriba. */
+#modalOrderClosure .cs-modal-panel { width: 94vw; max-width: 620px; }
 #modalOrderClosure .cs-modal-foot { display: none; }
-#modalOrderClosure .ord-desk { gap: 16px; padding: 16px 17px; }   /* 17: el borde de 1 px del modal de alpha */
-#modalOrderClosure .ord-desk-side { width: 220px; }
-#modalOrderClosure .ord-desk-view { height: 56vh; min-height: 360px; }
-#modalOrderClosure .ord-desk-modes { padding: 24px 24px 0; }
-#modalOrderClosure .ord-desk-modes .ord-z-tools { position: static; flex-shrink: 0; margin: 0 0 0 auto; }   /* el zoom, en la fila de «Vista previa» (deskPaper) */
-#modalOrderClosure .ord-desk-view .ord-desk-paper { flex: 1; height: auto; max-height: none; min-height: 0; padding: 16px 10px 24px; }   /* 10 + los 14 del iframe = los 24 de alpha */
-
-/* Alpha oculta las barras de scroll (index.php): sin el hueco de la barra, la hoja mide lo mismo. */
-#modalOrderClosure .ord-viewer-desk:has(> .ord-z-view) { scrollbar-width: none; scrollbar-gutter: auto; }
-
-/* Corte Z en pasos, como la ventana «Corte Z» de Soft (22/11/2026, docs/propuesta-imprimir-corte-z.html):
-   Reporte y Hoja carta en segmentos, Destino en 3 botones grandes y un botón principal que
-   dice qué va a salir (apagado, abajo dice por qué). El panel no pasa del alto de la hoja:
-   si no cabe (días pendientes + Cerrar día), baja con la rueda. */
-#modalOrderClosure .ord-desk-side { gap: 8px; max-height: max(360px, 56vh); overflow-y: auto; scrollbar-width: thin; }
-.ord-desk-seg { display: flex; }
-.ord-desk-seg button.ord-seg { flex: 1; height: 34px; font-size: 13px; }
-.ord-desk-seg button.ord-seg:disabled { opacity: .45; cursor: not-allowed; }
+#modalOrderClosure .ord-desk-pick input { height: 38px !important; }
+.ord-dz { transition: opacity .15s; }
+.ord-dz.is-loading { opacity: .55; pointer-events: none; }
+.ord-dz-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 18px; }
 .ord-desk-field.is-off > span { opacity: .5; }
-body:not(.dark-mode) .ord-desk-seg button.ord-seg.is-active {
-    border-color: rgb(var(--brand-600, 192 90 64) / .12);
-    background: rgb(var(--brand-600, 192 90 64) / .10);
-    color: rgb(var(--brand-600, 192 90 64));
-}
 
-.ord-desk-dest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.ord-desk-dest button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 44px; padding: 0 2px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 10px; background: #FFFFFF; color: rgb(var(--gray-700, 68 64 60)); font-size: 11px; font-weight: 600; }
-.ord-desk-dest button svg { width: 16px; height: 16px; }
-.ord-desk-dest button:hover { border-color: rgb(var(--brand-600, 192 90 64)); color: rgb(var(--brand-700, 168 74 51)); }
-.ord-desk-dest button.is-active { border-color: rgb(var(--brand-600, 192 90 64)); background: rgb(var(--brand-600, 192 90 64) / .08); color: rgb(var(--brand-600, 192 90 64)); box-shadow: inset 0 0 0 1px rgb(var(--brand-600, 192 90 64)); }
+/* Sucursal, como el renglón «Empresa» de Soft. */
+.ord-dz-branch { display: flex; align-items: center; gap: 12px; }
+.ord-dz-branch > span { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: rgb(var(--gray-500, 107 114 128)); }
+.ord-dz-branch > b { flex: 1; min-width: 0; overflow: hidden; padding: 8px 12px; border: 1px solid rgb(var(--gray-200, 229 231 235)); border-radius: 10px; background: rgb(var(--gray-50, 249 250 251)); font-size: 13.5px; font-weight: 600; color: rgb(var(--gray-900, 17 24 39)); text-overflow: ellipsis; white-space: nowrap; }
 
-button.ord-desk-btn.is-run { background: rgb(var(--brand-600, 192 90 64)); }
-button.ord-desk-btn.is-run:hover { background: rgb(var(--brand-700, 168 74 51)); }
-button.ord-desk-btn.is-run:disabled:hover { background: rgb(var(--brand-600, 192 90 64)); }
+/* Las dos columnas de Soft: la fecha en su recuadro y, a la derecha, el corte. */
+.ord-dz-cols { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+.ord-dz-date { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid rgb(var(--gray-200, 229 231 235)); border-radius: 14px; background: rgb(var(--gray-50, 249 250 251)); }
+.ord-dz-date > div:empty { display: none; }
+.ord-dz-out { display: flex; flex-direction: column; gap: 12px; }
+.ord-dz-out .ord-desk-hint { text-align: left; }
+@media (max-width: 560px) { .ord-dz-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* Reporte y Hoja carta: segmentado de píldora; la elegida, blanca y en el acento. */
+.ord-dz-seg { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: rgb(var(--gray-200, 229 231 235) / .7); }
+.ord-dz-seg button.ord-seg,
+.ord-dz-seg button.ord-seg:first-child,
+.ord-dz-seg button.ord-seg:last-child { flex: 1; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: rgb(var(--gray-600, 75 85 99)); font-size: 12.5px; font-weight: 500; box-shadow: none; }
+.ord-dz-seg button.ord-seg.is-active { background: #FFFFFF; color: rgb(var(--brand-600, 192 90 64)); font-weight: 600; box-shadow: 0 1px 3px rgb(15 23 42 / .14); }
+.ord-dz-seg button.ord-seg:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Destino: los botones de Soft, el ícono arriba y el nombre abajo, en fila.
+   Sin cerrar el día solo queda Pantalla: los demás se apagan. */
+.ord-dz-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+button.ord-dz-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 64px; padding: 0 4px; border: 1px solid rgb(var(--gray-200, 229 231 235)); border-radius: 12px; background: #FFFFFF; color: rgb(var(--gray-600, 75 85 99)); font-size: 11.5px; font-weight: 500; transition: border-color .15s, box-shadow .15s, color .15s; }
+button.ord-dz-tile svg { width: 20px; height: 20px; flex-shrink: 0; }
+button.ord-dz-tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ord-dz-tile:hover:not(:disabled) { border-color: rgb(var(--brand-600, 192 90 64) / .45); color: rgb(var(--gray-900, 17 24 39)); }
+button.ord-dz-tile:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .18); }
+button.ord-dz-tile.is-active { border-color: rgb(var(--brand-600, 192 90 64)); background: rgb(var(--brand-600, 192 90 64) / .08); color: rgb(var(--brand-600, 192 90 64)); font-weight: 600; box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .10); }
+button.ord-dz-tile:disabled { opacity: .45; cursor: not-allowed; }
+
+/* El pie, como Soft: a la derecha el «Ejecutar» (morado CLARO: 02/12/2026 «no un morado
+   fuerte», dice qué sale) y Cerrar. «Cerrar día» va en el recuadro de la fecha, a lo ancho. */
+.ord-dz-foot { display: flex; align-items: center; gap: 8px; padding: 14px 20px; border-top: 1px solid rgb(var(--gray-200, 229 231 235)); border-radius: 0 0 16px 16px; background: rgb(var(--gray-50, 249 250 251)); }
+.ord-dz-dayact button.ord-dz-day { width: 100%; }
+.ord-dz-grow { flex: 1; }
+button.ord-dz-run { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 1px solid rgb(var(--brand-600, 192 90 64) / .18); border-radius: 10px; background: rgb(var(--brand-600, 192 90 64) / .10); color: rgb(var(--brand-600, 192 90 64)); font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background-color .15s; }
+button.ord-dz-run:hover:not(:disabled) { background: rgb(var(--brand-600, 192 90 64) / .16); }
+button.ord-dz-run:disabled { opacity: .5; cursor: not-allowed; }
+button.ord-dz-back { height: 40px; padding: 0 16px; border: 1px solid rgb(var(--gray-300, 209 213 219)); border-radius: 10px; background: #FFFFFF; color: rgb(var(--gray-700, 55 65 81)); font-size: 13.5px; font-weight: 500; }
+button.ord-dz-back:hover { border-color: rgb(var(--gray-400, 156 163 175)); color: rgb(var(--gray-900, 17 24 39)); }
+.ord-dz-who,
+.ord-dz-lock { display: flex; align-items: flex-start; gap: 6px; min-width: 0; margin: 0; font-size: 12px; line-height: 1.35; color: rgb(var(--gray-600, 75 85 99)); }
+.ord-dz-who svg,
+.ord-dz-lock svg { flex-shrink: 0; width: 16px; height: 16px; }
+.ord-dz-who svg { color: #059669; }
+.ord-dz-who b { font-weight: 600; color: rgb(var(--gray-900, 17 24 39)); }
+.ord-dz-lock { color: #92400E; }
+button.ord-dz-day { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: 10px; font-size: 13.5px; font-weight: 600; transition: background-color .15s, border-color .15s; }
+button.ord-dz-day.is-close { background: #059669; color: #FFFFFF; box-shadow: 0 1px 2px rgb(5 150 105 / .3); }
+button.ord-dz-day.is-close:hover:not(:disabled) { background: #047857; }
+button.ord-dz-day.is-close:disabled { background: rgb(var(--gray-100, 243 244 246)); color: rgb(var(--gray-400, 156 163 175)); box-shadow: none; cursor: not-allowed; }
+button.ord-dz-day.is-reopen { border-color: rgb(var(--gray-300, 209 213 219)); background: #FFFFFF; color: rgb(var(--gray-800, 31 41 55)); }
+button.ord-dz-day.is-reopen svg { color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-dz-day.is-reopen:hover:not(:disabled) { border-color: rgb(var(--brand-600, 192 90 64) / .45); }
+button.ord-dz-day.is-reopen:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Destino = Pantalla: la hoja en su ventana, encima del Cierre del día (screenDay).
+   1000 px: la hoja vertical en su «100 %» (80 % del papel, ORD_DAY_SHEET_SCALE).
+   El alto es fijo: si siguiera al papel, la ventana se recentraría con cada clic de zoom. */
+#modalOrderClosureView .cs-modal-panel { width: 94vw; max-width: 1000px; }
+#modalOrderClosureView .cs-modal-foot { display: none; }
+.ord-dzv { display: flex; flex-direction: column; height: clamp(420px, calc(100vh - 170px), 820px); border-radius: 0 0 16px 16px; overflow: hidden; background: rgb(var(--gray-100, 243 244 246)); }
+.ord-dzv-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px 0; }
+#modalOrderClosureView .ord-dzv-zoom .ord-z-tools { position: static; margin: 0; }
+#modalOrderClosureView .ord-dzv-paper { flex: 1; min-height: 0; padding: 12px 10px 18px; background: transparent; }
+#modalOrderClosureView .ord-viewer-desk:has(> .ord-z-view) { scrollbar-width: thin; scrollbar-gutter: stable; }
+button.ord-dzv-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 9px; font-size: 12.5px; font-weight: 600; transition: background-color .15s, border-color .15s; }
+button.ord-dzv-btn.is-out { border-color: rgb(var(--gray-300, 209 213 219)); background: #FFFFFF; color: rgb(var(--gray-800, 31 41 55)); }
+button.ord-dzv-btn.is-out svg { color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-dzv-btn.is-out:hover:not(:disabled) { border-color: rgb(var(--brand-600, 192 90 64) / .45); }
+button.ord-dzv-btn.is-soft { border-color: rgb(var(--brand-600, 192 90 64) / .18); background: rgb(var(--brand-600, 192 90 64) / .10); color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-dzv-btn.is-soft:hover:not(:disabled) { background: rgb(var(--brand-600, 192 90 64) / .16); }
+button.ord-dzv-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Las dos ventanas en oscuro. */
+body.dark-mode .ord-dz-date { border-color: var(--dk-line, #374151); background: rgba(255, 255, 255, .03); }
+body.dark-mode .ord-dz-branch > span { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-dz-branch > b { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-dz-who b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-dz-who { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-dz-seg { background: var(--dk-input, #111827); }
+body.dark-mode .ord-dz-seg button.ord-seg { background: transparent; color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode .ord-dz-seg button.ord-seg.is-active { background: rgb(var(--brand-600, 28 100 242) / .25); color: #FFFFFF; box-shadow: none; }
+body.dark-mode button.ord-dz-tile { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode button.ord-dz-tile.is-active { border-color: rgb(var(--brand-600, 28 100 242)); background: rgb(var(--brand-600, 28 100 242) / .18); color: #FFFFFF; }
+body.dark-mode button.ord-dz-run,
+body.dark-mode button.ord-dzv-btn.is-soft { border-color: rgb(var(--brand-600, 28 100 242) / .35); background: rgb(var(--brand-600, 28 100 242) / .18); color: rgb(var(--brand-300, 164 202 254)); }
+body.dark-mode .ord-dz-foot { border-color: var(--dk-line, #374151); background: rgba(0, 0, 0, .12); }
+body.dark-mode .ord-dz-lock { color: #FCD34D; }
+body.dark-mode button.ord-dz-day.is-close:disabled { background: rgba(255, 255, 255, .06); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.ord-dz-back,
+body.dark-mode button.ord-dz-day.is-reopen,
+body.dark-mode button.ord-dzv-btn.is-out { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode .ord-dzv { background: var(--dk-input, #111827); }
+
+/* Imprimiendo el Corte Z (pedido-cierre.js › printLock): la pantalla tapada hasta cerrar el diálogo. */
+.ord-print-lock { position: fixed; inset: 0; z-index: 100000; display: flex; align-items: center; justify-content: center; background: rgb(15 23 42 / .45); cursor: wait; }
+.ord-print-lock-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 28px; border-radius: 14px; background: #FFFFFF; box-shadow: 0 24px 48px rgb(15 23 42 / .25); text-align: center; }
+.ord-print-lock-card svg { width: 26px; height: 26px; color: rgb(var(--brand-600, 192 90 64)); }
+.ord-print-lock-card b { font-size: 15px; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
+.ord-print-lock-card span { font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+body.dark-mode .ord-print-lock-card { background: var(--dk-card, #1F2A37); }
+body.dark-mode .ord-print-lock-card b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-print-lock-card span { color: var(--dk-muted, #9CA3AF); }
+
 .ord-desk-hint { margin: 0; font-size: 11px; line-height: 1.35; text-align: center; color: rgb(var(--gray-500, 120 113 108)); }
 .ord-desk-hint:empty { display: none; }
 .ord-desk-modes > span b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
 
-body.dark-mode .ord-desk-dest button { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
-body.dark-mode .ord-desk-dest button.is-active { border-color: rgb(var(--brand-600, 192 90 64)); background: rgb(var(--brand-600, 192 90 64) / .18); color: #FFFFFF; }
 body.dark-mode .ord-desk-hint { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-desk-modes > span b { color: var(--dk-text, #F3F4F6); }
 
@@ -1944,33 +2063,169 @@ select.ord-desk-select {
 .ord-desk-pick input:focus,
 select.ord-desk-select:focus { border-color: rgb(var(--brand-600, 192 90 64)) !important; box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .15); }
 
-.ord-desk-count { padding: 4px 10px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; }
-
-/* Cierre de turno › conteo de caja (pedido-turno.js › deskCount): una forma de pago por
-   renglón; arriba el nombre y lo esperado, abajo el campo y la diferencia. Con muchas
-   formas, la lista se desplaza y los botones siguen a la vista. */
-#modalOrderTurnDesk .ord-desk-count { max-height: 360px; overflow-y: auto; scrollbar-width: thin; }
-.ord-count-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.ord-count-head > span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: rgb(var(--gray-500, 120 113 108)); }
-.ord-count-head > small { font-size: 11px; color: rgb(var(--gray-400, 168 162 158)); }
-.ord-count { padding: 6px 0; border-top: 1px solid rgb(var(--gray-100, 245 245 244)); }
-.ord-count-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.ord-count-top > label { min-width: 0; margin: 0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px !important; font-weight: 600; color: rgb(var(--gray-900, 28 25 23)) !important; }
-.ord-count-exp { flex-shrink: 0; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
-.ord-count-exp b { font-weight: 600; font-variant-numeric: tabular-nums; color: rgb(var(--gray-700, 68 64 60)); }
-.ord-count .ord-cut-row { padding: 4px 0 0; }
-.ord-count .ord-cut-v { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.ord-count-none { margin: 4px 0 6px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
-
 /* Sin «Ver corte del turno abierto», Resumido y Detallado se apagan hasta cerrar (deskPaper). */
 #modalOrderTurnDesk .ord-desk-modes button.ord-seg:disabled { opacity: .45; cursor: not-allowed; }
 
-body.dark-mode .ord-count { border-color: var(--dk-line, #374151); }
-body.dark-mode .ord-count-top > label { color: var(--dk-text, #F3F4F6) !important; }
-body.dark-mode .ord-count-head > span,
-body.dark-mode .ord-count-exp,
-body.dark-mode .ord-count-none { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode .ord-count-exp b { color: var(--dk-text-soft, #D1D5DB); }
+/* -- Cierre de turno › Declaración de caja (pedido-turno.js › declare) --
+   «Ingrese los importes declarados para el cierre de caja» de Soft Restaurant en una sola
+   lista compacta (30/11/2026, propuesta 2 de docs/propuesta-cierre-rapido.html): cada forma
+   de pago con su campo, el total al pie y el teclado a la derecha. Va dentro de
+   #modalOrderTurnDesk, encima del módulo.
+   Botones con button. delante: el preflight de Tailwind CDN pinta [type=button] y le
+   ganaría al fondo de una clase sola. compact.css y dark-mode.css pisan los campos con
+   !important: los del renglón van con #td_declare y !important. */
+.ord-declare { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ord-declare-shade { position: absolute; inset: 0; background: rgb(15 23 42 / .45); }
+.ord-declare-panel { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 470px; max-height: calc(100vh - 32px); border-radius: 12px; background: #FFFFFF; box-shadow: 0 24px 48px rgb(15 23 42 / .25); overflow: hidden; }
+
+.ord-declare-head { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.ord-declare-ico { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex-shrink: 0; border-radius: 7px; background: rgb(var(--brand-600, 192 90 64) / .10); color: rgb(var(--brand-600, 192 90 64)); }
+.ord-declare-ico svg { width: 15px; height: 15px; }
+.ord-declare-head h3 { margin: 0; font-size: 13.5px; font-weight: 700; line-height: 1.3; color: rgb(var(--gray-900, 28 25 23)); }
+.ord-declare-head p { margin: 0; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+
+.ord-declare-body { display: grid; grid-template-columns: minmax(0, 1fr) 138px; gap: 10px; min-height: 0; padding: 10px 12px; overflow-y: auto; }
+
+/* Lista: un renglón por forma con su campo; el elegido con filo y tinte del acento. */
+.ord-declare-list { display: flex; flex-direction: column; min-width: 0; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 9px; overflow: hidden; }
+.ord-declare-rows { flex: 1; min-height: 0; max-height: 232px; overflow-y: auto; scrollbar-width: thin; }
+.ord-declare-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 6px; border-bottom: 1px solid rgb(var(--gray-100, 245 245 244)); border-left: 3px solid transparent; cursor: text; }
+.ord-declare-row:last-child { border-bottom: 0; }
+/* Cada forma con su color del catálogo (--pm = «R G B», lo pone declareRgb): ícono lleno, y el renglón elegido con su filo y tinte. */
+.ord-declare-row.is-active { border-left-color: rgb(var(--pm, 100 116 139)); background: rgb(var(--pm, 100 116 139) / .07); }
+.ord-declare-rico { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex-shrink: 0; border-radius: 6px; background: rgb(var(--pm, 100 116 139)); color: #FFFFFF; }
+.ord-declare-rico svg { width: 14px; height: 14px; }
+.ord-declare-name { flex: 1; min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-900, 28 25 23)); }
+.ord-declare-name small { display: block; overflow: hidden; font-size: 10px; font-weight: 400; text-overflow: ellipsis; color: rgb(var(--gray-500, 120 113 108)); }
+#td_declare .ord-declare-row > input {
+    flex-shrink: 0;
+    width: 92px;
+    height: 28px !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 8px !important;
+    border: 1px solid rgb(var(--gray-300, 214 211 209)) !important;
+    border-radius: 6px !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+    outline: none;
+    font-size: 14px !important;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1 !important;
+    text-align: right;
+    color: rgb(var(--gray-900, 28 25 23)) !important;
+}
+#td_declare .ord-declare-row > input::placeholder { font-size: 11px; font-weight: 500; color: rgb(var(--gray-400, 168 162 158)); }
+#td_declare .ord-declare-row.is-active > input { border-color: rgb(var(--pm, 100 116 139)) !important; box-shadow: 0 0 0 2px rgb(var(--pm, 100 116 139) / .18) !important; }
+.ord-declare-none { margin: 0; padding: 12px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-declare-total { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); }
+.ord-declare-total > span { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-declare-total > b { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: rgb(var(--gray-900, 28 25 23)); }
+
+/* Teclado: escribe en el renglón elegido; «Siguiente» hace lo mismo que Enter. */
+.ord-declare-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; align-content: start; }
+button.ord-declare-key { display: flex; align-items: center; justify-content: center; height: 32px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 7px; background: #FFFFFF; color: rgb(var(--gray-900, 28 25 23)); font-size: 14px; font-weight: 700; }
+button.ord-declare-key:hover { background: rgb(var(--gray-100, 245 245 244)); }
+button.ord-declare-key:active { background: rgb(var(--gray-200, 231 229 228)); }
+button.ord-declare-key svg { width: 15px; height: 15px; }
+button.ord-declare-next { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 5px; height: 32px; border: 0; border-radius: 7px; background: rgb(var(--brand-600, 192 90 64) / .12); color: rgb(var(--brand-600, 192 90 64)); font-size: 12.5px; font-weight: 700; }
+button.ord-declare-next:hover { background: rgb(var(--brand-600, 192 90 64) / .18); }
+button.ord-declare-next svg { width: 14px; height: 14px; }
+
+/* Pie: la ayuda a la izquierda; Cancelar (Esc) y Cerrar turno (F2) como el pie del corte. */
+.ord-declare-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); }
+.ord-declare-foot > p { margin: 0; font-size: 11px; line-height: 1.35; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-declare-foot > div { display: flex; flex-shrink: 0; gap: 6px; }
+button.ord-declare-cancel,
+button.ord-declare-ok { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 11px; border: 1px solid transparent; border-radius: 8px; font-size: 12.5px; font-weight: 600; }
+button.ord-declare-cancel { border-color: rgb(var(--gray-300, 214 211 209)); background: #FFFFFF; color: rgb(var(--gray-700, 68 64 60)); }
+button.ord-declare-cancel:hover { background: rgb(var(--gray-100, 245 245 244)); color: rgb(var(--gray-900, 28 25 23)); }
+button.ord-declare-ok { background: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
+button.ord-declare-ok:hover { background: rgb(var(--brand-700, 168 74 51)); }
+button.ord-declare-ok:disabled { opacity: .6; cursor: wait; }
+/* Tras el último Enter el foco queda en «Cerrar turno» y se nota: otro Enter cierra. */
+button.ord-declare-ok:focus-visible,
+button.ord-declare-ok.is-ready { outline: none; box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px rgb(var(--brand-600, 192 90 64)); }
+.ord-declare-ok kbd.ord-key,
+body.dark-mode .ord-declare-ok kbd.ord-key { border-color: rgb(255 255 255 / .35); background: rgb(255 255 255 / .2); color: #FFFFFF; }
+
+/* El aviso rojo del pie (Corregir turno sin cambios). */
+.ord-declare-foot > p.is-bad { font-weight: 600; color: #B91C1C; }
+
+/* -- Corregir turno (declare con fix, 02/12/2026) --
+   La misma ventana con una columna más, lo Esperado, y la diferencia del turno al pie.
+   Va sobre la página de Tickets/Cierre (body), no dentro del módulo: z-index sobre la barra. */
+.ord-declare.is-fix { z-index: 140; }
+.ord-declare.is-fix .ord-declare-panel { max-width: 580px; }
+
+/* Títulos de las columnas, alineados con el nombre (tras el ícono), el campo (92 px) y lo Esperado (96 px). */
+.ord-declare-cols { display: flex; align-items: center; gap: 8px; padding: 6px 8px 5px 9px; border-bottom: 1px solid rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-declare-cols > span:first-child { flex: 1; padding-left: 32px; }
+.ord-declare-cols > span:nth-child(2) { width: 92px; text-align: right; }
+.ord-declare-cols > span:nth-child(3) { width: 96px; text-align: right; }
+
+/* Lo Esperado y debajo cómo va el renglón: verde cuadra, ámbar sobra, rojo falta. */
+.ord-declare-exp { flex-shrink: 0; width: 96px; font-size: 13px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; text-align: right; color: rgb(var(--gray-700, 68 64 60)); }
+.ord-declare-exp small { display: block; margin-top: 1px; font-size: 10px; font-weight: 600; }
+.ord-declare-exp.is-ok small    { color: #047857; }
+.ord-declare-exp.is-over small  { color: #B45309; }
+.ord-declare-exp.is-short small { color: #B91C1C; }
+.ord-declare-exp.is-none small  { font-weight: 500; color: rgb(var(--gray-400, 168 162 158)); }
+
+/* La diferencia del turno, con la regla del cierre (lo vacío no cuenta). */
+.ord-declare-total.is-gap { border-top-style: dashed; }
+#td_declare_gap { font-size: 14px; }
+#td_declare_gap.is-ok    { color: #047857; }
+#td_declare_gap.is-over  { color: #B45309; }
+#td_declare_gap.is-short { color: #B91C1C; }
+#td_declare_gap.is-none  { font-weight: 500; color: rgb(var(--gray-400, 168 162 158)); }
+
+@media (max-width: 520px) {
+    .ord-declare-body { grid-template-columns: minmax(0, 1fr); }
+    .ord-declare-foot { flex-direction: column; align-items: stretch; }
+    .ord-declare-foot > div { justify-content: flex-end; }
+}
+
+body.dark-mode .ord-declare-panel { background: var(--dk-card, #1F2A37); }
+body.dark-mode .ord-declare-head,
+body.dark-mode .ord-declare-foot,
+body.dark-mode .ord-declare-list,
+body.dark-mode .ord-declare-total,
+body.dark-mode .ord-declare-row { border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-declare-row.is-active { border-left-color: rgb(var(--pm, 100 116 139)); background: rgb(var(--pm, 100 116 139) / .16); }
+body.dark-mode .ord-declare-foot,
+body.dark-mode .ord-declare-total { background: var(--dk-row, #283341); }
+/* dark-mode.css le pone fondo y borde a los campos con !important. */
+body.dark-mode #td_declare .ord-declare-row > input { border-color: var(--dk-input-line, #374151) !important; background: var(--dk-input, #111827) !important; color: var(--dk-text, #F3F4F6) !important; }
+body.dark-mode #td_declare .ord-declare-row.is-active > input { border-color: rgb(var(--pm, 100 116 139)) !important; }
+body.dark-mode .ord-declare-foot > p.is-bad { color: #FCA5A5; }
+body.dark-mode .ord-declare-cols { border-color: var(--dk-line, #374151); background: var(--dk-row, #283341); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-declare-exp { color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode .ord-declare-exp.is-ok small,
+body.dark-mode #td_declare_gap.is-ok    { color: #34D399; }
+body.dark-mode .ord-declare-exp.is-over small,
+body.dark-mode #td_declare_gap.is-over  { color: #FBBF24; }
+body.dark-mode .ord-declare-exp.is-short small,
+body.dark-mode #td_declare_gap.is-short { color: #FCA5A5; }
+body.dark-mode .ord-declare-exp.is-none small,
+body.dark-mode #td_declare_gap.is-none  { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-declare-head h3,
+body.dark-mode .ord-declare-total > b,
+body.dark-mode .ord-declare-name { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-declare-head p,
+body.dark-mode .ord-declare-foot > p,
+body.dark-mode .ord-declare-total > span,
+body.dark-mode .ord-declare-none,
+body.dark-mode .ord-declare-name small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.ord-declare-key,
+body.dark-mode button.ord-declare-cancel { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode button.ord-declare-key { color: var(--dk-text, #F3F4F6); }
+body.dark-mode button.ord-declare-key:hover { background: var(--dk-row, #283341); }
+body.dark-mode button.ord-declare-next { background: rgb(var(--brand-600, 192 90 64) / .22); color: #FFFFFF; }
+body.dark-mode button.ord-declare-ok:focus-visible,
+body.dark-mode button.ord-declare-ok.is-ready { box-shadow: 0 0 0 2px var(--dk-card, #1F2A37), 0 0 0 4px rgb(var(--brand-600, 192 90 64)); }
+
 .ord-desk-warn { margin: 0 0 8px; padding: 8px 10px; border: 1px solid #FDE68A; border-radius: 8px; background: #FFFBEB; color: #92400E; font-size: 12px; font-weight: 600; line-height: 1.4; }
 
 .ord-desk-alert { padding: 8px; border: 1px solid #FDE68A; border-radius: 10px; background: #FFFBEB; }
@@ -2046,6 +2301,22 @@ body:not(.dark-mode) button.ord-desk-btn.is-close:hover { background: rgb(var(--
 body:not(.dark-mode) button.ord-desk-btn.is-print:hover { border-color: rgb(var(--gray-300, 214 211 209)); background: rgb(var(--gray-100, 245 245 244)); color: rgb(var(--gray-900, 28 25 23)); }
 body:not(.dark-mode) button.ord-desk-btn.is-print:disabled:hover { background: #FFFFFF; color: rgb(var(--gray-700, 68 64 60)); }
 
+/* «¿Qué sigue?» arriba de Cerrar turno (pedido-turno.js › deskNextButtons): Aperturar turno en
+   el verde de «Abrir turno» y Cerrar el día en el azul de «Cierre del día» de la franja. */
+.ord-desk-next { display: grid; gap: 8px; padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.ord-desk-next[hidden] { display: none; }
+.ord-desk-next > p { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: rgb(var(--gray-500, 120 113 108)); }
+button.ord-desk-btn.is-open { background: #059669; }
+button.ord-desk-btn.is-open:hover { background: #047857; }
+button.ord-desk-btn.is-day { background: #2A55A3; }
+button.ord-desk-btn.is-day:hover { background: #234A8F; }
+body:not(.dark-mode) button.ord-desk-btn.is-open { border-color: rgb(5 150 105 / .2); background: rgb(5 150 105 / .1); color: #047857; }
+body:not(.dark-mode) button.ord-desk-btn.is-open:hover { background: rgb(5 150 105 / .16); }
+body:not(.dark-mode) button.ord-desk-btn.is-day { border-color: rgb(42 85 163 / .2); background: rgb(42 85 163 / .1); color: #2A55A3; }
+body:not(.dark-mode) button.ord-desk-btn.is-day:hover { background: rgb(42 85 163 / .16); }
+body.dark-mode .ord-desk-next { border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-desk-next > p { color: var(--dk-muted, #9CA3AF); }
+
 body:not(.dark-mode) .ord-desk-modes button.ord-seg.is-active {
     border-color: rgb(var(--brand-600, 192 90 64) / .12);
     background: rgb(var(--brand-600, 192 90 64) / .10);
@@ -2056,6 +2327,8 @@ body:not(.dark-mode) .ord-desk-modes button.ord-seg.is-active {
     .ord-desk { flex-direction: column; padding: 16px; }
     .ord-desk-side { width: auto; }
     .ord-desk-btns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ord-desk-next { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ord-desk-next > p { grid-column: 1 / -1; }
     button.ord-desk-btn { padding: 0 8px; font-size: 13px; }
     .ord-desk-modes > span { display: none; }
     .ord-desk-modes .ord-viewer-modes { width: 100%; }
@@ -2073,7 +2346,6 @@ body.dark-mode .ord-desk-pick input,
 body.dark-mode select.ord-desk-select { background-color: var(--dk-input, #111827); border-color: var(--dk-line, #374151) !important; color: var(--dk-text, #F3F4F6); }
 body.dark-mode .ord-desk-field > span,
 body.dark-mode .ord-desk-field > label { color: var(--dk-muted, #9CA3AF) !important; }
-body.dark-mode .ord-desk-count { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-desk-warn,
 body.dark-mode .ord-desk-alert { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: #FCD34D; }
 body.dark-mode .ord-desk-alert > p,
@@ -2677,11 +2949,14 @@ body.dark-mode .ord-cutper-sep { background: var(--dk-line, #374151); }
     #fbCuts > div:has(input[name="cutPeriod"][value="range"]:checked) { grid-column: span 4 / span 4; }
 }
 
-/*  Vendido (historial.js › filterBar): el periodo va en col-4 y el resto en
-    col-2. En «Rango» las dos fechas piden ~360 px: de 1024 a 1279 px col-4 no
-    llega, y ahí toma 6 columnas (Buscar baja de renglón). */
+/*  Vendido (historial.js › filterBar y periodBox) usa la misma caja y los
+    mismos anchos que Tickets/Cierre (01/12/2026), y en «Rango» crece igual. */
 @media (min-width: 1024px) and (max-width: 1279px) {
-    #fbSaleHistory > div:has(input[name="hisPeriod"][value="range"]:checked) { grid-column: span 6 / span 6; }
+    #fbSaleHistory > div:has(input[name="hisPeriod"][value="range"]:checked) { grid-column: span 5 / span 5; }
+}
+
+@media (min-width: 1280px) and (max-width: 1679px) {
+    #fbSaleHistory > div:has(input[name="hisPeriod"][value="range"]:checked) { grid-column: span 4 / span 4; }
 }
 
 /* -- Cortes: visor (como alpha/order-visor) --
@@ -2840,6 +3115,12 @@ button.ord-vrow.is-active { border-left-color: rgb(var(--brand-600, 192 90 64));
 .ord-vis-bar-title { margin: 1px 0 0; font-size: 13px; color: rgb(var(--gray-500, 120 113 108)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ord-vis-bar-title b { font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
 
+/* Con «Corregir turno» (cortes.js › paintBar) son tres botones y los modos: el título se cortaba
+   a «Corte Z · Tu…». Si no caben, los botones bajan a otro renglón, pegados a la derecha. */
+.ord-vis-bar-body.is-wrap { flex-wrap: wrap; row-gap: 8px; }
+.ord-vis-bar-body.is-wrap > :first-child { flex: 1 1 280px; min-width: 0; }
+.ord-vis-bar-body.is-wrap .ord-viewer-tools { margin-left: auto; }
+
 .ord-vis-paper { border-radius: 0; }
 
 .ord-vtag {
@@ -2913,6 +3194,14 @@ button.ord-vrow.is-active { border-left-color: rgb(var(--brand-600, 192 90 64));
 
 .ord-viewer-modes button.ord-seg:first-child { border-radius: var(--radius-ctl, 10px) 0 0 var(--radius-ctl, 10px); }
 .ord-viewer-modes button.ord-seg:last-child  { border-radius: 0 var(--radius-ctl, 10px) var(--radius-ctl, 10px) 0; }
+
+/* El modo elegido (Resumido / Concentrado / Detallado) en tinte claro del acento y no
+   relleno oscuro (01/12/2026), igual que los modos del Cierre del día (.ord-desk-modes). */
+body:not(.dark-mode) .ord-viewer-modes button.ord-seg.is-active {
+    border-color: rgb(var(--brand-600, 192 90 64) / .12);
+    background: rgb(var(--brand-600, 192 90 64) / .10);
+    color: rgb(var(--brand-600, 192 90 64));
+}
 
 .ord-viewer-desk {
     flex: 1;
@@ -3168,6 +3457,13 @@ body.dark-mode button.ord-tk-back-btn:hover { border-color: rgb(var(--brand-600,
 
 .ord-tk-badge { padding: 0 6px; border: 1px solid #FDE68A; border-radius: 999px; background: #FFFBEB; color: #B45309; font-size: 10.5px; font-weight: 600; line-height: 16px; }
 
+/* Forma de un pago (alpha › order-visor): lápiz con el turno abierto, candado si ya cerró. Junto al nombre, sin crecer el renglón. */
+button.ord-pay-edit.ord-tk-edit { width: 22px; height: 22px; margin: -3px 0; }
+.ord-tk-lock { display: inline-flex; color: rgb(var(--gray-400, 168 162 158)); cursor: help; }
+.ord-tk-hint { display: flex; gap: 8px; margin: 0; padding: 8px 14px; border-top: 1px solid rgb(var(--gray-100, 245 245 244)); background: rgb(var(--blue-50, 239 246 255)); font-size: 11px; line-height: 1.4; color: rgb(var(--gray-600, 87 83 78)); }
+.ord-tk-hint i, .ord-tk-hint svg { color: rgb(var(--blue-600, 37 99 235)); }
+.ord-tk-hint b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
+
 .ord-tk-empty { margin: 0; padding: 16px 14px; text-align: center; font-size: 12.5px; color: rgb(var(--gray-400, 168 162 158)); }
 
 .ord-tk-sum { display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); }
@@ -3206,6 +3502,10 @@ body.dark-mode .ord-tk-sum-row.is-paid span:last-child { color: #6EE7B7; }
 body.dark-mode .ord-tk-sum-row.is-due span:last-child { color: #FCA5A5; }
 body.dark-mode .ord-tk-sum-row.is-favor span:last-child { color: #7DD3FC; }
 body.dark-mode .ord-tk-badge { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); color: #FCD34D; }
+body.dark-mode .ord-tk-lock { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-tk-hint { border-color: var(--dk-line, #374151); background: rgba(59, 130, 246, 0.08); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-tk-hint i, body.dark-mode .ord-tk-hint svg { color: #93C5FD; }
+body.dark-mode .ord-tk-hint b { color: var(--dk-text-soft, #D1D5DB); }
 
 /* -- Dashboard (Etapa 5) --
    Un mes contra otro: aviso, 6 KPIs, gráficas con su tabla gemela y ranking.
@@ -3567,32 +3867,33 @@ button.pos-tkt-btn.sale-tk-icon span:empty { display: none; }
 button.pos-tkt-btn .sale-key { padding: 1px 5px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.3; opacity: .75; }
 
 /* Cliente que no está: «Agregar cliente «…»» dentro de la búsqueda (ventas.js › addCustomerOption). La lista cuelga de <body>. */
-/* Letra chica como las opciones de la lista; lo escrito va en negritas. */
-button.sale-cus-add { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 1px dashed rgb(var(--brand-600, 80 48 165) / .35); border-radius: 6px; background: rgb(var(--brand-600, 80 48 165) / .05); color: rgb(var(--brand-600, 80 48 165)); font-size: 12px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
+/* Compacto: una sola línea de 11 px; si el nombre no cabe, termina en «…» (el nombre completo va en el title). */
+button.sale-cus-add { display: flex; align-items: center; gap: 5px; width: 100%; padding: 3px 7px; border: 1px dashed rgb(var(--brand-600, 80 48 165) / .3); border-radius: 5px; background: rgb(var(--brand-600, 80 48 165) / .04); color: rgb(var(--brand-600, 80 48 165)); font-size: 11px; font-weight: 500; line-height: 1.3; text-align: left; cursor: pointer; }
 button.sale-cus-add:hover { background: rgb(var(--brand-600, 80 48 165) / .1); }
-button.sale-cus-add i { flex: none; font-size: 12px; line-height: 1; }
+button.sale-cus-add i { flex: none; font-size: 11px; line-height: 1; }
 button.sale-cus-add i::before { margin: 0; }
-button.sale-cus-add span { min-width: 0; overflow-wrap: anywhere; }
+button.sale-cus-add span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.sale-cus-add b { font-weight: 600; }
+.select2-results__message:has(> button.sale-cus-add) { padding: 4px 6px; }
 body.dark-mode button.sale-cus-add { color: rgb(var(--brand-300, 196 181 253)); }
 
 body.dark-mode #saleTabList .sale-tab-count { background: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
 body.dark-mode #saleTabList .sale-tab-x:hover { background: rgba(220, 38, 38, 0.15); color: #F87171; }
 
-/* Catálogo de Ventas y Pedidos (sale-cat): nombre en una línea con «…» y categorías en
-   una sola fila con scroll en x. La card conserva el alto del componente
-   (~154 px): lo que ahorra el nombre se lo lleva la foto (72 → 84 px), con
-   margen y esquinas redondeadas. Va con doble clase porque pos-catalog.js
-   inyecta su <style> al final del <head> y ganaría el empate. */
+/* Catálogo de Ventas y Pedidos (sale-cat): nombre hasta en dos líneas (luego «…»)
+   y categorías en una sola fila con scroll en x. Foto de 84 px con margen y
+   esquinas redondeadas. Va con doble clase porque pos-catalog.js inyecta su
+   <style> al final del <head> y ganaría el empate. */
 .sale-cat .pos-cat-top { height: 84px; margin: 6px 6px 0; border-radius: 9px; overflow: hidden; }
 .sale-cat .pos-cat-body { gap: 4px; padding: 8px 10px 9px; }
 
 .sale-cat .pos-cat-name {
-    display: block;
-    min-height: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    min-height: 2.6em;
     overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    font-size: 13px;
 }
 
 .sale-cat .pos-cat-chips {
@@ -3605,12 +3906,12 @@ body.dark-mode #saleTabList .sale-tab-x:hover { background: rgba(220, 38, 38, 0.
     scrollbar-color: var(--po-line-hi) transparent;
 }
 
-/* Cuadrícula de 8 cards por fila (Pedidos y Ventas), con el ticket al lado (768 px o más).
-   Cada card mide 1/8 del catálogo menos los 7 huecos de 10 px (71: 1 px de holgura por
-   el redondeo), pero nunca menos de 112 px: con el catálogo angosto caben menos por
-   fila y el precio no se encima con «+». */
+/* Cuadrícula de 7 cards por fila (Pedidos y Ventas), con el ticket al lado (768 px o más).
+   Cada card mide 1/7 del catálogo menos los 6 huecos de 10 px (61: 1 px de holgura por
+   el redondeo), pero nunca menos de 124 px: con el catálogo angosto caben menos por
+   fila y el nombre no se corta tan pronto. */
 @media (min-width: 768px) {
-    .sale-cat .pos-cat-grid { grid-template-columns: repeat(auto-fill, minmax(max(112px, calc((100% - 71px) / 8)), 1fr)); }
+    .sale-cat .pos-cat-grid { grid-template-columns: repeat(auto-fill, minmax(max(124px, calc((100% - 61px) / 7)), 1fr)); }
 }
 
 /* -- Ventas · barra de tickets --
@@ -6326,3 +6627,56 @@ body.dark-mode button.rcp-chip:focus-visible { color: #F0A58F; }
 
 body.dark-mode button.rcp-chip:hover,
 body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
+
+/* -- Cobro de Vender: ¿Cómo queda el saldo? (plan-ventas-saldo.html) --
+   Crédito · Apartar · Pendiente en la columna derecha (248 px). Usa las
+   variables --pa-* de pedido-cobro.css, que ya cambian en oscuro. Los botones
+   van con button.X por el preflight de Tailwind. */
+#modalOrderPay .pa-bal-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+#modalOrderPay button.pa-bal-btn { height: 32px; padding: 0 4px; border: 1px solid var(--pa-line-hi); border-radius: 8px; background: var(--pa-surface); color: var(--pa-ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+#modalOrderPay button.pa-bal-btn:hover { border-color: var(--pa-muted); }
+#modalOrderPay button.pa-bal-btn.is-on { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); color: var(--pa-brand-ink); }
+#modalOrderPay button.pa-bal-btn.is-off { border-style: dashed; color: var(--pa-muted); opacity: .7; cursor: help; }
+#modalOrderPay .pa-bal-hint { margin-top: 4px; }
+#modalOrderPay .pa-bal-date { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; color: var(--pa-ink-2); font-size: 12px; font-weight: 600; }
+#modalOrderPay .pa-bal-date small { color: var(--pa-muted); font-weight: 500; }
+#modalOrderPay .pa-bal-date input.pa-input { width: 128px !important; height: 30px !important; flex-shrink: 0; padding: 0 6px; font-size: 12px; }
+#modalOrderPay .pa-bal-chips { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+#modalOrderPay button.pa-bal-chip { height: 24px; padding: 0 8px; border: 1px solid var(--pa-line-hi); border-radius: 999px; background: var(--pa-surface); color: var(--pa-ink-2); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+#modalOrderPay button.pa-bal-chip:hover { border-color: var(--pa-muted); }
+#modalOrderPay button.pa-bal-chip.is-on { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); color: var(--pa-brand-ink); }
+
+/* -- Vendido: apartados (plan-ventas-saldo.html, F4) --
+   .his-off: en el Tipo «Apartados» el periodo no filtra (historial.js › paintKind).
+   .his-dep: devolver o retener el anticipo al cancelar (D7); ninguna opción
+   va marcada. La elegida toma el color de la marca. */
+.his-off { opacity: .45; }
+.his-off * { pointer-events: none; }
+#modalSaleCancel .his-dep { display: flex; flex-direction: column; gap: 8px; }
+#modalSaleCancel .his-dep-title { margin: 0; font-size: 13px; font-weight: 600; color: #374151; }
+#modalSaleCancel .his-dep-opt { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid #E5E7EB; border-radius: 10px; background: #fff; cursor: pointer; }
+#modalSaleCancel .his-dep-opt:hover { border-color: #9CA3AF; }
+#modalSaleCancel .his-dep-opt:has(input:checked) { border-color: rgb(var(--brand-600)); box-shadow: 0 0 0 1px rgb(var(--brand-600)); }
+#modalSaleCancel .his-dep-opt input { flex-shrink: 0; margin-top: 3px; accent-color: rgb(var(--brand-600)); }
+#modalSaleCancel .his-dep-opt b { display: block; font-size: 13px; color: #1F2937; }
+#modalSaleCancel .his-dep-opt small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: #6B7280; }
+body.dark-mode #modalSaleCancel .his-dep-title { color: #D1D5DB; }
+body.dark-mode #modalSaleCancel .his-dep-opt { background: var(--dk-card, #1F2A37); border-color: #374151; }
+body.dark-mode #modalSaleCancel .his-dep-opt:hover { border-color: #6B7280; }
+body.dark-mode #modalSaleCancel .his-dep-opt b { color: #F3F4F6; }
+body.dark-mode #modalSaleCancel .his-dep-opt small { color: #9CA3AF; }
+
+/* -- Vendido › Por cobrar (plan-ventas-saldo.html, F6) --
+   .is-late: «Venció el …» bajo la etiqueta. .his-kpi-sub: cuántas ventas hay
+   en cada tramo, debajo del monto del indicador. */
+.ord-sub.is-late { color: #DC2626; font-weight: 600; }
+.his-kpi-sub { margin: 2px 0 0; font-size: 11.5px; color: #6B7280; }
+body.dark-mode .ord-sub.is-late { color: #FCA5A5; }
+body.dark-mode .his-kpi-sub { color: #9CA3AF; }
+
+/* -- Clientes: cuenta pendiente aparte del crédito (plan-ventas-saldo.html, F5) --
+   Con cuenta pendiente el bloque «Crédito y monedero» lleva 5 mosaicos. */
+.cus-tiles.is-five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 639px) {
+    .cus-tiles.is-five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

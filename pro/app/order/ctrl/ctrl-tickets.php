@@ -4,6 +4,7 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-order.php';
 require_once __DIR__ . '/../mdl/mdl-tickets.php';
+require_once __DIR__ . '/../mdl/mdl-saldo.php';
 
 /*  Tickets/Cierre › vista «Tickets»: el «Reporte por tickets» de
     alpha/order-visor con los datos del POS.
@@ -14,13 +15,18 @@ require_once __DIR__ . '/../mdl/mdl-tickets.php';
       - Vendido = total de los tickets en Pendiente o Pagado (la regla del corte).
         La cotizacion y lo cancelado salen en la lista, pero no suman.
       - Cobrado = pagos vivos del ticket, de cualquier turno.
-      - Solo lectura. Entra por pos-tickets ('show'); imprimir lo decide la
-        pantalla con 'print' de pos-tickets. */
+      - Una V con saldo puede ser credito, cuenta pendiente o apartado
+        (plan-ventas-saldo): `charge` de la lista y `balance` del ticket lo dicen.
+      - Entra por pos-tickets ('show'); imprimir lo decide la pantalla con
+        'print' de pos-tickets.
+      - Lo unico que se edita es la forma de un pago (alpha › order-visor):
+        can_method dice si va el lapiz; guarda ctrl-cobro › changePaymentMethod. */
 class ctrl extends core {
 
-    use TicketVisor;
+    use TicketVisor, SaleBalance;
 
     const MAX_ROWS = 2000;
+    const POS_SALE = 3;   // V de Ventas: la unica que se aparta
     const KINDS    = [1 => 'order', 2 => 'counter', 3 => 'counter', 4 => 'online'];
     const STATUSES = [1 => 'Cotización', 2 => 'Pendiente', 3 => 'Pagado', 4 => 'Cancelado'];
 
@@ -56,7 +62,9 @@ class ctrl extends core {
         }, 'No se pudieron leer los tickets.');
     }
 
-    // Un renglon de la lista. balance = lo que falta cobrar (total + propina - cobrado).
+    /*  Un renglon de la lista. balance = lo que falta cobrar (total + propina - cobrado).
+        charge = de que es ese saldo: 'layaway' (apartado), 'pending' (cuenta
+        pendiente), 'credit' o '' (un pedido con saldo, o nada). */
     private function ticketItem($s) {
         $status = (int) $s['sale_status_id'];
         $total  = round((float) $s['total'], 2);
@@ -64,6 +72,7 @@ class ctrl extends core {
         $paid   = round((float) $s['paid'], 2);
         $alive  = $status !== self::CANCELLED;
         $type   = (int) $s['sale_type_id'];
+        $charge = !$alive ? '' : ($type === self::POS_SALE && $this->isLayaway($s) ? 'layaway' : (string) $s['charge_kind']);
 
         return [
             'id'         => (int) $s['id'],
@@ -80,6 +89,7 @@ class ctrl extends core {
             'tip'        => $tip,
             'paid'       => $paid,
             'balance'    => $alive ? max(round($total + $tip - $paid, 2), 0) : 0,
+            'charge'     => $charge,
             'sold'       => in_array($status, [self::PENDING, self::PAID], true) ? $total : 0
         ];
     }
@@ -114,6 +124,8 @@ class ctrl extends core {
                 'payments' => $payments,
                 'history'  => $this->qHistory($id),
                 'limited'  => false,
+                // Lápiz de la forma de un pago (como alpha: Dueño y Supervisor). Solo pedidos vivos: ctrl-cobro no toca ventas.
+                'can_method' => $type === 1 && (int) $sale['sale_status_id'] !== self::CANCELLED && Permission::can(self::SECTION, self::PAY_METHOD),
                 // La venta de mostrador se imprime con ordTicketHtml; el pedido, con OrderDetail.ticketHtml.
                 'ticket'   => $kind === 'counter' ? $this->counterTicket($sale, $lines, $payments) : null
             ];
@@ -141,13 +153,22 @@ class ctrl extends core {
 
     /*  El ticket de venta con la forma de ticketOf (ctrl-historial): lo mismo
         que sale al reimprimir desde el Historial. credit = lo que sigue a
-        crédito; points = lo abonado al monedero; stamps = sellos de esta compra. */
+        crédito; balance = {mode, rest, date} del apartado o de la cuenta
+        pendiente (como saleBundle); points = lo abonado al monedero;
+        stamps = sellos de esta compra. */
     private function counterTicket($s, array $lines, array $payments) {
         $alive    = (int) $s['sale_status_id'] !== self::CANCELLED;
         $tip      = round((float) $s['tip_amount'], 2);
         $total    = round((float) $s['total'], 2);
         $discount = round((float) $s['discount_amount'], 2);
-        $credit   = $alive && (int) $s['on_credit'] > 0 ? max(round($total + $tip - (float) $s['paid'], 2), 0) : 0;
+        $rest     = $alive ? max(round($total + $tip - (float) $s['paid'], 2), 0) : 0;
+        $charge   = $alive && (int) $s['on_credit'] > 0 ? $this->qSaleChargeInfo((int) $s['id']) : null;
+        $pending  = $this->isPendingCharge($charge);
+        $credit   = $charge && !$pending ? $rest : 0;
+        $layaway  = (int) $s['sale_type_id'] === self::POS_SALE && $this->isLayaway($s);
+        $balance  = $rest <= 0.005 ? null
+                  : ($layaway ? ['mode' => 'layaway', 'rest' => $rest, 'date' => $s['delivery_date']]
+                  : ($pending ? ['mode' => 'pending', 'rest' => $rest, 'date' => $charge['due_date']] : null));
         $points   = $alive ? round((float) $s['points'], 2) : 0;
         $stamps   = $alive ? (int) $s['stamps'] : 0;
         $cardType = (string) $s['card_type'];
@@ -176,8 +197,9 @@ class ctrl extends core {
             'discount'      => $discount > 0 ? ['amount' => $discount, 'reason' => $reason] : null,
             'tip'           => $tip,
             'total'         => $total,
-            'charged'       => round($total + $tip - $credit, 2),
+            'charged'       => round($total + $tip - $credit - ($balance ? $balance['rest'] : 0), 2),
             'credit'        => $credit,
+            'balance'       => $balance,
             'payments'      => array_map(fn ($p) => [
                 'method'   => $p['method'] !== '' ? $p['method'] : 'Sin método',
                 'cash'     => (int) $p['is_cash'] === 1,

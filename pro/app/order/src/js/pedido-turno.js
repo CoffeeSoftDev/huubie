@@ -16,16 +16,25 @@
     (head, box, line, grid, alertBar, softFoot) las reusa el cierre del día.
 
     Un turno abierto (Cerrar turno, F3) abre el módulo de alpha (desk): a la
-    izquierda sucursal, fecha, turno, conteo de caja (opcional) y los botones
-    Cerrar e Imprimir; a la derecha el ticket «Cierre x turno» de alpha en
-    Resumido o Detallado. Abrir turno y Cierre del día no viven aquí.
-    Con el turno abierto, el ticket y su impresión piden «Ver corte del turno
-    abierto» (data.can.preview; hoy Dueño y Supervisor): el Cajero los ve al cerrar.
-    El conteo de caja va por forma de pago (opcional). Cerrar confirma con la
-    diferencia en grande (o «sin contar») y, abajo, lo contado de cada forma y
-    lo cobrado. Al cerrar, la ventana sigue abierta: el ticket
-    pasa a Cerrado y «Cerrar turno» se apaga. El aviso de cerrado pregunta qué
-    sigue: «Aperturar turno» o «Cerrar el día» (closeNext). */
+    izquierda sucursal, fecha, turno y los botones Cerrar e Imprimir; a la
+    derecha el ticket «Cierre x turno» de alpha en Resumido o Detallado. Abrir
+    turno y Cierre del día no viven aquí.
+    El ticket y su impresión piden «Ver e imprimir el corte de turno»
+    (data.can.print_cut; hoy Dueño y Supervisor): el Cajero no los ve. Con el
+    turno abierto, además «Ver corte del turno abierto» (data.can.preview).
+    «Cerrar turno» abre la «Declaración de caja» de Soft (declare): una lista
+    compacta con lo que hay de cada forma de pago, Efectivo primero, a ciegas y
+    opcional. Desde la franja (F3) sale directo, con el módulo detrás. «Cerrar
+    turno» de la declaración cierra; el aviso trae el faltante o sobrante de
+    cada forma (closeNext). La ventana del módulo sigue
+    abierta: el ticket pasa a Cerrado, «Cerrar turno» se apaga y arriba de él
+    salen «Aperturar turno» y «Cerrar el día» (deskNextButtons).
+    «Corregir turno» (Dueño y Supervisor, data.can.fix_count; el botón vive en
+    el visor de Tickets/Cierre, cortes.js): la misma ventana de la declaración
+    en modo corrección (declare con fix) con una columna más, lo Esperado, y
+    debajo Cuadra, Sobra o Falta. Como Soft: sobrescribe lo declarado, sin
+    motivo, sin reabrir y también con el día cerrado. Lo que cambió queda en
+    «Reaperturas y recálculos» del corte. */
 
 /*  Estilos del ticket «Cierre x turno» de alpha (alpha/pedidos › shift-ticket.js).
     Una sola fuente: la vista previa los pone en <head> (shiftCss) y la
@@ -93,15 +102,19 @@ class OrderTurn extends Templates {
         this.loading      = false;
         this.saving       = false;
         this.token        = '';
+        this.decl         = null;
+        this.declareKeys  = (e) => this.declareShortcut(e);
     }
 
     // -- Entrada --
 
     // opts.afterOpen: lo que sigue cuando el turno queda abierto (p. ej. volver al cobro).
+    // opts.declare: «Cerrar turno» de la franja (F3): el módulo abre con la declaración encima.
     async open(id, opts = {}) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
-        this.afterOpen = (opts && opts.afterOpen) || null;
+        this.afterOpen   = (opts && opts.afterOpen) || null;
+        this.deskDeclare = !!(opts && opts.declare);
 
         const data = await this.fetchTurn(id);
         if (!data) return;
@@ -469,7 +482,6 @@ class OrderTurn extends Templates {
         this.deskCan     = data.can;
         this.deskReq     = 0;
         this.deskView    = 'summary';
-        this.deskCountId = null;
         this.deskClosed  = false;
         this.token       = ordToken();
 
@@ -489,21 +501,7 @@ class OrderTurn extends Templates {
             .on('click', 'button.ord-desk-go', (e) => this.deskGo(String($(e.currentTarget).attr('data-date'))))
             .on('click', 'button[data-desk]', (e) => this.deskAction(String($(e.currentTarget).attr('data-desk'))))
             .on('click', 'button.ord-seg', (e) => this.deskMode(String($(e.currentTarget).attr('data-mode'))))
-            .on('click', '.cs-modal-x, .cs-modal-cancel, .cs-modal-bg', () => this.deskExit())
-            .on('input', 'input.ord-count-input', (e) => this.paintCount($(e.currentTarget).closest('.ord-count')))
-            .on('keydown', 'input.ord-count-input', (e) => {
-                if (e.key !== 'Enter') return;
-
-                e.preventDefault();
-
-                // Enter pasa a la siguiente forma de pago; en la última, cierra.
-                const inputs = $('#td_count input.ord-count-input');
-                const next   = inputs.eq(inputs.index(e.currentTarget) + 1);
-
-                if (next.length) return next.trigger('focus');
-
-                this.deskAction('close');
-            });
+            .on('click', '.cs-modal-x, .cs-modal-cancel, .cs-modal-bg', () => this.deskExit());
 
         // Esc lo atiende csModal primero (quita la ventana): si ya no está, se sale igual que con «Volver».
         $(document).off('keydown.ordDesk').on('keydown.ordDesk', (e) => {
@@ -517,7 +515,12 @@ class OrderTurn extends Templates {
         this.deskPaint(data);
         this.deskList(t.id);
 
-        $('#td_count input.ord-count-input').first().trigger('focus');
+        // Desde la franja (F3): directo a declarar. Esc regresa a este módulo.
+        const declare = this.deskDeclare;
+
+        this.deskDeclare = false;
+
+        if (declare && !t.closed && data.can && data.can.close) this.deskAction('close');
     }
 
     deskBody(data) {
@@ -537,8 +540,13 @@ class OrderTurn extends Templates {
                         <label for="td_turn">Turno</label>
                         <select id="td_turn" class="ord-desk-select"></select>
                     </div>
-                    <div id="td_count"></div>
+                    <div id="td_warn"></div>
                     <div class="ord-desk-btns">
+                        <div id="td_next" class="ord-desk-next" hidden>
+                            <p>¿Qué sigue?</p>
+                            <button type="button" class="ord-desk-btn is-open" data-desk="open"><i data-lucide="clock" class="w-4 h-4"></i>Aperturar turno</button>
+                            <button type="button" class="ord-desk-btn is-day" data-desk="day"><i data-lucide="calendar-check" class="w-4 h-4"></i>Cerrar el día</button>
+                        </div>
                         ${button('close', 'lock', 'Cerrar turno')}
                         ${button('print', 'printer', 'Imprimir')}
                     </div>
@@ -669,7 +677,7 @@ class OrderTurn extends Templates {
         this.deskPaint(data);
     }
 
-    // El ticket del turno elegido, el efectivo contado (solo si se puede cerrar) y los botones.
+    // El ticket del turno elegido, el aviso de un turno de otro día (solo si se puede cerrar) y los botones.
     deskPaint(data) {
         const t = data ? data.turn : null;
 
@@ -679,88 +687,49 @@ class OrderTurn extends Templates {
 
         this.deskPaper();
 
-        // El campo se pinta una vez por turno: repintar el ticket (modo, recarga) no borra lo escrito.
-        const count = t && !t.closed && data.can.close ? t.id : 0;
-
-        if (count !== this.deskCountId) {
-            $('#td_count').html(count ? this.deskCount(t) : '');
-            this.deskCountId = count;
-        } else if (count) {
-            // Lo esperado de cada forma pudo cambiar (un cobro mientras tanto): se repinta sin borrar lo escrito.
-            (t.counts || []).forEach((m) => {
-                const box = $(`#td_count .ord-count[data-method="${m.id}"]`).attr('data-expected', m.expected);
-
-                box.find('.ord-count-exp b').text(money(m.expected));
-                this.paintCount(box);
-            });
-        }
+        $('#td_warn').html(t && !t.closed && t.old && data.can.close
+            ? '<p class="ord-desk-warn">Turno de otro día: ciérralo para seguir capturando y cobrando.</p>'
+            : '');
 
         this.deskButtons();
 
         if (window.lucide) lucide.createIcons();
     }
 
-    // Turno abierto sin «Ver corte del turno abierto» (el Cajero): el corte sale al cerrar.
-    deskHidden() {
+    /*  '' = el corte se ve. Sin «Ver e imprimir el corte de turno» (print_cut; el
+        Cajero) no se ve ni se imprime nunca; con ella pero sin «Ver corte del
+        turno abierto» (preview), sale al cerrar. */
+    deskHideWhy() {
         const data = this.deskData;
         const t    = data ? data.turn : null;
+        const can  = (data && data.can) || {};
 
-        return Boolean(t && !t.closed && !(data.can && data.can.preview));
+        if (!t)            return '';
+        if (!can.print_cut) return 'Tu rol no ve ni imprime el corte del turno.';
+        if (!t.closed && !can.preview) return 'La vista previa del corte sale al cerrar el turno.';
+
+        return '';
+    }
+
+    deskHidden() {
+        return this.deskHideWhy() !== '';
     }
 
     deskPaper() {
         const data   = this.deskData;
-        const hidden = this.deskHidden();
+        const why    = this.deskHideWhy();
+        const hidden = why !== '';
 
         $('#modalOrderTurnDesk button.ord-seg').prop('disabled', hidden);
 
         if (hidden) {
-            $('#td_paper').html('<div class="ord-viewer-empty"><i data-lucide="eye-off" class="w-7 h-7"></i><p>La vista previa del corte sale al cerrar el turno.</p></div>');
+            $('#td_paper').html(`<div class="ord-viewer-empty"><i data-lucide="eye-off" class="w-7 h-7"></i><p>${esc(why)}</p></div>`);
             return;
         }
 
         $('#td_paper').html(data && data.turn
             ? `<article class="ord-ticket">${this.cutTicket(data, this.deskView === 'detailed')}</article>`
             : '<div class="ord-viewer-empty"><i data-lucide="clock" class="w-7 h-7"></i><p>No hay turnos para esta fecha.</p></div>');
-    }
-
-    /*  Conteo de caja: una forma de pago dada de alta por renglón (t.counts del
-        ctrl: efectivo con el fondo, sin Monedero). Arriba el nombre y lo esperado;
-        abajo el campo (opcional) y la diferencia en vivo (paintCount). Un turno
-        de otro día lo avisa. */
-    deskCount(t) {
-        const old  = t.old ? '<p class="ord-desk-warn">Turno de otro día: ciérralo para seguir capturando y cobrando.</p>' : '';
-        const rows = (t.counts || []).map((m) => `
-            <div class="ord-count" data-method="${Number(m.id)}" data-expected="${Number(m.expected)}">
-                <div class="ord-count-top"><label for="tc_count_${Number(m.id)}">${esc(m.name)}</label><span class="ord-count-exp">Esperado <b>${money(m.expected)}</b></span></div>
-                <div class="ord-cut-row"><input type="number" id="tc_count_${Number(m.id)}" class="ord-cut-input ord-count-input" min="0" step="0.01" placeholder="Contado" inputmode="decimal" autocomplete="off"><b class="ord-cut-v is-muted">—</b></div>
-            </div>`).join('');
-
-        return `${old}
-            <div class="ord-desk-count">
-                <div class="ord-count-head"><span>Conteo de caja</span><small>Opcional</small></div>
-                ${rows || '<p class="ord-count-none">La sucursal no tiene formas de pago dadas de alta.</p>'}
-            </div>`;
-    }
-
-    // Lo escrito en el conteo: [{ id, name, expected, counted }] con counted = null si se dejó vacío.
-    // bad = el nombre de la primera forma con algo que no es cantidad.
-    deskCounts() {
-        const list = [];
-        let bad    = '';
-
-        $('#td_count .ord-count').each((i, el) => {
-            const box = $(el);
-            const raw = String(box.find('input.ord-count-input').val() || '').trim();
-            const m   = (this.deskData.turn.counts || []).find((x) => Number(x.id) === Number(box.attr('data-method'))) || {};
-            const val = raw === '' ? null : ordAmount(raw);
-
-            if (raw !== '' && val === null && !bad) bad = m.name || 'una forma de pago';
-
-            list.push({ id: Number(box.attr('data-method')), name: m.name || '', expected: Number(box.attr('data-expected')), counted: val, raw: raw });
-        });
-
-        return { list: list, bad: bad };
     }
 
     // Cada botón según el turno elegido y lo que deja el ctrl (can). El motivo de uno apagado va en su title.
@@ -773,14 +742,50 @@ class OrderTurn extends Templates {
             $(`#modalOrderTurnDesk button[data-desk="${kind}"]`).prop('disabled', !on).attr('title', on ? '' : why);
         };
 
-        const hidden = this.deskHidden();
+        const why = this.deskHideWhy();
 
         set('close', Boolean(t && !t.closed && can.close), !t ? 'No hay turno elegido.' : t.closed ? 'Este turno ya se cerró.' : 'Tu rol no puede cerrar turnos.');
-        set('print', Boolean(t) && orders.can('print') && !hidden, !t ? 'No hay turno elegido.' : hidden ? 'El corte se imprime al cerrar el turno.' : 'Tu rol no puede imprimir cortes.');
+        set('print', Boolean(t) && orders.can('print') && !why, !t ? 'No hay turno elegido.' : why || 'Tu rol no puede imprimir cortes.');
+
+        // Sin el permiso, Imprimir ni se muestra (no hay nada que imprimir aquí).
+        $('#modalOrderTurnDesk button[data-desk="print"]').toggle(can.print_cut !== false);
+
+        this.deskNextButtons();
+    }
+
+    /*  Arriba de «Cerrar turno», ya sin turno abierto: Aperturar el siguiente
+        (si hoy se puede abrir: can.open trae el candado del día) y Cerrar el
+        día (la regla de la franja, dayReady). Lo que no aplica no se ve. */
+    deskNextButtons() {
+        const can     = this.deskCan || {};
+        const canOpen = !dataInit.turn && Boolean(can.open);
+        const canDay  = this.dayReady() && typeof orderClosure !== 'undefined' && !!orderClosure;
+
+        $('#modalOrderTurnDesk button[data-desk="open"]').toggle(canOpen);
+        $('#modalOrderTurnDesk button[data-desk="day"]').toggle(canDay);
+        $('#td_next').prop('hidden', !(canOpen || canDay));
+    }
+
+    // Sale del módulo sin pasar por deskExit: lo que seguía (un cobro frenado) va con la opción elegida.
+    deskNext(kind) {
+        const next = this.afterOpen;
+
+        this.afterOpen  = null;
+        this.deskClosed = false;
+
+        $(document).off('keydown.ordDesk');
+
+        if (this.deskModal) this.deskModal.close();
+
+        if (kind === 'open') return this.open(0, { afterOpen: next });
+
+        orderClosure.open(this.blockedDay(), next ? { afterClose: next } : {});
     }
 
     deskAction(kind) {
         const data = this.deskData;
+
+        if (kind === 'open' || kind === 'day') return this.deskNext(kind);
 
         if (!data || !data.turn || $(`#modalOrderTurnDesk button[data-desk="${kind}"]`).prop('disabled')) return;
 
@@ -1062,29 +1067,21 @@ class OrderTurn extends Templates {
             : { text: `Faltan ${money(-diff)}`, tone: 'short', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
     }
 
-    // La diferencia de un renglón del conteo (.ord-count) contra su esperado.
-    paintCount(row) {
-        const counted = ordAmount(row.find('input.ord-count-input').val());
-        const box     = row.find('.ord-cut-v');
+    // Las palabras de Soft para la declaración de caja: Faltante y Sobrante (diffTone dice Faltan y Sobran).
+    declTone(diff) {
+        const tone = this.diffTone(diff);
 
-        if (counted === null) {
-            box.attr('class', 'ord-cut-v is-muted').text('—');
-            return;
-        }
+        if (tone.tone === 'ok') return tone;
 
-        const tone = this.diffTone(ordRound(counted - Number(row.attr('data-expected'))));
-
-        box.attr('class', `ord-cut-v is-${tone.tone}`).text(tone.text);
+        return { ...tone, text: `${tone.tone === 'short' ? 'Faltante' : 'Sobrante'} ${money(Math.abs(diff))}` };
     }
 
     // -- Cerrar --
 
-    /*  El conteo de caja (una forma de pago por renglón) vive en el panel del
-        módulo (desk) y es opcional, como en alpha: una forma vacía queda «sin
-        contar» y el efectivo vacío guarda lo esperado (ctrl › closeTurn). La ventana
-        sigue abierta debajo de la confirmación («Revisar» regresa al campo) y
-        también después de cerrar: el ticket pasa a Cerrado y «Cerrar turno»
-        se apaga. Para salir, «Volver». */
+    /*  «Cerrar turno» abre la «Declaración de caja» (declare). Aceptar cierra con lo
+        declarado: una forma vacía queda «sin declarar» y el efectivo vacío guarda
+        lo esperado (ctrl › closeTurn). Después la ventana del módulo sigue
+        abierta: el ticket pasa a Cerrado y «Cerrar turno» se apaga. Para salir, «Volver». */
     async saveClose(t) {
         if (this.saving) return;
 
@@ -1092,46 +1089,358 @@ class OrderTurn extends Templates {
         // De un turno de otro día ya no se cobran: se descartan al cerrarlo.
         if (await this.busyWarn('el turno', !!t.old)) return;
 
-        const { list, bad } = this.deskCounts();
+        this.declare(t);
+    }
 
-        if (bad) return this.warn(`Lo contado en ${bad} no es una cantidad válida.`);
+    // -- Declaración de caja --
 
-        const counted = list.filter((m) => m.counted !== null);
-        const head    = counted.length
-            ? this.closeDiff(this.diffTone(ordRound(counted.reduce((sum, m) => sum + m.counted - m.expected, 0))))
-            : this.closeBlind();
+    /*  «Ingrese los importes declarados para el cierre de caja» de Soft Restaurant
+        (manual SR 9.5, p. 128) en una sola lista compacta (30/11/2026, propuesta 2
+        de docs/propuesta-cierre-rapido.html): cada forma de pago (t.counts del ctrl,
+        sin Monedero) con su campo, Efectivo primero. Enter pasa a la siguiente; tras
+        la última, el foco va a «Cerrar turno» y otro Enter cierra. El teclado de la
+        derecha escribe en el renglón elegido. A ciegas, como Soft: aquí no se ve lo
+        esperado; el faltante o sobrante sale al cerrar (closeNext). Va dentro del
+        módulo (#modalOrderTurnDesk), encima: Esc la quita sin cerrar el módulo.
+        Renglones en <div>: compact.css pisa los <label> con !important. Campos con
+        inputmode="none": el teclado del equipo escribe y en pantalla táctil no sale
+        el del sistema.
+        opts.fix: «Corregir turno» de un turno cerrado (t.fix_rows; 02/12/2026,
+        propuesta-corregir-turno-soft.html v5): cada renglón trae lo declarado y
+        una columna más, lo Esperado, con Cuadra, Sobra o Falta debajo; al pie, la
+        diferencia del turno. «Guardar» (F2) manda fixCount, sin motivo. Va sobre
+        la página (body). opts.done: lo que sigue al guardar. */
+    declare(t, opts = {}) {
+        const fix  = !!opts.fix;
+        const host = opts.host || (fix ? 'body' : '#modalOrderTurnDesk');
+        const all  = ((fix ? t.fix_rows : t.counts) || []).map((m) => ({
+            id:       Number(m.id),
+            name:     String(m.name || ''),
+            cash:     m.is_cash === true || Number(m.is_cash) === 1,
+            icon:     String(m.icon || ''),
+            color:    String(m.color || ''),
+            expected: Number(m.expected || 0),
+            counted:  fix && m.counted !== null && m.counted !== undefined ? Number(m.counted) : null
+        }));
 
-        // SweetAlert regresa el foco a lo que lo tenía al abrir: así «Revisar» deja el cursor en el conteo.
-        const focus = $('#td_count input.ord-count-input').filter((i, el) => !String(el.value).trim()).first();
+        // Efectivo primero, sin importar el orden del catálogo: es lo que se cuenta a mano.
+        const list = all.filter((m) => m.cash).concat(all.filter((m) => !m.cash));
 
-        (focus.length ? focus : $('#td_count input.ord-count-input').first()).trigger('focus');
+        // token: uno por ventana, para que un doble F2 no guarde dos veces la corrección.
+        this.decl = { t: t, list: list, pick: 0, fix: fix, host: host, done: opts.done || null, token: ordToken() };
 
-        const sure = await alert({
-            icon:     'question',
-            title:    `¿Cerrar el turno ${t.folio}?`,
-            html:     head
-                    + this.closeRows(t, list)
-                    + '<p class="ord-close-note">Después del corte ya no se capturan ni se cobran pedidos en este turno.</p>',
-            btn1Text: 'Sí, cerrar turno',
-            btn2Text: 'Revisar'
+        const rows = list.map((m, i) => `
+            <div class="ord-declare-row" data-i="${i}" style="--pm:${this.declareRgb(m.color)}">
+                <span class="ord-declare-rico"><i data-lucide="${m.icon || this.declareIcon(m)}"></i></span>
+                <span class="ord-declare-name">${esc(m.name)}${m.cash ? '<small>Billetes, monedas y fondo</small>' : ''}</span>
+                <input type="text" data-i="${i}" inputmode="none" autocomplete="off" spellcheck="false" placeholder="Sin declarar" aria-label="${esc(m.name)}" value="${m.counted === null ? '' : this.declareClean(String(m.counted))}">
+                ${fix ? `<span class="ord-declare-exp" data-i="${i}"></span>` : ''}
+            </div>`).join('');
+        const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '.'].map((k) => `<button type="button" class="ord-declare-key" data-key="${k}">${k}</button>`).join('')
+                   + '<button type="button" class="ord-declare-key" data-key="back" aria-label="Borrar"><i data-lucide="delete"></i></button>';
+
+        const title = fix ? `Corregir turno · Turno ${esc(t.folio)}` : `Declaración de caja · Turno ${esc(t.folio)}`;
+        const help  = fix
+            ? `Declaró ${esc(t.closed_by || 'quien cerró')}. Escribe lo correcto; Enter pasa a la siguiente.`
+            : 'Escribe lo que hay de cada forma de pago. Enter pasa a la siguiente.';
+
+        // En la corrección: el título de cada columna arriba y la diferencia del turno al pie.
+        const cols = fix ? '<div class="ord-declare-cols"><span>Forma de pago</span><span>Declarado</span><span>Esperado</span></div>' : '';
+        const gap  = fix ? '<div class="ord-declare-total is-gap"><span>Diferencia</span><b id="td_declare_gap"></b></div>' : '';
+
+        $('#td_declare').remove();
+
+        $(host).append(`
+            <div id="td_declare" class="ord-declare${fix ? ' is-fix' : ''}">
+                <div class="ord-declare-shade"></div>
+                <div class="ord-declare-panel" role="dialog" aria-modal="true" aria-labelledby="td_declare_title">
+                    <div class="ord-declare-head">
+                        <span class="ord-declare-ico"><i data-lucide="${fix ? 'pencil-line' : 'calculator'}"></i></span>
+                        <div><h3 id="td_declare_title">${title}</h3><p>${help}</p></div>
+                    </div>
+                    <div class="ord-declare-body">
+                        <div class="ord-declare-list">
+                            ${cols}
+                            <div class="ord-declare-rows">${rows || '<p class="ord-declare-none">La sucursal no tiene formas de pago dadas de alta.</p>'}</div>
+                            <div class="ord-declare-total"><span>Total declarado</span><b id="td_declare_total">${money(0)}</b></div>
+                            ${gap}
+                        </div>
+                        <div class="ord-declare-pad">${keys}<button type="button" class="ord-declare-next"><i data-lucide="corner-down-left"></i>Siguiente</button></div>
+                    </div>
+                    <div class="ord-declare-foot">
+                        <p id="td_declare_hint"></p>
+                        <div>
+                            <button type="button" class="ord-declare-cancel">Cancelar<kbd class="ord-key">Esc</kbd></button>
+                            <button type="button" class="ord-declare-ok">${fix ? 'Guardar' : 'Cerrar turno'}<kbd class="ord-key">F2</kbd></button>
+                        </div>
+                    </div>
+                </div>
+            </div>`);
+
+        this.declareHint();
+
+        // El teclado y «Siguiente» no se llevan el foco: lo que se toca cae en el renglón elegido.
+        $('#td_declare')
+            .on('mousedown', 'button.ord-declare-key, button.ord-declare-next', (e) => e.preventDefault())
+            .on('click', 'button.ord-declare-key', (e) => this.declareKey(String($(e.currentTarget).attr('data-key'))))
+            .on('click', 'button.ord-declare-next', () => this.declareNext())
+            .on('click', '.ord-declare-row', (e) => {
+                if (!$(e.target).is('input')) this.declarePick(Number($(e.currentTarget).attr('data-i')));
+            })
+            .on('focus', '.ord-declare-row > input', (e) => this.declareMark(Number($(e.currentTarget).attr('data-i'))))
+            .on('input', '.ord-declare-row > input', (e) => this.declareType(e.currentTarget))
+            .on('keydown', '.ord-declare-row > input', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                this.declareNext();
+            })
+            .on('click', 'button.ord-declare-cancel', () => this.declareClose())
+            .on('click', 'button.ord-declare-ok', () => this.declareSave());
+
+        // En captura: Esc, F2 y las flechas no llegan al módulo ni a csModal (que cerraría todo).
+        document.removeEventListener('keydown', this.declareKeys, true);
+        document.addEventListener('keydown', this.declareKeys, true);
+
+        if (window.lucide) lucide.createIcons();
+
+        this.declarePaint();
+
+        if (list.length) return this.declarePick(0);
+
+        $('#td_declare button.ord-declare-ok').trigger('focus');
+    }
+
+    // La línea del pie: la ayuda de siempre o, con bad, lo que falta (en rojo).
+    declareHint(text, bad) {
+        $('#td_declare_hint').text(text || 'Lo vacío queda «sin declarar».').toggleClass('is-bad', !!bad);
+    }
+
+    // El color del catálogo como «R G B» para rgb(var(--pm) / .1); sin color, el gris del catálogo (#64748B).
+    declareRgb(hex) {
+        const h = /^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#64748B';
+
+        return [1, 3, 5].map((p) => parseInt(h.substr(p, 2), 16)).join(' ');
+    }
+
+    // Sin ícono en el catálogo: el de la regla del cobro (pedido-cobro.js › methodIcon).
+    declareIcon(m) {
+        if (m.cash) return 'banknote';
+
+        const name = m.name.toLowerCase();
+
+        if (/tarj|card|cr[eé]d|d[eé]b/.test(name)) return 'credit-card';
+        if (/transf|spei/.test(name))             return 'arrow-left-right';
+
+        return 'wallet';
+    }
+
+    declareShortcut(e) {
+        if (!$('#td_declare').length) return this.declareClose();
+
+        // Con un aviso encima (error al cerrar), las teclas son del aviso.
+        if ($('.swal2-container, [data-ab-backdrop]').length) return;
+
+        // ↑ desde «Cerrar turno» (o «Guardar») regresa al último renglón.
+        const d    = this.decl;
+        const last = d.list.length - 1;
+        const keys = {
+            Escape:    () => this.declareClose(),
+            F2:        () => this.declareSave(),
+            ArrowUp:   () => this.declarePick(this.declareOnOk() ? last : d.pick - 1),
+            ArrowDown: () => this.declarePick(d.pick + 1)
+        };
+
+        if (!keys[e.key]) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        keys[e.key]();
+    }
+
+    declareInputs() {
+        return $('#td_declare .ord-declare-row > input');
+    }
+
+    declareOnOk() {
+        return document.activeElement === $('#td_declare button.ord-declare-ok')[0];
+    }
+
+    // Elige un renglón: el foco va a su campo con lo escrito seleccionado (la primera tecla lo reemplaza).
+    declarePick(i) {
+        const d = this.decl;
+
+        if (!d || !d.list.length) return;
+
+        const input = this.declareInputs().get(Math.max(0, Math.min(d.list.length - 1, i)));
+
+        if (!input) return;
+
+        input.focus();
+        input.select();
+    }
+
+    // El renglón con el foco se marca y «Cerrar turno» deja de estar listo.
+    declareMark(i) {
+        if (!this.decl) return;
+
+        this.decl.pick = i;
+
+        $('#td_declare .ord-declare-row').each((k, el) => $(el).toggleClass('is-active', k === i));
+        $('#td_declare button.ord-declare-ok').removeClass('is-ready');
+    }
+
+    // Enter o «Siguiente»: el renglón que sigue; después del último, «Cerrar turno» o «Guardar» (otro Enter guarda).
+    declareNext() {
+        const d = this.decl;
+
+        if (!d) return;
+
+        if (!this.declareOnOk() && d.pick < d.list.length - 1) return this.declarePick(d.pick + 1);
+
+        this.declareReady();
+    }
+
+    // El foco a «Cerrar turno» / «Guardar», marcado: otro Enter guarda.
+    declareReady() {
+        $('#td_declare .ord-declare-row').removeClass('is-active');
+        $('#td_declare button.ord-declare-ok').addClass('is-ready').trigger('focus');
+    }
+
+    // Un botón del teclado sobre el renglón elegido. Con todo seleccionado (recién elegido), empieza de cero.
+    declareKey(key) {
+        const d     = this.decl;
+        const input = d ? this.declareInputs().get(d.pick) : null;
+
+        if (!input) return;
+
+        const all  = document.activeElement === input && input.value !== '' && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+        const text = all ? '' : input.value;
+
+        input.value = this.declareClean(key === 'back' ? text.slice(0, -1) : text + key);
+
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+
+        this.declarePaint();
+    }
+
+    // Lo tecleado con el teclado del equipo, limpio.
+    declareType(input) {
+        const clean = this.declareClean(input.value);
+
+        if (clean !== input.value) input.value = clean;
+
+        this.declarePaint();
+    }
+
+    // Lo escrito en un renglón. Vacío = sin declarar (null).
+    declareValue(input) {
+        const raw = String((input && input.value) || '').replace(/\.$/, '');
+
+        return raw === '' ? null : ordAmount(raw);
+    }
+
+    // Dos cantidades declaradas son la misma. null = sin declarar.
+    declSame(a, b) {
+        if (a === null || a === undefined) return b === null || b === undefined;
+        if (b === null || b === undefined) return false;
+
+        return Math.abs(Number(a) - Number(b)) < 0.005;
+    }
+
+    // Solo cantidades: dígitos, un punto y 2 decimales, hasta 999,999.99 (el tope de ordAmount).
+    declareClean(raw) {
+        const [whole, ...rest] = String(raw || '').replace(/[^\d.]/g, '').split('.');
+        const int = whole.replace(/^0+(?=\d)/, '').slice(0, 6);
+
+        return rest.length ? `${int || '0'}.${rest.join('').slice(0, 2)}` : int;
+    }
+
+    // El total declarado al pie (en la corrección, también lo Esperado y la diferencia). Al escribir, el aviso rojo del pie (si lo había) regresa a la ayuda.
+    declarePaint() {
+        const inputs = this.declareInputs().toArray();
+        const total  = inputs.reduce((sum, el) => sum + (this.declareValue(el) || 0), 0);
+
+        $('#td_declare_total').text(money(ordRound(total)));
+
+        if (this.decl && this.decl.fix) this.declareGap(inputs);
+
+        if ($('#td_declare_hint').hasClass('is-bad')) this.declareHint();
+    }
+
+    /*  Corregir turno: lo Esperado de cada forma con cómo va lo escrito (Cuadra,
+        Sobra $X, Falta $X o Sin declarar) y, al pie, la diferencia del turno con
+        la regla del cierre: lo vacío no cuenta. */
+    declareGap(inputs) {
+        let gap = 0;
+        let any = false;
+
+        this.decl.list.forEach((m, i) => {
+            const value = this.declareValue(inputs[i]);
+            let tone    = 'none';
+            let note    = 'Sin declarar';
+
+            if (value !== null) {
+                const diff = ordRound(value - m.expected);
+
+                tone = this.diffTone(diff).tone;
+                note = tone === 'ok' ? 'Cuadra' : `${tone === 'over' ? 'Sobra' : 'Falta'} ${money(Math.abs(diff))}`;
+                gap += diff;
+                any  = true;
+            }
+
+            $(`#td_declare .ord-declare-exp[data-i="${i}"]`).attr('class', `ord-declare-exp is-${tone}`).html(`${money(m.expected)}<small>${note}</small>`);
         });
 
-        if (!sure || !sure.isConfirmed) return;
+        const look = any ? this.declTone(ordRound(gap)) : { tone: 'none', text: 'Sin declarar' };
 
+        $('#td_declare_gap').attr('class', `is-${look.tone}`).text(look.text);
+    }
+
+    declareClose() {
+        document.removeEventListener('keydown', this.declareKeys, true);
+        $('#td_declare').remove();
+
+        this.decl = null;
+    }
+
+    // «Cerrar turno» (F2): cierra el turno con lo declarado.
+    async declareSave() {
+        const d = this.decl;
+
+        if (!d || this.saving) return;
+
+        const inputs = this.declareInputs().toArray();
         const counts = {};
+        let changed  = false;
 
-        list.forEach((m) => { counts[m.id] = m.counted === null ? '' : m.counted; });
+        d.list.forEach((m, i) => {
+            const value = this.declareValue(inputs[i]);
 
-        const data = await this.send('#modalOrderTurnDesk', { opc: 'closeTurn', id: t.id, counts: JSON.stringify(counts), token: this.token }, 'No se cerró el turno');
-        if (!data) return;
+            counts[m.id] = value === null ? '' : value;
 
-        // send() vuelve a encender el botón: el turno ya no se cierra ni se cuenta otra vez.
+            if (!this.declSame(m.counted, value)) changed = true;
+        });
+
+        if (d.fix) return this.fixSave(d, counts, changed);
+
+        const ok   = $('#td_declare button.ord-declare-ok').prop('disabled', true);
+        const data = await this.send('#modalOrderTurnDesk', { opc: 'closeTurn', id: d.t.id, counts: JSON.stringify(counts), token: this.token }, 'No se cerró el turno');
+
+        ok.prop('disabled', false);
+
+        if (!data) return this.declarePick(d.pick);
+
+        const t = d.t;
+
+        this.declareClose();
+
+        // send() vuelve a encender el botón: el turno ya no se cierra otra vez.
         $('#modalOrderTurnDesk button[data-desk="close"]').prop('disabled', true).attr('title', 'Este turno ya se cerró.');
-        $('#td_count').empty();
 
-        this.deskCountId = 0;
-        this.deskClosed  = true;
-        this.token       = ordToken();
+        this.deskClosed = true;
+        this.token      = ordToken();
 
         // data.day: el día ya cuenta este turno cerrado y «Cierre del día» se enciende (dayReady).
         this.sync(data.brief, true, data.day);
@@ -1145,63 +1454,111 @@ class OrderTurn extends Templates {
         this.closeNext(t, data);
     }
 
-    /*  Lo que sigue al cerrar: aperturar el turno siguiente o cerrar el día.
-        Aperturar solo si hoy se puede abrir (día sin cerrar y sin uno anterior
-        pendiente); Cerrar el día con la regla de la franja (dayReady). «Ahora no»
-        deja la ventana con el ticket ya cerrado, para revisarlo o imprimirlo. */
-    async closeNext(t, data) {
-        const day     = dataInit.day || {};
-        const canOpen = !day.closed && this.blockedDay() === '';
-        const canDay  = this.dayReady() && typeof orderClosure !== 'undefined' && !!orderClosure;
+    /*  «Guardar» (F2) de Corregir turno: sin cambios avisa en rojo al pie; si no,
+        manda fixCount y guarda sin preguntar, como Soft. Después: d.done repinta
+        donde se abrió (el visor de Cortes) y el aviso dice cómo quedó el turno.
+        send() recibe la ventana misma: no hay botones de otra ventana que apagar. */
+    async fixSave(d, counts, changed) {
+        if (!changed) {
+            this.declareHint('No cambiaste nada: escribe lo correcto en la forma de pago que estaba mal.', true);
+            return this.declarePick(d.pick);
+        }
 
-        const pick = await alert({
+        const ok   = $('#td_declare button.ord-declare-ok').prop('disabled', true);
+        const data = await this.send('#td_declare', { opc: 'fixCount', id: d.t.id, counts: JSON.stringify(counts), token: d.token }, 'No se guardó la corrección');
+
+        ok.prop('disabled', false);
+
+        if (!data) return this.declarePick(d.pick);
+
+        this.declareClose();
+
+        if (d.done) d.done(data);
+
+        this.fixNotice(d.t, data);
+    }
+
+    // Las palabras de Soft al guardar («Datos del turno actualizados») y cómo quedó el turno.
+    fixNotice(t, data) {
+        const gap = data.counted ? this.declTone(Number(data.gap)).text : 'Sin declarar';
+
+        return alert({
+            icon:  'success',
+            title: data.message || 'Datos del turno actualizados',
+            html:  `Turno ${esc(t.folio)} queda: <b>${esc(gap)}</b>`,
+            timer: 2600
+        });
+    }
+
+    // -- Cerrado --
+
+    /*  El aviso de cerrado: la diferencia en grande y el faltante o sobrante de cada
+        forma declarada (data.counts del ctrl, con lo esperado al cerrar). Lo que
+        sigue (Aperturar turno, Cerrar el día) ya no va aquí: queda en el módulo,
+        arriba de «Cerrar turno» (deskNextButtons). */
+    closeNext(t, data) {
+        const answer = alert({
             icon:     'success',
             title:    `Turno ${t.folio} cerrado`,
-            html:     (data.counted ? this.closeDiff(this.diffTone(Number(data.gap))) : this.closeBlind())
-                    + (canOpen || canDay ? '<p class="ord-close-note ord-close-next">¿Qué sigue?</p>' : ''),
-            btn1:     canOpen,
-            btn1Text: 'Aperturar turno',
-            btn3:     canDay,
-            btn3Text: 'Cerrar el día',
-            btn2:     true,
-            btn2Text: canOpen || canDay ? 'Ahora no' : 'Entendido'
+            html:     data.counted ? this.closeDiff(Number(data.gap)) + this.closeRows(data.counts || []) : this.closeBlind(),
+            btn1:     true,
+            btn1Text: 'Entendido'
         });
 
-        if (!pick || !(pick.isConfirmed || pick.isDenied)) return;
+        // Los íconos del aviso (Swal ya pintó la ventana al llamarlo).
+        if (window.lucide) lucide.createIcons();
 
-        // Sale del módulo sin pasar por deskExit: lo que seguía (un cobro frenado) va con la opción elegida.
-        const next = this.afterOpen;
-
-        this.afterOpen  = null;
-        this.deskClosed = false;
-
-        $(document).off('keydown.ordDesk');
-
-        if (this.deskModal) this.deskModal.close();
-
-        if (pick.isConfirmed) return this.open(0, { afterOpen: next });
-
-        orderClosure.open(this.blockedDay(), next ? { afterClose: next } : {});
+        return answer;
     }
 
-    // La diferencia en grande, con el color de diffTone: verde cuadra, ámbar sobra, rojo falta.
-    closeDiff(tone) {
-        return `<div class="ord-close-diff is-${tone.tone}"><span>Diferencia en caja</span><b>${tone.text}</b></div>`;
+    /*  La diferencia dicha en palabras (01/12/2026, en lugar de la franja
+        «Diferencia en caja»): «Sobran $X en caja», «Faltan $X en caja» o «La caja
+        cuadra», y debajo qué quiere decir. Color de diffTone: verde cuadra, ámbar
+        sobra, rojo falta. */
+    closeDiff(gap) {
+        const tone   = this.diffTone(gap);
+        const amount = `<b>${money(Math.abs(gap))}</b>`;
+        const look   = {
+            ok:    ['La caja cuadra', 'Lo declarado es igual a lo esperado.'],
+            over:  [`Sobran ${amount} en caja`, 'Se declaró más de lo esperado.'],
+            short: [`Faltan ${amount} en caja`, 'Se declaró menos de lo esperado.']
+        }[tone.tone];
+
+        return `
+            <div class="ord-close-diff is-${tone.tone}">
+                <p class="ord-close-diff-msg">${look[0]}</p>
+                <p class="ord-close-diff-sub">${look[1]}</p>
+            </div>`;
     }
 
-    // Sin contar no hay diferencia: se dice qué queda guardado.
+    // Sin declarar no hay diferencia: se dice qué queda guardado.
     closeBlind() {
-        return '<div class="ord-close-diff is-blind"><span>Sin contar la caja</span><b>Se guarda lo esperado</b></div>';
+        return `
+            <div class="ord-close-diff is-blind">
+                <p class="ord-close-diff-msg">Caja sin declarar</p>
+                <p class="ord-close-diff-sub">Se guarda lo esperado.</p>
+            </div>`;
     }
 
-    // El conteo, una forma de pago por renglón (contado y su diferencia, o «Sin contar»), y el total cobrado.
-    closeRows(t, list) {
-        const row   = (label, value) => `<div class="ord-close-row"><span>${label}</span><b>${value}</b></div>`;
-        const lines = list.map((m) => row(esc(m.name), m.counted === null
-            ? 'Sin contar'
-            : `${money(m.counted)} · ${this.diffTone(ordRound(m.counted - m.expected)).text}`)).join('');
+    // Un renglón de la tarjeta: la forma a la izquierda; a la derecha el monto y, debajo, su nota (faltante, sobrante o lo de antes).
+    closeRow(label, value, note = '', tone = '') {
+        const sub = note ? `<small${tone ? ` class="is-${tone}"` : ''}>${note}</small>` : '';
 
-        return `<div class="ord-close-rows">${lines}${row('Total cobrado', money(t.collected))}</div>`;
+        return `<div class="ord-close-row"><span>${label}</span><span class="ord-close-amt"><b>${value}</b>${sub}</span></div>`;
+    }
+
+    // Lo declarado, una forma de pago por renglón (con su faltante o sobrante debajo, o «Sin declarar»), y el total declarado.
+    closeRows(list) {
+        const lines = list.map((m) => {
+            if (m.counted === null) return this.closeRow(esc(m.name), '<i>Sin declarar</i>');
+
+            const tone = this.declTone(Number(m.difference));
+
+            return this.closeRow(esc(m.name), money(m.counted), tone.tone === 'ok' ? 'Cuadra' : tone.text, tone.tone);
+        }).join('');
+        const total = list.reduce((sum, m) => sum + (m.counted === null ? 0 : Number(m.counted)), 0);
+
+        return `<div class="ord-close-rows">${lines}<div class="ord-close-row is-total"><span>Total declarado</span><span class="ord-close-amt"><b>${money(ordRound(total))}</b></span></div></div>`;
     }
 
     // -- Reabrir --
@@ -1326,7 +1683,8 @@ class OrderTurn extends Templates {
         const pays = methods.map((m) => row(`${esc(String(m.name || 'Sin método').toUpperCase())}:`, dash(m.amount), 'sh-b')).join('');
 
         // Lo de caja que alpha no tenía. Contado y diferencia, solo con el turno cerrado.
-        // Con conteo por forma de pago (t.counts del corte), cada forma con su diferencia; si no, el efectivo.
+        // Con declaración por forma de pago (t.counts del corte), cada forma con su faltante o
+        // sobrante, en palabras de Soft; si no (turnos de antes), el efectivo contado.
         const counts  = t.closed && (t.counts || []).length ? t.counts : null;
         const counted = t.closed && !counts ? Number(t.counted_cash) : null;
         const cash    = row('EFECTIVO ESPERADO:', money(t.expected_cash), 'sh-b')
@@ -1334,10 +1692,10 @@ class OrderTurn extends Templates {
 
         const countBox = counts ? `
             <hr>
-            <div class="sh-title">CONTEO DE CAJA</div>
+            <div class="sh-title">DECLARACIÓN DE CAJA</div>
             ${counts.map((m) => `
-                ${row(`${esc(String(m.name).toUpperCase())}:`, m.counted === null ? 'SIN CONTAR' : this.diffTone(Number(m.difference)).text, 'sh-b')}
-                <div class="sh-sub">Esperado ${money(m.expected)}${m.counted === null ? '' : ` · Contado ${money(m.counted)}`}</div>`).join('')}` : '';
+                ${row(`${esc(String(m.name).toUpperCase())}:`, m.counted === null ? 'SIN DECLARAR' : this.declTone(Number(m.difference)).text, 'sh-b')}
+                <div class="sh-sub">Esperado ${money(m.expected)}${m.counted === null ? '' : ` · Declarado ${money(m.counted)}`}</div>`).join('')}` : '';
 
         // Conteo por estado de todo lo creado en el turno. Un corte cuya foto cambió no guarda conteos: guion.
         const count = (id) => {

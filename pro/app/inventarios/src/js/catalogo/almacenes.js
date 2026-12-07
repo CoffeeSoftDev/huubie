@@ -33,9 +33,36 @@ class Almacenes extends Templates {
             coffeesoft: true,
             data: [
                 statusFilterField('almacenes'),
-                newButtonField('btnNuevoAlmacen', 'Nuevo almacén', () => this.add())
+                newButtonField('btnNuevoAlmacen', 'Nuevo almacén', () => this.add()),
+                {
+                    opc:      'select',
+                    id:       'inflow_show_warehouse',
+                    lbl:      'Almacén en «Nueva entrada»',
+                    class:    'col-12 col-lg-3',
+                    required: false,
+                    data:     [
+                        { id: '1', valor: 'Mostrarlo' },
+                        { id: '0', valor: 'No mostrarlo (usa el Por defecto)' }
+                    ],
+                    onchange: 'almacenes.saveInflowWarehouse()'
+                }
             ].filter(Boolean)
         });
+
+        // Sin la casilla «editar» se ve la opción, pero no se cambia.
+        $('#alm_inflow_show_warehouse').prop('disabled', !can('editar'));
+    }
+
+    // Opción de la empresa: ¿«Nueva entrada» (Entradas) pide el almacén?
+    async saveInflowWarehouse() {
+        const $sel  = $('#alm_inflow_show_warehouse');
+        const value = $sel.val();
+        const res   = await useFetch({ url: this._link, data: { opc: 'setInflowWarehouse', inflow_show_warehouse: value } });
+
+        notify(res);
+
+        if (res && res.status == 200) this.inflowWarehouse = value;
+        else $sel.val(this.inflowWarehouse || '1');
     }
 
     // Columnas: Almacén, Sucursal, Por defecto, Principal, Mueve inventario, Existencia, Estado.
@@ -49,6 +76,11 @@ class Almacenes extends Templates {
             attr: tableAttr('tbAlmacenes', [3, 4, 5, 6, 7]),
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
+
+                if (data && data.inflow_show_warehouse !== undefined) {
+                    this.inflowWarehouse = String(data.inflow_show_warehouse);
+                    $('#alm_inflow_show_warehouse').val(this.inflowWarehouse);
+                }
             }
         });
     }

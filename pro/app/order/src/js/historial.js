@@ -10,7 +10,18 @@
     Manda el ctrl (ctrl-historial.php): todos ven lo mismo; solo Dueño o
     Supervisor (dataInit.can_all) cobran, cancelan, cambian el cliente y
     descargan. `orders` apunta a esta pantalla porque el turno, el cierre y el
-    cobro llaman orders.can(), orders.paintTurn() y orders.lsOrders(). */
+    cobro llaman orders.can(), orders.paintTurn() y orders.lsOrders().
+
+    Apartados (plan-ventas-saldo.html, F4): Tipo «Apartados» lista los vivos
+    sin entregar de cualquier fecha. Un apartado lo abona y lo entrega quien
+    vende (data.can.pay / can.deliver); la fecha la cambia Dueño o Supervisor
+    (changePickup) y al cancelarlo se elige devolver o retener el anticipo
+    (cancelLayaway). Al liquidarlo, SalePayments pregunta si ya se entrega.
+    Una venta a crédito también la abona quien vende («Registrar abono»).
+
+    Por cobrar (F6): Tipo «Por cobrar» lista las V con saldo de cualquier
+    fecha, la más vieja arriba, con su Antigüedad en lugar de la Hora y los
+    indicadores por tramo (0–7, 8–30, más de 30 días) y vencidas (paintDue). */
 
 let api = 'ctrl/ctrl-historial.php';
 let saleHistory, orders, orderDetail, orderPay, orderTurn, orderClosure;
@@ -25,6 +36,9 @@ $(async () => {
     saleHistory  = new SaleHistory(api, 'root');
     orders       = saleHistory;
 
+    // «Todas las sucursales» de la barra (navbar.offerAll): la elección es solo de Vendido.
+    saleHistory.all = !!(dataInit.all && window.navbar && typeof navbar.offerAll === 'function' && navbar.offerAll('vendido', dataInit.all));
+
     saleHistory.init();
 });
 
@@ -37,15 +51,13 @@ class SaleHistory extends Templates {
     constructor(link, div_modulo) {
         super(link, div_modulo);
         this.PROJECT_NAME = 'SaleHistory';
-        // Los rangos del selector de Tickets/Cierre (cortes.js).
-        this.ranges       = { today: 'Hoy', last7: 'Últimos 7 días', month: 'Mes actual', lastMonth: 'Mes anterior' };
+        // Los rangos del selector de Tickets/Cierre (cortes.js), más «Ayer».
+        this.ranges       = { today: 'Hoy', yesterday: 'Ayer', last7: 'Últimos 7 días', month: 'Mes actual', lastMonth: 'Mes anterior' };
         this.period       = 'day';  // 'day' = Fecha, 'range' = Rango (filterBar › periodBox)
-        this.kinds        = [{ id: 'all', valor: 'Todo' }, { id: 'sale', valor: 'Ventas' }, { id: 'order', valor: 'Pedidos' }];
-        this.request      = 0;
-        this.pageLength   = 15;
-        this.table        = null;   // la DataTable de la lista (Buscar filtra aquí, sin ir al ctrl)
-        this.query        = '';
+        // «Apartados» y «Por cobrar»: sin importar el periodo ni el turno (ctrl › qListSales).
+        this.kinds        = [{ id: 'all', valor: 'Todo' }, { id: 'sale', valor: 'Ventas' }, { id: 'order', valor: 'Pedidos' }, { id: 'layaway', valor: 'Apartados' }, { id: 'due', valor: 'Por cobrar' }];
         this.exporting    = false;
+        this.all          = false;  // «Todas las sucursales»: solo para ver (la de otra se cambia eligiéndola en la barra)
     }
 
     // La Cajera ve lo mismo que el Dueño, pero solo ve.
@@ -58,7 +70,8 @@ class SaleHistory extends Templates {
             ...getDataRangePicker(this.period === 'range' ? 'his_calendar' : 'his_day'),
             turn_id:   $('#his_turn').val() || 0,
             method_id: $('#his_method').val() || 0,
-            kind:      $('#his_kind').val() || 'all'
+            kind:      $('#his_kind').val() || 'all',
+            all:       this.all ? 1 : 0
         };
     }
 
@@ -108,7 +121,7 @@ class SaleHistory extends Templates {
             }
         });
 
-        // "Mostrar N registros" (lo mueve lsOrders) sobre la tabla; la de la descarga va oculta.
+        // La tabla (Buscar y "Mostrar N registros" los pone su DataTable); la de la descarga va oculta.
         this.createLayout({
             parent: `container${this.PROJECT_NAME}`,
             design: false,
@@ -116,7 +129,6 @@ class SaleHistory extends Templates {
                 id:    `list${this.PROJECT_NAME}`,
                 class: 'w-full',
                 container: [
-                    { type: 'div', id: `length${this.PROJECT_NAME}`, class: 'ord-dt-length dataTables_wrapper' },
                     { type: 'div', id: `table${this.PROJECT_NAME}`, class: 'w-full' },
                     { type: 'div', id: `export${this.PROJECT_NAME}`, class: 'hidden' }
                 ]
@@ -124,12 +136,13 @@ class SaleHistory extends Templates {
         });
     }
 
-    /*  Turno, Método de pago, Tipo y Buscar del mismo ancho (col-2); en el
-        celular uno por renglón y en tableta dos. El periodo va en col-4: en
-        col-2 (191 px a 1366) la caja de Fecha | Rango no deja ver la fecha.
-        En «Rango», de 1024 a 1279 px, toma una columna más (order.css). */
+    /*  Periodo, Turno, Método de pago y Tipo con los anchos de Tickets/Cierre
+        (cortes.js › filterBar): uno por renglón en el celular, dos en tableta,
+        tres desde 1024 px y los cuatro desde 1280. Buscar va en el DataTable
+        de la lista (lsOrders), no aquí. En «Rango» el periodo toma una columna
+        más por las dos fechas (order.css). */
     filterBar() {
-        const col = 'col-12 col-sm-6 col-lg-2';
+        const col = 'col-12 col-sm-6 col-lg-4 col-xl-3';
 
         this.createfilterBar({
             parent:     `filterBar${this.PROJECT_NAME}`,
@@ -142,7 +155,7 @@ class SaleHistory extends Templates {
                     id:       'hisPeriodWrap',
                     lbl:      'Periodo',
                     required: false,
-                    class:    'col-12 col-lg-3'
+                    class:    col
                 },
                 {
                     opc:      'select',
@@ -170,15 +183,6 @@ class SaleHistory extends Templates {
                     class:    col,
                     data:     this.kinds,
                     onchange: 'saleHistory.lsOrders()'
-                },
-                {
-                    opc:         'input',
-                    id:          'search',
-                    lbl:         'Buscar',
-                    required:    false,
-                    placeholder: 'Folio o cliente',
-                    class:       col,
-                    onkeyup:     'saleHistory.search()'
                 }
             ]
         });
@@ -306,13 +310,15 @@ class SaleHistory extends Templates {
         this.paintTurn();
     }
 
-    // Empresa · sucursal, como en Pedidos: la sucursal en negritas y con el color de la marca (order.css › .ord-head-branch).
+    // Empresa · sucursal (o «Todas las sucursales»), como en Pedidos: en negritas y con el color de la marca (order.css › .ord-head-branch).
     subtitle(scope) {
-        if (!scope.company && !scope.branch) return 'Ventas y pedidos cobrados de la sucursal';
+        const branch = this.all ? 'Todas las sucursales' : scope.branch;
+
+        if (!scope.company && !branch) return 'Ventas y pedidos cobrados de la sucursal';
 
         return [
             scope.company ? esc(scope.company) : '',
-            scope.branch ? `<b class="ord-head-branch">${esc(scope.branch)}</b>` : ''
+            branch ? `<b class="ord-head-branch">${esc(branch)}</b>` : ''
         ].filter(Boolean).join(' · ');
     }
 
@@ -413,6 +419,9 @@ class SaleHistory extends Templates {
             return;
         }
 
+        if (this.filters.kind === 'layaway') return this.paintLayaways(s.layaway || {});
+        if (this.filters.kind === 'due')     return this.paintDue(s.due || {});
+
         const count = Number(s.count || 0);
 
         this.kpisRow({
@@ -432,17 +441,73 @@ class SaleHistory extends Templates {
         });
     }
 
-    // Buscar: filtra la lista que ya llegó (DataTables), sin volver al ctrl.
-    search() {
-        this.query = String($('#his_search').val() || '').trim();
+    // Tipo «Apartados»: cuántos, lo que resta por cobrar, los listos para entregar y los vencidos.
+    paintLayaways(l) {
+        const expired = Number(l.expired || 0);
 
-        if (this.table) this.table.search(this.query).draw();
+        this.kpisRow({
+            parent:      `kpis${this.PROJECT_NAME}`,
+            id:          `kpiRow${this.PROJECT_NAME}`,
+            cols:        4,
+            cardClass:   'his-kpi bg-white rounded-lg border border-gray-200 px-3 py-3',
+            activeClass: '',
+            valueClass:  'text-xl font-bold text-left',
+            json: [
+                { id: 'kpiLayaway', label: 'Apartados',           value: String(Number(l.count || 0)), icon: 'package',       tone: 'info' },
+                { id: 'kpiRest',    label: 'Por cobrar',          value: money(l.rest || 0),           icon: 'hourglass',     tone: 'default' },
+                { id: 'kpiReady',   label: 'Listos para entregar', value: String(Number(l.ready || 0)), icon: 'package-check', tone: 'success' },
+                { id: 'kpiExpired', label: 'Vencidos',            value: String(expired),              icon: 'calendar-x',    tone: expired > 0 ? 'danger' : 'default' }
+            ]
+        });
     }
 
-    // Los renglones que coinciden con Buscar (la descarga lleva lo mismo que se ve).
+    /*  Tipo «Por cobrar»: todo lo que deben las ventas y, por antigüedad, cuánto
+        hay en cada tramo (debajo, cuántas ventas). Vencidas = apartado que pasó
+        su fecha para recoger o cuenta pendiente que pasó su fecha de pago. */
+    paintDue(d) {
+        const tramo   = (key) => d[key] || { count: 0, rest: 0 };
+        const overdue = Number(d.overdue || 0);
+        const ventas  = (n) => `${Number(n || 0)} ${Number(n) === 1 ? 'venta' : 'ventas'}`;
+        const json    = [
+            { id: 'kpiDue',     label: 'Por cobrar',     value: money(d.rest || 0),         icon: 'hand-coins',  tone: 'default', sub: ventas(d.count) },
+            { id: 'kpiDue7',    label: '0 a 7 días',     value: money(tramo('d7').rest),    icon: 'clock',       tone: 'success', sub: ventas(tramo('d7').count) },
+            { id: 'kpiDue30',   label: '8 a 30 días',    value: money(tramo('d30').rest),   icon: 'hourglass',   tone: 'warning', sub: ventas(tramo('d30').count) },
+            { id: 'kpiDueOld',  label: 'Más de 30 días', value: money(tramo('old').rest),   icon: 'alarm-clock', tone: Number(tramo('old').count) > 0 ? 'danger' : 'default', sub: ventas(tramo('old').count) },
+            { id: 'kpiOverdue', label: 'Vencidas',       value: money(d.overdue_rest || 0), icon: 'calendar-x',  tone: overdue > 0 ? 'danger' : 'default', sub: ventas(overdue) }
+        ];
+
+        this.kpisRow({
+            parent:      `kpis${this.PROJECT_NAME}`,
+            id:          `kpiRow${this.PROJECT_NAME}`,
+            cols:        5,
+            cardClass:   'his-kpi bg-white rounded-lg border border-gray-200 px-3 py-3',
+            activeClass: '',
+            valueClass:  'text-xl font-bold text-left',
+            json:        json
+        });
+
+        // kpisRow no trae renglón secundario: «N ventas» va debajo del monto.
+        json.forEach((k) => $(`#${k.id}_value`).after(`<p class="his-kpi-sub">${esc(k.sub)}</p>`));
+    }
+
+    /*  En «Apartados» y «Por cobrar» el periodo y el turno no cuentan: se
+        apagan para que no parezca que filtran. */
+    paintKind() {
+        const why = {
+            layaway: 'Apartados muestra todos los que siguen sin entregar, de cualquier fecha.',
+            due:     'Por cobrar muestra todo lo que se debe, de cualquier fecha.'
+        }[this.filters.kind] || '';
+        const off = why !== '';
+
+        $('#hisPeriodWrap').toggleClass('his-off', off).attr('title', why);
+        $('#his_turn').prop('disabled', off).attr('title', why);
+    }
+
+    // Los renglones que coinciden con el Buscar del DataTable (la descarga lleva lo mismo que se ve).
     matches(rows) {
+        const id    = `#tb${this.PROJECT_NAME}`;
         const plain = (text) => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-        const query = plain(this.query);
+        const query = plain($.fn.dataTable.isDataTable(id) ? $(id).DataTable().search().trim() : '');
 
         if (!query) return rows;
 
@@ -502,80 +567,66 @@ class SaleHistory extends Templates {
 
     // -- CRUD --
 
-    async lsOrders() {
-        const request = ++this.request;
+    /*  La lista con createTable: createCoffeeTable3 (coffeesoft) y su DataTable
+        (simple_data_table_filter: trae Buscar y "Mostrar N registros"). Los
+        filtros van en data; createTable junta la barra (idFilterBar). */
+    lsOrders() {
+        this.paintKind();
 
-        $(`#table${this.PROJECT_NAME}`).addClass('opacity-50');
+        $('ul.ct3-dropdown-menu').remove();
 
-        const data = await useFetch({ url: this._link, data: { opc: 'lsSales', ...this.filters } });
+        this.createTable({
+            parent:      `table${this.PROJECT_NAME}`,
+            idFilterBar: `filterBar${this.PROJECT_NAME}`,
+            data:        { opc: 'lsSales', ...this.filters },
+            coffeesoft:  true,
+            conf:        { datatable: true, fn_datatable: 'simple_data_table_filter', pag: 10 },
+            attr: {
+                id:      `tb${this.PROJECT_NAME}`,
+                theme:   'light',
+                striped: true,
+                hover:   true,
+                f_size:  13,
+                // Folio 1 · Creación 2 · Cliente 3 · Total 4 · Hora (Antigüedad en Por cobrar) 5 · Métodos 6 · Estado 7 · Turno 8 · Atendió 9 · acciones 10
+                right:   [4],
+                center:  [1, 2, 5, 7, 8, 10],
+                ...ORD_TABLE,
+                ...this.emptyState()
+            },
+            success: (data) => this.onList(data)
+        });
+    }
 
-        if (request !== this.request) return;
-
+    // createTable llama success antes de pintar la tabla: lo de las filas va después (paintRows).
+    onList(data) {
         const loaded = Boolean(data && data.status == 200);
 
         if (!loaded) alert({ icon: 'error', title: 'No se pudo cargar lo vendido', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
-
-        $('ul.ct3-dropdown-menu').remove();
-        $(`#table${this.PROJECT_NAME}`).removeClass('opacity-50');
-
-        this.table = null;
 
         if (loaded) this.paintTurns(data.turns || []);
 
         this.paintSummary(loaded ? data.summary : null);
 
-        this.createCoffeeTable3({
-            parent:  `table${this.PROJECT_NAME}`,
-            id:      `tb${this.PROJECT_NAME}`,
-            theme:   'light',
-            data:    loaded && data.row ? data : { thead: [], row: [] },
-            striped: true,
-            hover:   true,
-            f_size:  13,
-            right:   [7, 8],
-            center:  [2, 5, 9, 10],
-            ...ORD_TABLE,
-            ...this.emptyState(loaded ? data : null)
+        setTimeout(() => this.paintRows(), 0);
+    }
+
+    // Las canceladas en gris (de todas las páginas) y la cebra en el orden que se ve al buscar o paginar.
+    paintRows() {
+        const id = `#tb${this.PROJECT_NAME}`;
+
+        if (!$.fn.dataTable.isDataTable(id)) return;
+
+        const table = $(id).DataTable();
+        const tbody = $(id).find('tbody')[0];
+
+        $(table.rows().nodes()).find('[data-cancelled]').closest('tr').addClass('ord-row-cancel');
+
+        ordStripe(tbody);
+
+        $(id).off('draw.dt.his').on('draw.dt.his', () => {
+            ordStripe(tbody);
+            $('ul.ct3-dropdown-menu').addClass('hidden');
         });
-
-        $(`#length${this.PROJECT_NAME}`).empty();
-
-        if (!loaded || !data.row || !data.row.length) return;
-
-        $(`#tb${this.PROJECT_NAME} [data-cancelled]`).closest('tr').addClass('ord-row-cancel');
-
-        /*  El ctrl ya ordena (lo más nuevo arriba) y las celdas no traen data-order: sin orden por columna.
-            searching sin caja propia ('f' no va en dom): la busca la da el campo Buscar de la barra. */
-        const table = $(`#tb${this.PROJECT_NAME}`).DataTable({
-            dom:          'l<"ord-dt-scroll"t><"ord-dt-foot"ip>',
-            pageLength:   this.pageLength,
-            lengthMenu:   [10, 15, 25, 50],
-            ordering:     false,
-            searching:    true,
-            lengthChange: true,
-            destroy:      true,
-            autoWidth:    false,
-            language: {
-                lengthMenu:   'Mostrar _MENU_ registros por página',
-                info:         'Mostrando _START_ a _END_ de _TOTAL_ tickets',
-                infoEmpty:    'Sin tickets',
-                infoFiltered: '(de _MAX_)',
-                emptyTable:   'Sin tickets',
-                zeroRecords:  'Ningún ticket coincide con la búsqueda',
-                paginate:     { first: 'Primera', last: 'Última', next: '›', previous: '‹' }
-            },
-            drawCallback: (settings) => {
-                ordStripe(settings.nTBody);
-                $('ul.ct3-dropdown-menu').addClass('hidden');
-                if (window.lucide) lucide.createIcons();
-            }
-        }).on('length.dt', (e, settings, len) => { this.pageLength = len; });
-
-        this.table = table;
-
-        if (this.query) table.search(this.query).draw();
-
-        $(`#length${this.PROJECT_NAME}`).append($(table.table().container()).find('.dataTables_length'));
     }
 
     // -- Complements --
@@ -605,14 +656,17 @@ class SaleHistory extends Templates {
 
         switch (range) {
             case 'today':     return [today.clone(), today.clone()];
+            case 'yesterday': return [today.clone().subtract(1, 'days'), today.clone().subtract(1, 'days')];
             case 'last7':     return [today.clone().subtract(6, 'days'), today.clone()];
             case 'lastMonth': return [today.clone().subtract(1, 'months').startOf('month'), today.clone().subtract(1, 'months').endOf('month')];
             default:          return [today.clone().startOf('month'), today.clone()];
         }
     }
 
-    emptyState(data) {
-        if (!data) return { emptyMessage: 'No se pudo cargar lo vendido', emptyIcon: 'icon-attention' };
+    // Si la carga falla lo avisa onList; aquí solo el mensaje de la lista vacía.
+    emptyState() {
+        if (this.filters.kind === 'layaway') return { emptyMessage: 'No hay apartados sin entregar', emptyIcon: 'icon-box' };
+        if (this.filters.kind === 'due')     return { emptyMessage: 'Nadie debe nada en esta sucursal', emptyIcon: 'icon-ok' };
 
         return { emptyMessage: 'No hay ventas ni cobros con estos filtros', emptyIcon: 'icon-calendar-1' };
     }
@@ -688,9 +742,10 @@ class SaleDetail extends OrderDetail {
     }
 
     // En un pedido solo «Imprimir»: se cobra, entrega o cancela en Pedidos.
-    // En una venta, Enviar ticket, Cambiar cliente y Cancelar venta (saleActions), a la izquierda del pie.
+    // En una venta, Enviar ticket, Cambiar cliente y Cancelar venta (saleActions), a la izquierda del pie;
+    // en un apartado, «Entregar» junto a Cerrar (saleMain).
     actions(data) {
-        if (!this.isOrder) return { main: [], side: this.saleActions(data) };
+        if (!this.isOrder) return { main: this.saleMain(data), side: this.saleActions(data) };
 
         const side = (data.actions || []).includes('print')
             ? ['<button type="button" class="ord-act" onclick="orderDetail.printData(orderDetail.last)"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir</button>']
@@ -758,9 +813,24 @@ class SaleDetail extends OrderDetail {
             <div class="flex flex-wrap items-center gap-1.5 mt-1">
                 <span class="${chip} bg-gray-100 text-gray-600"><i data-lucide="house" class="w-3 h-3"></i>${esc(data.branch)}</span>
                 <span class="${chip} ${tone}">${esc(o.status || 'Sin estado')}</span>
+                ${this.layawayChip(o, chip)}
                 <span class="${chip} bg-gray-100 text-gray-600"><i data-lucide="store" class="w-3 h-3"></i>Mostrador</span>
                 ${turn}
             </div>`;
+    }
+
+    // Apartado vivo: Apartado (violeta), Vencido (rojo) o Listo para entregar (verde), como la lista.
+    layawayChip(o, chip) {
+        if (Number(o.layaway) !== 1) return '';
+
+        const states = {
+            open:    ['bg-violet-50 text-violet-700', 'package', 'Apartado'],
+            expired: ['bg-red-50 text-red-700', 'calendar-x', 'Vencido'],
+            ready:   ['bg-emerald-50 text-emerald-700', 'package-check', 'Listo para entregar']
+        };
+        const [tone, icon, text] = states[o.layaway_state] || states.open;
+
+        return `<span class="${chip} ${tone}"><i data-lucide="${icon}" class="w-3 h-3"></i>${text}</span>`;
     }
 
     // -- Informacion de la venta --
@@ -782,6 +852,15 @@ class SaleDetail extends OrderDetail {
 
         if (o.closure_day) rows.push(this.infoRow('calendar-check', 'Cierre del día', ordDate(o.closure_day)));
 
+        // Apartado: hasta cuándo se guarda (vencido, sigue apartado hasta que el Dueño decida). A crédito: la fecha de pago, si se dio.
+        if (Number(o.layaway) === 1 && o.delivery_date) {
+            const late = o.layaway_state === 'expired' || (o.layaway_state === 'ready' && o.delivery_date < dataInit.today);
+
+            rows.push(this.infoRow('calendar', 'Recoger antes del', ordDate(o.delivery_date), late ? '<span class="text-red-600 font-semibold">Venció</span>' : ''));
+        }
+
+        if (o.due_date) rows.push(this.infoRow('calendar', 'Fecha de pago', ordDate(o.due_date)));
+
         const note = o.note
             ? `<div class="ord-well mt-2 p-[10px] rounded-lg bg-[#fff] border-[1px] border-gray-200 text-[12.5px] text-gray-600">
                    <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">Nota</span>${esc(o.note)}
@@ -794,10 +873,39 @@ class SaleDetail extends OrderDetail {
     /*  Los botones del pie (footActions), con la regla de Pedidos que manda el
         ctrl (saleBundle): Enviar ticket = imprimir; Cambiar cliente = editar
         (update), como «Editar pedido»; Cancelar venta = cancel. */
+    /*  «Entregar» del apartado, junto a Cerrar. Con saldo se ve apagado con su
+        porqué (order.css › .ord-locked): primero se cobra. */
+    saleMain(data) {
+        const o   = data.order;
+        const id  = Number(o.id);
+        const can = data.can || {};
+
+        if (Number(o.layaway) !== 1) return [];
+
+        if (can.deliver) {
+            return [`<button type="button" class="ord-deliver" onclick="orderDetail.deliver(${id}, { fromDetail: true })">
+                         <i data-lucide="package-check" class="w-4 h-4"></i>Entregar
+                     </button>`];
+        }
+
+        if (!can.deliver_reason) return [];
+
+        return [`<span class="ord-locked" title="${esc(can.deliver_reason)}">
+                     <button type="button" class="ord-deliver" disabled><i data-lucide="package-check" class="w-4 h-4"></i>Entregar</button>
+                 </span>`];
+    }
+
     saleActions(data) {
         const id  = Number(data.order.id);
         const can = data.can || {};
         const out = [];
+
+        // Apartado: otra fecha para recoger (Dueño o Supervisor).
+        if (can.pickup) {
+            out.push(`<button type="button" class="ord-act" onclick="orderDetail.changePickup(${id})">
+                          <i data-lucide="calendar" class="w-4 h-4"></i>Cambiar fecha
+                      </button>`);
+        }
 
         // V7: el enlace solo llega con el permiso de imprimir.
         if (data.share && data.share.link) {
@@ -814,7 +922,7 @@ class SaleDetail extends OrderDetail {
 
         if (can.cancel) {
             out.push(`<button type="button" class="ord-sale-cancel" onclick="orderDetail.cancel(${id}, { fromDetail: true })">
-                          <i data-lucide="circle-x" class="w-4 h-4"></i>Cancelar venta
+                          <i data-lucide="circle-x" class="w-4 h-4"></i>${Number(data.order.layaway) === 1 ? 'Cancelar apartado' : 'Cancelar venta'}
                       </button>`);
         }
 
@@ -873,15 +981,16 @@ class SaleDetail extends OrderDetail {
             ? line('Propina', money(tip)) + line('Cobrado', money(due), 'text-base font-bold text-gray-900')
             : '';
 
-        // Vendida a crédito: lo que falta no es un faltante, es la cuenta del cliente.
-        const onCredit = Number(o.on_credit) === 1;
+        // A crédito o pendiente: lo que falta es la cuenta del cliente. Apartado: lo que resta para llevárselo.
+        const owes = Number(o.layaway) === 1 ? line('Resta', money(balance), 'text-base font-bold text-violet-700')
+                   : Number(o.on_credit) === 1 ? line('A crédito', money(balance), 'text-base font-bold text-amber-600')
+                   : Number(o.on_pending) === 1 ? line('Pendiente', money(balance), 'text-base font-bold text-amber-600')
+                   : line('Saldo', money(balance), 'text-base font-bold text-red-600');
 
         const balanceHtml = cancelled
             ? line('Saldo', 'No se cobra', 'font-semibold text-gray-400')
             : balance > 0.005
-                ? (onCredit
-                    ? line('A crédito', money(balance), 'text-base font-bold text-amber-600')
-                    : line('Saldo', money(balance), 'text-base font-bold text-red-600'))
+                ? owes
                 : balance < -0.005
                     ? line('Saldo a favor', money(Math.abs(balance)), 'text-base font-bold text-sky-700')
                     : line('Saldo', '$0.00', 'text-base font-bold text-gray-400');
@@ -905,9 +1014,12 @@ class SaleDetail extends OrderDetail {
                 ${balanceHtml}
             </div>`;
 
+        // Lo que el cliente debe de una venta a crédito se paga con abonos.
+        const owing = Number(o.on_credit) === 1 || Number(o.on_pending) === 1;
+
         const pay = can.pay
             ? `<button type="button" class="ord-pay-open" onclick="orderPay.open(${Number(o.id)}, true)">
-                   <i data-lucide="banknote" class="w-4 h-4"></i>Cobrar
+                   <i data-lucide="${owing ? 'hand-coins' : 'banknote'}" class="w-4 h-4"></i>${owing ? 'Registrar abono' : 'Cobrar'}
                </button>`
             : '';
 
@@ -961,6 +1073,8 @@ class SaleDetail extends OrderDetail {
             return;
         }
 
+        if (Number(o.layaway) === 1) return this.cancelLayaway(data, opts);
+
         const pays   = data.payments || [];
         const sum    = (list) => ordRound(list.reduce((acc, p) => acc + Number(p.amount || 0), 0));
         const live   = pays.filter((p) => p.turn_status !== 'closed');
@@ -969,6 +1083,7 @@ class SaleDetail extends OrderDetail {
         const purse  = sum(live.filter(isPurse));
         const closed = sum(pays.filter((p) => p.turn_status === 'closed'));
         const debt   = Number(o.credit || 0);
+        const owed   = Number(o.pending || 0);
         const folio  = o.folio || o.id;
 
         if (closed > 0.005 && Number(o.customer_id) <= 0) {
@@ -989,6 +1104,7 @@ class SaleDetail extends OrderDetail {
         if (purse > 0.005)  items.push(`<li><b>${money(purse)}</b> pagados con monedero <b>regresan al monedero</b> de ${esc(o.customer)}.</li>`);
         if (closed > 0.005) items.push(`<li><b>${money(closed)}</b> cobrados en turnos cerrados quedan como <b>saldo a favor</b> de ${esc(o.customer)}.</li>`);
         if (debt > 0.005)   items.push(`<li>El adeudo a crédito de <b>${money(debt)}</b> <b>se anula</b>: ${esc(o.customer)} ya no lo debe.</li>`);
+        if (owed > 0.005)   items.push(`<li>La cuenta pendiente de <b>${money(owed)}</b> <b>se anula</b>: ${esc(o.customer)} ya no la debe.</li>`);
         if (!items.length)  items.push('<li>La venta no tiene pagos: solo cambia a cancelada.</li>');
 
         const html = `
@@ -1022,20 +1138,88 @@ class SaleDetail extends OrderDetail {
         $('#sc_reason').trigger('focus');
     }
 
-    async saveCancel(id, values, close, back) {
+    /*  Cancelar un apartado (D7): el Dueño elige en cada caso qué pasa con el
+        anticipo; ninguna opción va marcada. Devolver: lo del turno abierto sale
+        del corte, lo de turnos cerrados sale de la caja de hoy (pide turno
+        abierto) y lo pagado con monedero regresa al monedero. Retener: los pagos
+        siguen en su corte. Lo pagado con dinero nunca pasa al monedero (D3). */
+    cancelLayaway(data, opts = {}) {
+        const o       = data.order;
+        const id      = Number(o.id);
+        const folio   = o.folio || o.id;
+        const pays    = (data.payments || []).filter((p) => Number(p.amount) > 0);
+        const sum     = (list) => ordRound(list.reduce((acc, p) => acc + Number(p.amount || 0), 0));
+        const isPurse = (p) => p.method_code === 'PUNTOS';
+        const paid    = sum(pays);
+        const open    = sum(pays.filter((p) => !isPurse(p) && p.turn_status !== 'closed'));
+        const closed  = sum(pays.filter((p) => !isPurse(p) && p.turn_status === 'closed'));
+        const purse   = sum(pays.filter(isPurse));
+        const back    = opts.fromDetail ? () => this.show(id) : () => {};
+        const who     = o.customer ? esc(o.customer) : 'el cliente';
+
+        const giveBack = [
+            open > 0.005   ? `${money(open)} del turno abierto salen del corte.` : '',
+            closed > 0.005 ? `${money(closed)} de turnos cerrados salen de la caja de hoy (pide turno abierto).` : '',
+            purse > 0.005  ? `${money(purse)} pagados con monedero regresan al monedero.` : ''
+        ].filter(Boolean).join(' ');
+
+        const html = paid > 0.005
+            ? `<div class="his-dep">
+                   <p class="his-dep-title">¿Qué pasa con el anticipo de ${money(paid)}?</p>
+                   <label class="his-dep-opt">
+                       <input type="radio" name="sc_deposit" value="return">
+                       <span><b>Se le devuelve a ${who}</b><small>${giveBack}</small></span>
+                   </label>
+                   <label class="his-dep-opt">
+                       <input type="radio" name="sc_deposit" value="keep">
+                       <span><b>Se queda en la tienda</b><small>Los pagos siguen en su corte. No pasa al monedero.</small></span>
+                   </label>
+               </div>`
+            : '<div class="ord-well p-[12px] rounded-lg bg-gray-50 border-[1px] border-gray-200 text-[12.5px] text-gray-600">El apartado no tiene pagos: solo cambia a cancelado.</div>';
+
+        if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        this.csModal({
+            id:         'modalSaleCancel',
+            title:      'Cancelar apartado',
+            subtitle:   `Venta V${folio} · ${money(o.due)}`,
+            lucideIcon: 'circle-x',
+            width:      'max-w-lg',
+            saveText:   'Cancelar apartado',
+            cancelText: 'Volver',
+            info:       'El almacén no se mueve: lo apartado nunca salió. La cancelación queda en la bitácora con tu nombre.',
+            json: [
+                { id: 'sc_money', tipo: 'html', class: 'w-full', html: html },
+                { id: 'sc_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. El cliente ya no regresó', class: 'w-full' }
+            ],
+            onSave: (values, close) => this.saveCancel(id, values, close, back, { layaway: true, deposit: paid > 0.005 })
+        });
+
+        orderPay.onDismiss('modalSaleCancel', back);
+    }
+
+    // mode.layaway: es un apartado · mode.deposit: tiene anticipo y hay que elegir devolverlo o retenerlo.
+    async saveCancel(id, values, close, back, mode = {}) {
         if (this.busy) return;
 
-        const reason = String(values.sc_reason || '').trim();
+        const reason  = String(values.sc_reason || '').trim();
+        const deposit = mode.deposit ? String($('#modalSaleCancel input[name="sc_deposit"]:checked').val() || '') : '';
+        const noun    = mode.layaway ? 'el apartado' : 'la venta';
+
+        if (mode.deposit && !deposit) {
+            alert({ icon: 'warning', title: 'Falta elegir', text: 'Elige si el anticipo se le devuelve al cliente o se queda en la tienda.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
 
         if (!reason) {
-            alert({ icon: 'warning', title: 'Falta el motivo', text: 'Escribe por qué se cancela la venta.', btn1: true, btn1Text: 'Entendido' });
+            alert({ icon: 'warning', title: 'Falta el motivo', text: `Escribe por qué se cancela ${noun}.`, btn1: true, btn1Text: 'Entendido' });
             return;
         }
 
         this.busy = true;
 
         const button = $('#modalSaleCancel .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: this._link, data: { opc: 'cancelSale', id: id, reason: reason } });
+        const data   = await useFetch({ url: this._link, data: { opc: 'cancelSale', id: id, reason: reason, deposit: deposit } });
 
         this.busy = false;
         button.prop('disabled', false);
@@ -1043,7 +1227,7 @@ class SaleDetail extends OrderDetail {
         if (!data || data.status != 200) {
             alert({
                 icon:     data && data.status && data.status < 500 ? 'warning' : 'error',
-                title:    'No se canceló la venta',
+                title:    (data && data.title) || `No se canceló ${noun}`,
                 text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar.',
                 btn1:     true,
                 btn1Text: 'Entendido'
@@ -1058,7 +1242,133 @@ class SaleDetail extends OrderDetail {
 
         back();
 
-        alert({ icon: 'success', title: 'Venta cancelada', text: data.message, btn1: true, btn1Text: 'Entendido' });
+        alert({ icon: 'success', title: mode.layaway ? 'Apartado cancelado' : 'Venta cancelada', text: data.message, btn1: true, btn1Text: 'Entendido' });
+    }
+
+    // -- Apartado: entregar y cambiar la fecha --
+
+    /*  La ventana de Entregar de Pedidos con lo del apartado. Pide la venta
+        para saber si ya se puede (saldo $0; el ctrl lo vuelve a revisar).
+        deliverNow (OrderDetail) manda deliverOrder a ctrl-historial y repinta la lista. */
+    async deliver(id, opts = {}) {
+        $('ul.ct3-dropdown-menu').addClass('hidden');
+
+        if (this.delivering) return;
+
+        this.kind = 'sale';
+
+        const data = await this.fetchOrder(id);
+        if (!data) return;
+
+        const o          = data.order;
+        const can        = data.can || {};
+        const fromDetail = !!opts.fromDetail;
+        const back       = () => (fromDetail ? this.show(id) : null);
+
+        if (!can.deliver) {
+            alert({ icon: 'info', title: 'Todavía no se entrega', text: can.deliver_reason || 'Esta venta no es un apartado por entregar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        if (fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        this.createCoffeeModalForm({
+            id:          'modalOrderDeliver',
+            title:       'Entregar apartado',
+            iconSvg:     '<i data-lucide="package-check" class="w-5 h-5"></i>',
+            iconBg:      'bg-emerald-600',
+            confirmText: 'Entregar',
+            cancelText:  'Volver',
+            footerNote:  'Al entregarse sale del almacén.',
+            json: [
+                { opc: 'display', id: 'folio', lbl: 'Apartado', icon: '<i data-lucide="receipt" class="w-4 h-4"></i>', value: `V${o.folio || id}` },
+                { opc: 'html', html: `<p class="text-[12px] text-gray-500 mb-0">Marca que ${o.customer ? esc(o.customer) : 'el cliente'} ya se llevó lo apartado.</p>` }
+            ],
+            onConfirm: (values, modal) => { this.saveDeliver(id, modal, back); },
+            onCancel:  back
+        });
+
+        $('#modalOrderDeliver .cf-confirm').trigger('focus');
+    }
+
+    // Otra fecha para recoger (Dueño o Supervisor), de hoy a un año, vencido o no.
+    async changePickup(id) {
+        if (this.busy) return;
+
+        this.kind = 'sale';
+
+        const data = this.last && Number(this.last.order.id) === Number(id) ? this.last : await this.fetchOrder(id);
+        if (!data) return;
+
+        const o     = data.order;
+        const today = dataInit.today || moment().format('YYYY-MM-DD');
+        const back  = () => this.show(id);
+
+        $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        this.csModal({
+            id:         'modalSalePickup',
+            title:      'Cambiar fecha del apartado',
+            subtitle:   `Venta V${o.folio || o.id}${o.customer ? ' · ' + o.customer : ''}`,
+            lucideIcon: 'calendar',
+            width:      'max-w-md',
+            saveText:   'Guardar',
+            cancelText: 'Volver',
+            info:       'El cambio queda en la bitácora.',
+            json: [
+                {
+                    id:       'sp_date',
+                    lbl:      'Recoger antes del',
+                    tipo:     'date',
+                    required: true,
+                    value:    o.delivery_date && o.delivery_date >= today ? o.delivery_date : today,
+                    min:      today,
+                    max:      moment(today, 'YYYY-MM-DD').add(1, 'year').format('YYYY-MM-DD'),
+                    class:    'w-full'
+                }
+            ],
+            onSave: (values, close) => this.savePickup(id, values, close, back)
+        });
+
+        orderPay.onDismiss('modalSalePickup', back);
+    }
+
+    async savePickup(id, values, close, back) {
+        if (this.busy) return;
+
+        const date = String(values.sp_date || '').trim();
+
+        if (!date) {
+            alert({ icon: 'warning', title: 'Falta la fecha', text: 'Elige hasta qué día se aparta.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        this.busy = true;
+
+        const button = $('#modalSalePickup .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: this._link, data: { opc: 'setPickupDate', id: id, pickup_date: date } });
+
+        this.busy = false;
+        button.prop('disabled', false);
+
+        if (!data || data.status != 200) {
+            alert({
+                icon:     data && data.status && data.status < 500 ? 'warning' : 'error',
+                title:    'No se cambió la fecha',
+                text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar.',
+                btn1:     true,
+                btn1Text: 'Entendido'
+            });
+            return;
+        }
+
+        orderPay.closeQuiet('modalSalePickup', close);
+
+        orders.lsOrders();
+
+        back();
+
+        alert({ icon: 'success', title: data.message, timer: 1800 });
     }
 
     // -- Cambiar el cliente --
@@ -1156,9 +1466,34 @@ class SalePayments extends OrderPay {
     }
 
     start(data, fromDetail, opts) {
-        this.tip = Number((data.order && data.order.tip_amount) || 0);
+        const o = data.order || {};
+
+        this.tip        = Number(o.tip_amount || 0);
+        this.layaway    = Number(o.layaway) === 1;
+        this.canDeliver = !!o.can_deliver;
 
         super.start(data, fromDetail, opts);
+    }
+
+    // Un apartado al liquidarse pregunta si ya se entrega; una venta normal ya se entregó.
+    asksDeliver() {
+        return this.layaway && this.canDeliver;
+    }
+
+    // La pregunta de OrderPay con lo del apartado. «Sí» entrega sin otra ventana (deliverNow → deliverOrder).
+    async askDeliver() {
+        const id     = this.o.id;
+        const answer = await alert({
+            icon:     'question',
+            title:    '¿Entregar el apartado?',
+            text:     `El apartado V${this.o.folio || id} quedó liquidado. ¿Ya se lo lleva el cliente? Al entregarse sale del almacén.`,
+            btn1Text: 'Sí, entregar',
+            btn2Text: 'Todavía no'
+        });
+
+        if (answer && answer.isConfirmed) return orderDetail.deliverNow(id, () => this.back());
+
+        this.back();
     }
 
     // -- Textos --
@@ -1173,9 +1508,6 @@ class SalePayments extends OrderPay {
     keyOnSettled() { return false; }
     fillsBalance() { return true; }
     originLabel()  { return 'Origen de la venta'; }
-
-    // Una venta no se entrega: al liquidarla no pregunta.
-    asksDeliver()  { return false; }
 
     // Bajo el Total: la propina que trae (sola, o después del total tachado).
     totalExtra(after) {

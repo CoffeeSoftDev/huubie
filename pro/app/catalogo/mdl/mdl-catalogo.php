@@ -129,6 +129,7 @@ class mdl extends CRUD {
                 c.name,
                 c.description,
                 IFNULL(c.icon, '') AS icon,
+                IFNULL(c.color, '') AS color,
                 IFNULL(c.active, 1) AS active,
                 (SELECT COUNT(*) FROM {$this->pos}subcategory s
                   WHERE s.category_id = c.id
@@ -146,7 +147,7 @@ class mdl extends CRUD {
 
     public function qGetCategory($id, $branchId) {
         return $this->qRow("
-            SELECT id, name, description, IFNULL(icon, '') AS icon, IFNULL(active, 1) AS active
+            SELECT id, name, description, IFNULL(icon, '') AS icon, IFNULL(color, '') AS color, IFNULL(active, 1) AS active
             FROM {$this->pos}category
             WHERE id = ?
                 AND branch_id = ?
@@ -331,6 +332,7 @@ class mdl extends CRUD {
                 IFNULL(p.active, 1) AS active,
                 c.name AS category,
                 IFNULL(c.icon, '') AS category_icon,
+                IFNULL(c.color, '') AS category_color,
                 s.name AS subcategory,
                 EXISTS ({$this->qTwinIn('p')}) AS twin_main,
                 (SELECT COUNT(DISTINCT o.branch_id)
@@ -396,6 +398,7 @@ class mdl extends CRUD {
                 IFNULL(p.active, 1) AS active,
                 c.name AS category,
                 IFNULL(c.icon, '') AS category_icon,
+                IFNULL(c.color, '') AS category_color,
                 s.name AS subcategory
             FROM {$this->pos}product p
             LEFT JOIN {$this->pos}category c    ON c.id = p.category_id
@@ -421,6 +424,7 @@ class mdl extends CRUD {
                 TRIM(c.name)  AS category,
                 c.description AS category_description,
                 c.icon        AS category_icon,
+                c.color       AS category_color,
                 TRIM(s.name)  AS subcategory,
                 s.description AS subcategory_description
             FROM {$this->pos}product p
@@ -876,52 +880,69 @@ class mdl extends CRUD {
         return $this->qUpdateIn('modifier', $array);
     }
 
-    // -- Metodos de pago (por sucursal; company_id NULL = del sistema) --
+    /*  -- Metodos de pago --
+        Base     = company_id de la empresa y branch_id NULL: una sola fila que
+                   ven y cobran todas sus sucursales, con un solo orden.
+        Terminal = branch_id de una sucursal (Mercado Pago, etc.).
+        company_id NULL = del sistema (hoy ninguno).
+        Orden en todo pro (aquí y en qPaymentMethods de order): primero las base
+        y después las terminales, cada grupo por sort. Migración 2026-11-30_metodos-pago-base-empresa. */
+
+    // FROM ... pm + esto: lo que ve la sucursal (el ? es su id). $wholeCompany suma las terminales de las demás sucursales.
+    protected function paymentScope($wholeCompany = false) {
+        $mine = $wholeCompany
+            ? 'pm.company_id = sb.company_id'
+            : '(pm.branch_id = sb.id OR (pm.branch_id IS NULL AND pm.company_id = sb.company_id))';
+
+        return "INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE ({$mine} OR pm.company_id IS NULL)";
+    }
 
     public function qListPaymentMethods($branchId, $active) {
         return $this->qRows("
             SELECT
-                id, name, code, kind, icon, color, commission, sort,
-                is_cash, is_visible, earns_points, company_id, branch_id,
-                IFNULL(active, 1) AS active
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = ?
-            ORDER BY sort, name
+                pm.id, pm.name, pm.code, pm.kind, pm.icon, pm.color, pm.commission, pm.sort,
+                pm.is_cash, pm.is_visible, pm.earns_points, pm.company_id, pm.branch_id,
+                IFNULL(pm.active, 1) AS active
+            FROM {$this->pos}payment_method pm
+            {$this->paymentScope()}
+                AND IFNULL(pm.active, 1) = ?
+            ORDER BY pm.branch_id IS NOT NULL, pm.sort, pm.name, pm.id
         ", [$branchId, $active]);
     }
 
     public function qGetPaymentMethod($id, $branchId) {
         return $this->qRow("
             SELECT
-                id, name, code, kind, icon, color, commission, sort,
-                is_cash, is_visible, earns_points, company_id, branch_id,
-                IFNULL(active, 1) AS active
-            FROM {$this->pos}payment_method
-            WHERE id = ?
-                AND (branch_id = ? OR company_id IS NULL)
+                pm.id, pm.name, pm.code, pm.kind, pm.icon, pm.color, pm.commission, pm.sort,
+                pm.is_cash, pm.is_visible, pm.earns_points, pm.company_id, pm.branch_id,
+                IFNULL(pm.active, 1) AS active
+            FROM {$this->pos}payment_method pm
+            {$this->paymentScope()}
+                AND pm.id = ?
             LIMIT 1
-        ", [$id, $branchId]);
+        ", [$branchId, $id]);
     }
 
-    public function qFindPaymentMethodByName($branchId, $name, $exceptId = 0) {
+    // Una base choca con las terminales de cualquier sucursal ($wholeCompany); una terminal, solo con lo que ve su sucursal.
+    public function qFindPaymentMethodByName($branchId, $name, $exceptId = 0, $wholeCompany = false) {
         return $this->qRow("
-            SELECT id, company_id, IFNULL(active, 1) AS active
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND TRIM(name) = ?
-                AND id <> ?
+            SELECT pm.id, pm.company_id, pm.branch_id, IFNULL(pm.active, 1) AS active
+            FROM {$this->pos}payment_method pm
+            {$this->paymentScope($wholeCompany)}
+                AND TRIM(pm.name) = ?
+                AND pm.id <> ?
             LIMIT 1
         ", [$branchId, $name, $exceptId]);
     }
 
-    public function qFindPaymentMethodByCode($branchId, $code, $exceptId = 0) {
+    public function qFindPaymentMethodByCode($branchId, $code, $exceptId = 0, $wholeCompany = false) {
         return $this->qRow("
-            SELECT id, name, company_id, IFNULL(active, 1) AS active
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND TRIM(code) = ?
-                AND id <> ?
+            SELECT pm.id, pm.name, pm.company_id, pm.branch_id, IFNULL(pm.active, 1) AS active
+            FROM {$this->pos}payment_method pm
+            {$this->paymentScope($wholeCompany)}
+                AND TRIM(pm.code) = ?
+                AND pm.id <> ?
             LIMIT 1
         ", [$branchId, $code, $exceptId]);
     }
@@ -929,13 +950,25 @@ class mdl extends CRUD {
     public function qCountPaymentMethods($branchId) {
         return $this->qCount("
             SELECT COUNT(*)
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
+            FROM {$this->pos}payment_method pm
+            {$this->paymentScope()}
+                AND IFNULL(pm.active, 1) = 1
         ", [$branchId]);
     }
 
-    // Los propios de la sucursal en el orden de la tabla, activos primero (movePaymentMethod).
+    // Las base de la empresa de la sucursal, en el orden de la tabla, activas primero (orderPaymentMethods).
+    public function qBasePaymentMethods($branchId) {
+        return $this->qRows("
+            SELECT pm.id, pm.sort, IFNULL(pm.active, 1) AS active
+            FROM {$this->pos}payment_method pm
+            INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE pm.company_id = sb.company_id
+                AND pm.branch_id IS NULL
+            ORDER BY IFNULL(pm.active, 1) DESC, pm.sort, pm.name, pm.id
+        ", [$branchId]);
+    }
+
+    // Las terminales de la sucursal en el orden de la tabla, activas primero (orderPaymentMethods).
     public function qOwnPaymentMethods($branchId) {
         return $this->qRows("
             SELECT id, sort, IFNULL(active, 1) AS active
@@ -952,6 +985,29 @@ class mdl extends CRUD {
 
     public function qUpdatePaymentMethod($array) {
         return $this->qUpdateIn('payment_method', $array);
+    }
+
+    // -- Reglas de Ventas por sucursal (branch_setting; sin fila = los DEFAULT de la columna) --
+
+    const LAYAWAY_MIN_DEFAULT = 30;
+
+    public function qLayawayMinPercent($branchId) {
+        $row = $this->qRow("
+            SELECT layaway_min_percent
+            FROM {$this->pos}branch_setting
+            WHERE branch_id = ?
+            LIMIT 1
+        ", [$branchId]);
+
+        return $row ? (float) $row['layaway_min_percent'] : (float) self::LAYAWAY_MIN_DEFAULT;
+    }
+
+    public function qSaveLayawayMinPercent($branchId, $percent) {
+        return $this->_CUD("
+            INSERT INTO {$this->pos}branch_setting (branch_id, layaway_min_percent)
+            VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE layaway_min_percent = VALUES(layaway_min_percent), updated_at = NOW()
+        ", [$branchId, $percent]);
     }
 
     // -- Descuentos: motivos de descuento (por empresa; NULL = plantilla) --

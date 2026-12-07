@@ -81,6 +81,16 @@ function posCatalogCSS() {
         + '.pos-cat-add{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;border-radius:999px;background:var(--po-brand-soft);color:var(--po-brand-ink);transition:background-color .15s,color .15s}'
         + '.pos-cat-add svg{width:14px;height:14px}'
         + 'button.pos-cat-card:hover .pos-cat-add{background:var(--po-brand);color:#fff}'
+        // Vista previa (opción preview, solo productos con foto). Con mouse el nombre abre la foto:
+        // al pasar encima se pinta en morado, sin subrayado. En pantalla táctil no hay «encima»:
+        // ahí se deja el dedo sobre la card.
+        + '@media (hover:hover) and (pointer:fine){button.pos-cat-card .pos-cat-name.is-link:hover{color:var(--po-brand-ink)}}'
+        + 'button.pos-cat-card.has-preview{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}'
+        + '.pos-cat-pv{display:flex;flex-direction:column;padding:1.25rem 1.5rem}'
+        + '.pos-cat-pv-img{position:relative;display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:color-mix(in srgb,var(--tone,#9CA3AF) 9%,#fff)}'
+        + 'body.dark-mode .pos-cat-pv-img{background:color-mix(in srgb,var(--tone,#9CA3AF) 16%,var(--dk-card,#1F2A37))}'
+        + '.pos-cat-pv-img svg{width:56px;height:56px;color:var(--tone,#6B7280);opacity:.8}'
+        + '.pos-cat-pv-img img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}'
 
         + '.pos-cat-empty{display:none;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:48px 16px;text-align:center;color:var(--po-muted)}'
         + '.pos-cat-empty.is-on{display:flex}'
@@ -118,6 +128,7 @@ Templates.prototype.posCatalog = function (options) {
         categories: [],
         actions:    [],
         arrows:     false,   // categorías en un carril con flechas (Pedidos); sin él, la fila de siempre
+        preview:    false,   // true: la foto en grande desde el nombre (mouse) o dejando el dedo en la card (táctil)
         search:     { placeholder: 'Buscar producto, SKU o código de barras' },
         empty:      { title: 'Sin productos', text: 'Prueba otra búsqueda o categoría.' },
         blank:      { title: 'Sin catálogo', text: 'Usa una línea libre o un pastel personalizado.' },
@@ -201,6 +212,51 @@ Templates.prototype.posCatalog = function (options) {
         opts.onAdd(item.data);
     };
 
+    /*  Vista previa del producto (opción preview): la foto en grande en un
+        csModal con el nombre de título; el precio va en «Agregar», que hace lo
+        mismo que tocar la card. Sin `addable` (desde una partida del ticket,
+        que ya está en la venta) solo queda «Cerrar». */
+    const preview = (item, addable = true) => {
+        const data  = item.data;
+        const cat   = opts.categories.find((c) => String(c.id) === item.category);
+        const box   = $('<div>', { class: 'pos-cat-pv' });
+        const photo = $('<div>', { class: 'pos-cat-pv-img' }).append(icon(data.icon || 'package'));
+
+        if (data.tone) photo[0].style.setProperty('--tone', data.tone);
+
+        if (data.image) {
+            const img = $('<img>', { alt: data.name, src: data.image });
+
+            img.on('error', () => {
+                if (data.imageFallback && img.attr('src') !== data.imageFallback) return img.attr('src', data.imageFallback);
+                img.remove();
+            });
+
+            photo.append(img);
+        }
+
+        box.append(photo);
+
+        const modal = this.csModal({
+            id:         `${opts.id}Preview`,
+            title:      data.name,
+            subtitle:   cat ? cat.name : '',
+            lucideIcon: data.icon || 'image',
+            width:      'max-w-md',
+            body:       '<div></div>',
+            cancelText: 'Cerrar',
+            saveText:   addable ? `Agregar · ${data.price}` : false,
+            onSave:     (values, close) => {
+                close();
+                add(item);
+            }
+        });
+
+        $(`#${modal.body}`).html(box);
+
+        if (window.lucide) lucide.createIcons({ root: box[0] });
+    };
+
     const pick = () => {
         if (state.text === '') return;
 
@@ -242,8 +298,17 @@ Templates.prototype.posCatalog = function (options) {
             top.append(img);
         }
 
+        // Con preview y foto, el nombre es el enlace a la vista previa (los eventos, en el
+        // forEach de abajo). Sin foto no: la vista previa solo enseñaría el ícono.
+        const name = $('<span>', { class: 'pos-cat-name', text: data.name });
+
+        if (opts.preview && data.image) {
+            el.addClass('has-preview');
+            name.addClass('is-link').attr('title', `${data.name} · ver foto`);
+        }
+
         foot.append($('<b>', { text: data.price }), $('<span>', { class: 'pos-cat-add' }).append(icon('plus')));
-        body.append($('<span>', { class: 'pos-cat-name', text: data.name }), foot);
+        body.append(name, foot);
         el.append(top, body);
 
         return el;
@@ -305,7 +370,60 @@ Templates.prototype.posCatalog = function (options) {
             codes:    [plain(data.sku), plain(data.barcode)].filter(Boolean)
         };
 
-        item.el.on('click', () => add(item));
+        /*  Vista previa: con mouse, clic en el nombre; con el dedo (o pluma), dejarlo
+            medio segundo sobre la card. Un toque normal, el resto de la card y el
+            teclado agregan, como siempre. Si el dedo se mueve (desplazarse por el
+            catálogo) no cuenta como presionar. */
+        let pointer = '';
+        let pressed = false;
+        let timer   = null;
+        let start   = [0, 0];
+
+        const stopPress = () => {
+            clearTimeout(timer);
+            timer = null;
+        };
+
+        if (item.el.hasClass('has-preview')) {
+            item.el.on('pointerdown', (e) => {
+                const ev = e.originalEvent;
+
+                pointer = ev.pointerType;
+                pressed = false;
+
+                if (pointer === 'mouse') return;
+
+                start = [ev.clientX, ev.clientY];
+                timer = setTimeout(() => {
+                    timer   = null;
+                    pressed = true;
+                    preview(item);
+                }, 500);
+            });
+
+            item.el.on('pointermove', (e) => {
+                const ev = e.originalEvent;
+
+                if (timer && (Math.abs(ev.clientX - start[0]) > 10 || Math.abs(ev.clientY - start[1]) > 10)) stopPress();
+            });
+
+            item.el.on('pointerup pointercancel pointerleave', stopPress);
+
+            // Sin el menú del navegador que sale al dejar el dedo sobre la foto.
+            item.el.on('contextmenu', (e) => { if (pointer !== 'mouse') e.preventDefault(); });
+        }
+
+        item.el.on('click', (e) => {
+            // La vista previa ya se abrió con el dedo: soltarlo no agrega.
+            if (pressed) {
+                pressed = false;
+                return;
+            }
+
+            if (pointer === 'mouse' && $(e.target).closest('.pos-cat-name.is-link').length) return preview(item);
+
+            add(item);
+        });
 
         items.push(item);
         grid.append(item.el);
@@ -379,4 +497,16 @@ Templates.prototype.posCatalog = function (options) {
     refresh();
 
     if (window.lucide) lucide.createIcons({ root: root[0] });
+
+    // Para quien pinta el ticket: la vista previa de un producto del catálogo, por su id,
+    // sin «Agregar». Devuelve false si el producto no está en el catálogo.
+    return {
+        preview: (id) => {
+            const item = items.find((it) => String(it.data.id) === String(id));
+
+            if (item) preview(item, false);
+
+            return !!item;
+        }
+    };
 };

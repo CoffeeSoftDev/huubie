@@ -934,7 +934,7 @@ class ctrl extends core {
 
     // -- Avisos --
 
-    // Los tres avisos con su texto vigente y si es el de fabrica.
+    // Los avisos con su texto vigente y si es el de fabrica.
     public function getNotices() {
         $fail = $this->needWa('show') ?: $this->needBranch();
         if ($fail) return $fail;

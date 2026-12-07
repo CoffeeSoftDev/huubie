@@ -114,6 +114,21 @@ class mdl extends CRUD {
         ", [$companyId]);
     }
 
+    // Las sucursales activas a las que entra el usuario: las que tiene con un rol
+    // activo; el Dueño y root, todas. La regla de la barra (auth/mdl/mdl-nav.php).
+    public function qUserBranches($userId, $companyId, $all) {
+        return $this->qRows("
+            SELECT DISTINCT b.id, b.name
+            FROM {$this->bd}branches b
+            LEFT JOIN {$this->bd}users_braches ub ON ub.branch_id = b.id AND ub.user_id = ?
+            LEFT JOIN {$this->bd}roles r ON r.id = ub.role_id AND r.is_active = 1
+            WHERE b.company_id = ?
+                AND b.is_active = 1
+                AND (? = 1 OR r.id IS NOT NULL)
+            ORDER BY b.name ASC
+        ", [$userId, $companyId, $all ? 1 : 0]);
+    }
+
     public function qUserNames(array $ids) {
         if (!$ids) return [];
 
@@ -426,6 +441,23 @@ class mdl extends CRUD {
 
     public function qCreateWarehouse($values, $data) {
         return $this->qInsertInv('warehouse', $values, $data);
+    }
+
+    // -- Ajustes de la empresa (inventory_setting) --
+
+    // ¿«Nueva entrada» pide el almacén? Sin fila (o sin la tabla) = sí.
+    public function qInflowShowWarehouse($companyId) {
+        $row = $this->qRow("SELECT inflow_show_warehouse FROM {$this->inv}inventory_setting WHERE company_id = ? LIMIT 1", [$companyId]);
+
+        return $row === null ? 1 : (int) $row['inflow_show_warehouse'];
+    }
+
+    public function qSaveInflowShowWarehouse($companyId, $value) {
+        return $this->_CUD("
+            INSERT INTO {$this->inv}inventory_setting (company_id, inflow_show_warehouse)
+            VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE inflow_show_warehouse = VALUES(inflow_show_warehouse), updated_at = NOW()
+        ", [$companyId, $value]);
     }
 
     // -- Folios (folio_series): ENT-KAF-0001 --
@@ -837,7 +869,7 @@ class mdl extends CRUD {
 
     public function qInflowLines($inflowId) {
         return $this->qRows("
-            SELECT d.*, p.name, p.sku, p.image, u.code AS unit, IFNULL(u.allows_decimals, 0) AS decimals
+            SELECT d.*, p.name, p.sku, p.image, p.price AS sale_price, u.code AS unit, IFNULL(u.allows_decimals, 0) AS decimals
             FROM {$this->inv}detail_inventory_inflow d
             LEFT JOIN {$this->pos}product p ON p.id = d.product_id
             LEFT JOIN {$this->inv}unit u    ON u.id = p.unit_id

@@ -4,9 +4,11 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-order.php';
 require_once __DIR__ . '/../mdl/mdl-credito.php';
+require_once __DIR__ . '/../mdl/mdl-saldo.php';
 require_once __DIR__ . '/../mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../mdl/mdl-ticket.php';
 require_once __DIR__ . '/../mdl/mdl-promociones.php';
+require_once __DIR__ . '/../mdl/mdl-kiosco.php';
 
 // Opcional: el aviso de «premio listo» por WhatsApp (Lealtad). Sin el archivo, Vender cobra igual y no avisa.
 if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ . '/../mdl/mdl-lealtad-whatsapp.php';
@@ -17,10 +19,15 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
     Reglas que no se ven en el codigo de un vistazo:
       - Una venta nace pagada: sale_type_id 3 (POS) y sale_status_id 3 (Pagado).
         Venta, renglones y pagos se guardan en UNA transaccion; no pasa por Pedidos.
-      - Credito: si el cobro no cubre lo que se debe y llega credit = 1, el resto
-        se carga a la cuenta del cliente (receivable 'cargo') y la venta nace en
-        2 Pendiente; se paga despues con abonos. Exige un cliente con credito
-        autorizado y limite suficiente.
+      - Si el cobro no cubre lo que se debe, llega balance (balanceInput):
+          credit   el resto se carga a la cuenta del cliente (receivable 'cargo',
+                   due_date opcional). Exige la casilla «Vender a crédito»
+                   (core::SELL_CREDIT), el credito del cliente encendido y que
+                   alcance su limite (0 = sin tope).
+          layaway  apartado: anticipo >= minimo de la sucursal (branch_setting),
+                   pickup_date en delivery_date, delivery_status 0, sin cargo y
+                   sin salir del almacen hasta entregarse.
+        Las dos piden cliente y nacen en 2 Pendiente; se pagan con abonos.
       - Monedero: se paga con el metodo de code PUNTOS, que esta oculto, y baja
         customer.wallet. Exige un cliente con saldo suficiente.
       - Credito y monedero se revisan DENTRO de la transaccion, con el cliente
@@ -31,7 +38,8 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
         La linea libre trae su propio nombre y precio.
       - folio = id. En pantalla se muestra «V» + folio.
       - Se entrega en el mostrador: delivery_method 0 (recoge) y delivery_status 1
-        (entregado). Pedidos, Calendario y Dashboard filtran el tipo 1: no la ven.
+        (entregado); el apartado nace en 0. Pedidos, Calendario y Dashboard
+        filtran el tipo 1: no la ven.
       - La propina va aparte del total (tip_amount): los pagos suman total + propina.
         El corte la reparte entre los pagos (qDayMethods).
       - Descuento: uno por venta, con motivo y tope (max_percent sobre el subtotal).
@@ -77,9 +85,11 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
 class ctrl extends core {
 
     use CreditLedger;
+    use SaleBalance;
     use LoyaltyCards;
     use TicketLink;
     use PromoEngine;
+    use KioskOrders;
 
     const SALES        = 'pos-ventas';
     const SALE_TYPE    = 3;
@@ -133,12 +143,7 @@ class ctrl extends core {
                 $id      = (int) $c['id'];
                 $account = isset($accounts[$id]) ? $accounts[$id] : null;
 
-                $customers[] = [
-                    'id'     => $id,
-                    'valor'  => $this->customerLabel($c['name'], $c['phone']),
-                    'wallet' => $account ? $account['wallet'] : 0,
-                    'credit' => $account ? $account['available'] : 0
-                ];
+                $customers[] = ['id' => $id, 'valor' => $this->customerLabel($c['name'], $c['phone'])] + $this->accountView($account);
             }
 
             // El monedero va aparte de los metodos: la pantalla lo ofrece solo si el cliente tiene saldo.
@@ -153,11 +158,12 @@ class ctrl extends core {
                 $key      = mb_strtolower($category, 'UTF-8');
 
                 if (!isset($categories[$key])) {
-                    $categories[$key] = ['id' => (int) $p['category_id'], 'name' => $category, 'icon' => '', 'total' => 0];
+                    $categories[$key] = ['id' => (int) $p['category_id'], 'name' => $category, 'icon' => '', 'color' => '', 'total' => 0];
                 }
 
-                // Ícono elegido en Catálogo › Categorías; '' = la pantalla lo elige por el nombre.
-                if ($categories[$key]['icon'] === '') $categories[$key]['icon'] = $p['category_icon'];
+                // Ícono y color elegidos en Catálogo › Categorías; '' = la pantalla lo elige por el nombre / gris.
+                if ($categories[$key]['icon'] === '')  $categories[$key]['icon']  = $p['category_icon'];
+                if ($categories[$key]['color'] === '') $categories[$key]['color'] = $p['category_color'];
 
                 $categories[$key]['total']++;
 
@@ -190,6 +196,11 @@ class ctrl extends core {
                 'wallet_method' => $purse ? ['id' => (int) $purse['id'], 'name' => $purse['name'], 'code' => $purse['code'], 'is_cash' => 0] : null,
                 'reasons'       => $this->qDiscountReasons($this->companyId()),
                 'can_authorize' => $this->needSales(self::AUTH_DISCOUNT) === null,
+                // Formas de dejar saldo (plan-ventas-saldo.html): el anticipo mínimo y si este rol puede vender a crédito.
+                'balance'       => [
+                    'layaway_min' => $this->qLayawayMinPercent($this->branchId()),
+                    'can_credit'  => $this->needSales(self::SELL_CREDIT) === null
+                ],
                 'promotions'    => $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d')),
                 'clock'         => $this->promoClock(),
                 'turn'          => $this->turnBrief(),
@@ -257,7 +268,7 @@ class ctrl extends core {
 
                 return $this->ok('Cliente agregado.', [
                     'existing' => false,
-                    'customer' => ['id' => $id, 'valor' => $this->customerLabel($name, $phone), 'wallet' => 0, 'credit' => 0]
+                    'customer' => ['id' => $id, 'valor' => $this->customerLabel($name, $phone)] + $this->accountView(null)
                 ]);
             });
         }, 'No se pudo guardar el cliente.');
@@ -295,6 +306,70 @@ class ctrl extends core {
         }, 'No se pudo leer la tarjeta.');
     }
 
+    // -- Ticket del kiosco (K1) --
+
+    /*  Abre el ticket impreso en el kiosco por su folio («K15», «k15» o «15», escrito
+        o leido con el escaner) para cobrarlo aqui. Solo de esta sucursal, de hoy y
+        por cobrar. Devuelve sus renglones; la pantalla los pone en la venta y al
+        cobrar manda kiosk_id (addSale lo marca cobrado). */
+    public function getKioskTicket() {
+        $fail = $this->needSales('create') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->kioskFolio($this->post('folio'));
+        if ($id <= 0) return $this->fail(422, 'Escribe o lee el folio del ticket del kiosco (por ejemplo K15).');
+
+        return $this->attempt(function () use ($id) {
+            $ticket = $this->qKioskTicket($id, $this->branchId());
+
+            $wrong = $this->kioskTicketFail($ticket, $id);
+            if ($wrong) return $wrong;
+
+            $lines = array_map(fn ($l) => [
+                'product_id' => (int) $l['product_id'],
+                'name'       => (string) $l['name'],
+                'price'      => round((float) $l['price'], 2),
+                'quantity'   => (int) $l['quantity']
+            ], $this->qKioskTicketLines($id));
+
+            return [
+                'status' => 200,
+                'ticket' => [
+                    'id'          => $id,
+                    'folio'       => 'K' . $id,
+                    'call_number' => (int) $ticket['call_number'],
+                    'service'     => (string) $ticket['service'],
+                    'total'       => round((float) $ticket['total'], 2),
+                    'lines'       => $lines
+                ]
+            ];
+        }, 'No se pudo abrir el ticket del kiosco.');
+    }
+
+    // «K15» / «k15» / «15» → 15. Cualquier otra cosa → 0.
+    private function kioskFolio($raw) {
+        $raw = strtoupper((string) preg_replace('/\s+/u', '', (string) $raw));
+
+        return preg_match('/^K?(\d{1,9})$/', $raw, $m) ? (int) $m[1] : 0;
+    }
+
+    // Por qué un ticket del kiosco no se puede cobrar (null = sí se puede).
+    private function kioskTicketFail($ticket, $id) {
+        if (!$ticket) return $this->fail(404, "No hay un ticket K{$id} del kiosco en esta sucursal.");
+
+        if ((string) $ticket['status'] === 'paid') {
+            return $this->fail(409, "El ticket K{$id} ya se cobró" . ($ticket['sale_id'] ? ' en la venta V' . (int) $ticket['sale_id'] : '') . '.');
+        }
+
+        if ((string) $ticket['status'] !== 'open') return $this->fail(409, "El ticket K{$id} se canceló: ya no se cobra.");
+
+        if (substr((string) $ticket['created_at'], 0, 10) !== date('Y-m-d')) {
+            return $this->fail(409, "El ticket K{$id} es del " . date('d/m/Y', strtotime((string) $ticket['created_at'])) . '. Solo se cobran los de hoy: pide al cliente que ordene otra vez.');
+        }
+
+        return null;
+    }
+
     // -- Cobrar la venta --
 
     public function addSale() {
@@ -311,6 +386,14 @@ class ctrl extends core {
         $answer = $this->attempt(function () {
             $in = $this->saleInput();
             if (isset($in['status'])) return $in;
+
+            // Ticket del kiosco que se cobra con esta venta (K1). Se vuelve a revisar ya apartado.
+            $kioskId = (int) $this->post('kiosk_id');
+
+            if ($kioskId > 0) {
+                $wrong = $this->kioskTicketFail($this->qKioskTicket($kioskId, $this->branchId()), $kioskId);
+                if ($wrong) return $wrong;
+            }
 
             $card = $this->cardInput($in);
             if (isset($card['status'])) return $card;
@@ -391,11 +474,16 @@ class ctrl extends core {
 
             $paid   = round($paid, 2);
             $wallet = round($wallet, 2);
-            $credit = $paid + 0.005 < $due ? round($due - $paid, 2) : 0.0;
+            $rest   = $paid + 0.005 < $due ? round($due - $paid, 2) : 0.0;
 
-            if ($credit > 0 && $this->post('credit') !== '1') return $this->fail(422, 'Faltan ' . money($credit) . ' por cobrar.');
-            if ($credit > 0 && !$in['customer_id'])           return $this->fail(422, 'Elige un cliente para vender a crédito.');
-            if ($wallet > 0 && !$in['customer_id'])           return $this->fail(422, 'Elige un cliente para pagar con su monedero.');
+            // Cómo queda lo que no se pagó: crédito o apartado (SaleBalance). Si pagó todo, es una venta normal.
+            $balance = $this->balanceInput($rest, $paid, $due, $in);
+            if (isset($balance['status'])) return $balance;
+
+            $mode   = $balance['mode'];
+            $credit = $mode === 'credit' ? $rest : 0.0;
+
+            if ($wallet > 0 && !$in['customer_id']) return $this->fail(422, 'Elige un cliente para pagar con su monedero.');
 
             // Puntos: solo con cliente, y solo sobre lo pagado con metodos que dan puntos (el monedero nunca da).
             $points = 0.0;
@@ -415,9 +503,9 @@ class ctrl extends core {
 
             $sale = [
                 'in' => $in, 'lines' => $lines, 'subtotal' => $subtotal, 'total' => $total, 'due' => $due,
-                'applied' => $applied, 'rows' => $rows, 'credit' => $credit, 'wallet' => $wallet,
+                'applied' => $applied, 'rows' => $rows, 'credit' => $credit, 'wallet' => $wallet, 'rest' => $rest, 'balance' => $balance,
                 'card' => $card, 'points' => $points, 'stamps' => $stamps, 'reward' => $redeem ? $cardOff : null,
-                'promos' => $promos, 'order_promo' => $orderPromo
+                'promos' => $promos, 'order_promo' => $orderPromo, 'kiosk' => $kioskId
             ];
 
             $done = $this->transaction(function () use ($sale, $change) {
@@ -425,6 +513,12 @@ class ctrl extends core {
 
                 if (!$turn) {
                     return ['status' => 423, 'title' => 'Sin turno abierto', 'message' => 'El turno se cerró mientras cobrabas. Abre uno nuevo e intenta otra vez.'];
+                }
+
+                // Ticket del kiosco apartado: dos cajas no cobran el mismo (nada se ha escrito).
+                if ($sale['kiosk'] > 0) {
+                    $wrong = $this->kioskTicketFail($this->qKioskTicket($sale['kiosk'], $this->branchId(), true), $sale['kiosk']);
+                    if ($wrong) return $wrong;
                 }
 
                 // Promos con límite de usos: apartadas antes que tarjeta y cliente (siempre el mismo orden de bloqueos).
@@ -468,9 +562,9 @@ class ctrl extends core {
                 }
 
                 $id      = $this->saveSale($sale, (int) $turn['id']);
-                $message = $sale['credit'] > 0
-                    ? "Venta V{$id} registrada: " . money($sale['credit']) . ' a crédito.'
-                    : "Venta V{$id} cobrada.";
+                $message = $this->balanceMessage($id, $sale);
+
+                if ($sale['kiosk'] > 0) $this->must($this->qMarkKioskPaid($sale['kiosk'], $id), 'addSale ticket del kiosco');
 
                 // Lo que quedó en la tarjeta (ya con lo de esta venta): para la pantalla y el ticket.
                 $sale['stamps_info'] = $this->stampsInfo($sale);
@@ -480,6 +574,7 @@ class ctrl extends core {
                     'folio'    => (string) $id,
                     'change'   => round($change, 2),
                     'credit'   => $sale['credit'],
+                    'balance'  => $this->balanceBrief($sale),
                     'points'   => $sale['points'],
                     'stamps'   => $sale['stamps_info'],
                     'customer' => $usesAccount || $earns ? ['id' => $sale['in']['customer_id']] + $this->accountOf($sale['in']['customer_id']) : null,
@@ -515,16 +610,21 @@ class ctrl extends core {
         $in      = $sale['in'];
         $applied = $sale['applied'];
         $credit  = $sale['credit'];
+        $mode    = $sale['balance']['mode'];
         $userId  = $this->userId() ?: null;
+
+        // Apartado: no se entrega hasta liquidar; la fecha para recoger va en delivery_date.
+        $layaway = $mode === 'layaway';
 
         $this->must($this->qCreateOrder([
             'values' => [
-                'branch_id', 'customer_id', 'user_id', 'turn_id', 'sale_type_id', 'sale_status_id', 'delivery_method', 'delivery_status',
+                'branch_id', 'customer_id', 'user_id', 'turn_id', 'sale_type_id', 'sale_status_id', 'delivery_method', 'delivery_status', 'delivery_date',
                 'note', 'subtotal', 'discount_amount', 'discount_percent', 'discount_reason_id', 'discount_note', 'discount_user_id',
                 'promotion_id', 'tip_amount', 'total', 'card_id', 'active'
             ],
             'data' => [
-                $this->branchId(), $in['customer_id'], $userId, $turnId, self::SALE_TYPE, $credit > 0 ? self::PENDING : self::PAID, 0, 1,
+                $this->branchId(), $in['customer_id'], $userId, $turnId, self::SALE_TYPE, $sale['rest'] > 0 ? self::PENDING : self::PAID, 0,
+                $layaway ? 0 : 1, $layaway ? $sale['balance']['pickup_date'] : null,
                 $in['note'], $sale['subtotal'],
                 $applied ? $applied['amount'] : 0,
                 $applied ? $applied['percent'] : 0,
@@ -574,7 +674,7 @@ class ctrl extends core {
         $this->savePayments($id, $turnId, $sale['rows']);
 
         if ($sale['wallet'] > 0) $this->moveWallet($in['customer_id'], -$sale['wallet'], 'addSale wallet');
-        if ($credit > 0)         $this->saveCreditCharge($id, $in['customer_id'], $turnId, $credit);
+        if ($credit > 0)         $this->saveCreditCharge($id, $in['customer_id'], $turnId, $credit, $sale['balance']['due_date']);
 
         // Los puntos son dinero: suben el monedero y dejan su fila para poder quitarlos al cancelar.
         if ($sale['points'] > 0) {
@@ -586,8 +686,9 @@ class ctrl extends core {
         if ($sale['reward']) $this->saveStamp($id, 'canje', -(int) $sale['card']['stamp_goal'], $sale['reward']['amount'], $sale);
         if ($sale['stamps'] > 0) $this->saveStamp($id, 'sello', (int) $sale['stamps'], 0, $sale);
 
-        $tip   = $in['tip'] > 0 ? ' + propina ' . money($in['tip']) : '';
-        $title = $credit > 0 ? 'Venta a crédito' : 'Venta cobrada';
+        $tip    = $in['tip'] > 0 ? ' + propina ' . money($in['tip']) : '';
+        $titles = ['credit' => 'Venta a crédito', 'layaway' => 'Apartado'];
+        $title  = isset($titles[$mode]) ? $titles[$mode] : 'Venta cobrada';
 
         $this->log($id, 'event', $title, 'Venta de mostrador — total ' . money($sale['total']) . $tip . ', ' . $this->productsText(count($sale['lines'])) . '.');
 
@@ -600,16 +701,13 @@ class ctrl extends core {
         if ($applied) $this->log($id, 'discount', empty($applied['promotion_id']) ? 'Descuento' : 'Promoción', $applied['text'] . ' Total: ' . money($sale['total']) . '.');
         if ($sale['rows']) $this->log($id, 'payment', 'Venta', $this->paymentsText($sale['rows']));
 
-        if ($credit > 0) {
-            $name = $in['customer'] !== '' ? $in['customer'] : 'el cliente';
-
-            $this->log($id, 'payment', 'A crédito', money($credit) . " a la cuenta de {$name}.");
-        }
+        if ($mode !== '') $this->log($id, 'payment', $mode === 'credit' ? 'A crédito' : $title, $this->balanceLogText($sale));
 
         if ($sale['card']) $this->log($id, 'event', 'Tarjeta', $this->cardText($sale));
 
         // Se entrega en el mostrador: sale del almacén lo que lleva inventario, aunque no haya existencia.
-        $this->invSaleOut($id);
+        // El apartado sale hasta que se entrega (Vendido › Entregar).
+        if (!$layaway) $this->invSaleOut($id);
 
         return $id;
     }
@@ -663,8 +761,9 @@ class ctrl extends core {
             'saved'    => round(array_sum(array_map(fn ($l) => $this->lineCut($l), $sale['lines'])) + ($applied ? $applied['amount'] : 0), 2),
             'tip'      => $sale['in']['tip'],
             'total'    => $sale['total'],
-            'charged'  => round($sale['due'] - $sale['credit'], 2),
+            'charged'  => round($sale['due'] - $sale['rest'], 2),
             'credit'   => $sale['credit'],
+            'balance'  => $this->balanceBrief($sale),
             'payments' => array_map(fn ($r) => [
                 'method'   => $r['method'],
                 'cash'     => $r['cash'],
@@ -1305,20 +1404,119 @@ class ctrl extends core {
 
         if ($sale['credit'] <= 0) return null;
 
-        if (!$brief['enabled']) return $this->fail(422, "{$name} no tiene crédito autorizado.");
+        if (!$brief['enabled']) return $this->fail(422, "{$name} no puede comprar a crédito. Enciéndelo en su ficha de Clientes.");
 
-        if ($sale['credit'] > $brief['available'] + 0.005) {
+        if (!$brief['unlimited'] && $sale['credit'] > $brief['available'] + 0.005) {
             return $this->fail(422, "El crédito disponible de {$name} es " . money($brief['available']) . ' y faltan ' . money($sale['credit']) . '.');
         }
 
         return null;
     }
 
-    // Monedero y credito disponible de un cliente, como los espera la pantalla.
-    private function accountOf($customerId) {
-        $brief = $this->creditBrief($this->qCreditCustomer($customerId), $this->qCreditDebt($customerId));
+    // -- Saldo: credito o apartado (plan-ventas-saldo.html) --
 
-        return ['wallet' => $brief['wallet'], 'credit' => $brief['available']];
+    /*  Como queda lo que no se pago. Llega balance = credit | layaway. Las
+        pantallas de antes mandan credit = 1 sin balance, o pending: es credito.
+        Devuelve {mode, pickup_date, due_date, percent, minimum} o la respuesta
+        de error. mode '' = se pago todo (o no hay saldo que dejar). */
+    private function balanceInput($rest, $paid, $due, array $in) {
+        $mode = $this->post('balance');
+
+        if ($mode === 'pending' || ($mode === '' && $this->post('credit') === '1')) $mode = 'credit';
+
+        $none = ['mode' => '', 'pickup_date' => null, 'due_date' => null, 'percent' => 0.0, 'minimum' => 0.0];
+        $what = ['credit' => 'vender a crédito', 'layaway' => 'apartar'];
+
+        if ($mode !== '' && !isset($what[$mode])) return $this->fail(422, 'La forma de dejar el saldo no es válida.');
+        if ($rest <= 0)                           return $none;
+        if ($mode === '')                         return $this->fail(422, 'Faltan ' . money($rest) . ' por cobrar.');
+        if (!$in['customer_id'])                  return $this->fail(422, "Elige un cliente para {$what[$mode]}.");
+
+        $out   = ['mode' => $mode] + $none;
+        $today = date('Y-m-d');
+
+        if ($mode === 'layaway') {
+            $percent = $this->qLayawayMinPercent($this->branchId());
+            $minimum = $this->layawayMinimum($due, $percent);
+            $pickup  = $this->postDate('pickup_date', null);
+
+            if ($paid + 0.005 < $minimum) {
+                return $this->fail(422, 'El anticipo mínimo es ' . money($minimum) . ' (' . (float) $percent . ' % del total). Faltan ' . money(round($minimum - $paid, 2)) . '.');
+            }
+
+            if ($pickup === null)  return $this->fail(422, 'Elige hasta qué día se aparta.');
+            if ($pickup < $today)  return $this->fail(422, 'La fecha para recoger no puede ser de un día pasado.');
+            if ($pickup > date('Y-m-d', strtotime('+1 year'))) return $this->fail(422, 'Un apartado dura a lo más un año.');
+
+            $out['percent']     = $percent;
+            $out['minimum']     = $minimum;
+            $out['pickup_date'] = $pickup;
+        }
+
+        if ($mode === 'credit') {
+            $fail = $this->needSales(self::SELL_CREDIT);
+            if ($fail) return $fail;
+
+            // La fecha de pago es opcional (D5): vacía = sin fecha.
+            if ($this->post('due_date') !== '') {
+                $date = $this->postDate('due_date', null);
+
+                if ($date === null)  return $this->fail(422, 'La fecha de pago no es válida.');
+                if ($date < $today)  return $this->fail(422, 'La fecha de pago no puede ser de un día pasado.');
+
+                $out['due_date'] = $date;
+            }
+        }
+
+        return $out;
+    }
+
+    // Lo que la pantalla y el ticket necesitan del apartado. null = cobrada o a crédito.
+    private function balanceBrief(array $sale) {
+        $b = $sale['balance'];
+
+        if ($b['mode'] !== 'layaway' || $sale['rest'] <= 0) return null;
+
+        return ['mode' => $b['mode'], 'rest' => $sale['rest'], 'date' => $b['pickup_date']];
+    }
+
+    private function balanceMessage($id, array $sale) {
+        switch ($sale['balance']['mode']) {
+            case 'credit':  return "Venta V{$id} registrada: " . money($sale['credit']) . ' a crédito.';
+            case 'layaway': return "Venta V{$id} apartada: resta " . money($sale['rest']) . '.';
+        }
+
+        return "Venta V{$id} cobrada.";
+    }
+
+    // La línea de la bitácora del apartado o del crédito.
+    private function balanceLogText(array $sale) {
+        $b    = $sale['balance'];
+        $name = $sale['in']['customer'] !== '' ? $sale['in']['customer'] : 'el cliente';
+        $day  = fn ($d) => date('d/m/Y', strtotime($d));
+
+        if ($b['mode'] === 'layaway') {
+            return 'Anticipo ' . money(round($sale['due'] - $sale['rest'], 2)) . ' (mínimo ' . (float) $b['percent'] . ' %). Resta ' . money($sale['rest'])
+                 . '. Recoger antes del ' . $day($b['pickup_date']) . '. Sale del almacén al entregarse.';
+        }
+
+        return money($sale['rest']) . " a la cuenta de {$name}. Lo dejó " . $this->userName() . '.'
+             . ($b['due_date'] ? ' Fecha de pago: ' . $day($b['due_date']) . '.' : '');
+    }
+
+    // Monedero y credito de un cliente, como los espera la pantalla.
+    private function accountOf($customerId) {
+        return $this->accountView($this->creditBrief($this->qCreditCustomer($customerId), $this->qCreditDebt($customerId)));
+    }
+
+    // De creditBrief (null = cliente nuevo): credit_on = puede comprar a crédito, credit_open = sin tope, credit = lo que le queda si tiene tope.
+    private function accountView($brief) {
+        return [
+            'wallet'      => $brief ? $brief['wallet'] : 0,
+            'credit'      => $brief ? $brief['available'] : 0,
+            'credit_on'   => $brief && $brief['enabled'] ? 1 : 0,
+            'credit_open' => $brief && $brief['unlimited'] ? 1 : 0
+        ];
     }
 
     // -- Complements --
@@ -1331,6 +1529,7 @@ class ctrl extends core {
             'show'   => 'ver ventas',
             'create' => 'cobrar ventas',
             self::AUTH_DISCOUNT => 'autorizar descuentos',
+            self::SELL_CREDIT   => 'vender a crédito',
             'print'  => 'imprimir tickets'
         ];
 

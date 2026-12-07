@@ -284,6 +284,8 @@ body.dark-mode #modalOrderPay {
 #modalOrderPay button.pa-save:hover { background: var(--pa-brand-700); }
 #modalOrderPay button.pa-save svg { width: 17px; height: 17px; }
 #modalOrderPay .pa-save-ico { display: flex; }
+/* La tecla que cobra (Ventas: F2) sobre el relleno del botón, como la de .cs-modal-save. */
+#modalOrderPay button.pa-save kbd.ord-key { border-color: rgb(255 255 255 / .35); background: rgb(255 255 255 / .2); color: #FFFFFF; }
 /* Apagado se sigue pudiendo pulsar: el aviso dice qué falta. */
 #modalOrderPay button.pa-save.is-off { opacity: .5; }
 #modalOrderPay button.pa-save:disabled { opacity: .5; cursor: wait; }

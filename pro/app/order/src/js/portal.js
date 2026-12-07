@@ -53,7 +53,7 @@
 
     const S = {
         portal:      null,
-        items:       [],            // lo que ya debe: pedidos con anticipo y ventas a credito
+        items:       [],            // lo que ya debe: pedidos con anticipo, ventas a credito, cuentas pendientes y apartados
         quotes:      [],            // pedidos sin anticipo que todavia se pueden apartar
         debt:        0,
         receipts:    [],

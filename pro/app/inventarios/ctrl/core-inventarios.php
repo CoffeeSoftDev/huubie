@@ -737,6 +737,21 @@ class core extends mdl {
         return [['id' => $this->branchId(), 'valor' => $this->scope()['branch']]];
     }
 
+    // Las sucursales a las que el usuario puede cambiar la barra (las de su rol;
+    // Dueño o root, todas). La de la barra siempre va, aunque llegue por root.
+    protected function allowedBranchOptions() {
+        $all  = !empty($_SESSION['is_root']) || !empty($_SESSION['is_owner']);
+        $list = array_map(function ($b) {
+            return ['id' => (int) $b['id'], 'valor' => $b['name']];
+        }, $this->qUserBranches($this->userId(), $this->companyId(), $all));
+
+        if (!in_array($this->branchId(), array_column($list, 'id'), true)) {
+            array_unshift($list, ['id' => $this->branchId(), 'valor' => $this->scope()['branch']]);
+        }
+
+        return $list;
+    }
+
     protected function warehouseList() {
         return array_map(function ($w) {
             return ['id' => (int) $w['id'], 'valor' => $w['name'], 'branch_id' => (int) $w['branch_id']];
@@ -797,6 +812,8 @@ class core extends mdl {
                 'costo'             => $cost,
                 'price_without_tax' => $cost,
                 'tax'               => 0,
+                // El de venta: es lo que enseña una entrada de Producción en lugar del costo.
+                'precio'            => round((float) $p['price'], 2),
                 'stock'             => round($stock[$id] ?? 0, 4),
                 'descripcion'       => '',
                 'stock_max'         => (float) $p['stock_max'],

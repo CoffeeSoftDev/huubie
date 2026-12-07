@@ -389,7 +389,9 @@ Templates.prototype.posTicketLines = function (options) {
         onUpdate: () => { },
         onEdit:   () => { },
         onDelete: () => { },
-        onDiscount: null
+        onDiscount: null,
+        // Opcional: con foto, tocarla abre la vista previa en vez de editar la partida.
+        onPreview: null
     };
 
     const opts = Object.assign({}, defaults, options);
@@ -497,7 +499,13 @@ Templates.prototype.posTicketLines = function (options) {
         if (quantity >= opts.max) more.prop('disabled', true);
         if (single && !trash)     less.prop('disabled', true);
 
-        thumb.on('click', () => opts.onEdit(index));
+        if (opts.onPreview && line.image) {
+            thumb.attr({ 'aria-label': `Ver foto de ${line.name}`, title: 'Ver foto' });
+            thumb.on('click', () => opts.onPreview(index));
+        } else {
+            thumb.on('click', () => opts.onEdit(index));
+        }
+
         label.on('click', () => opts.onEdit(index));
         edit.on('click', () => opts.onEdit(index));
         remove.on('click', () => opts.onDelete(index));

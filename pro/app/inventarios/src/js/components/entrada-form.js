@@ -137,7 +137,8 @@ class EntradaForm {
                 costoSinImpLbl: 'Costo sin imp.',
                 impuestosLbl: 'Impuestos',
                 costoTotLbl:  'Costo total',
-                emptyTitle:   'Aun no has agregado productos',
+                precioLbl:    'Precio',
+                emptyTitle:  'Aun no has agregado productos',
                 emptyHint:    'Usa el buscador o presiona ↓ para capturar en un renglon',
                 draftPh:      'Escribe el nombre o SKU del producto...',
                 quitarRenglon:'Quitar renglon',
@@ -186,7 +187,8 @@ class EntradaForm {
             onLoadFormatos:   null,
             onSaveFormato:    null,
             onDeleteFormato:  null,
-            onWarehouseChange: null
+            onWarehouseChange: null,
+            onBorrador:       null
         };
 
         const o = options || {};
@@ -210,6 +212,7 @@ class EntradaForm {
         this.voucher      = null;   // comprobante adjunto: { name, dataUrl }
         this.formatoAplicado = null; // id del formato cargado en el lote; null = lote capturado a mano
         this.dragDepth    = 0;      // dragenter/dragleave anidados mientras se arrastra un archivo
+        this.soloPrecio   = false;  // Producción: el renglón enseña el precio, sin costo ni impuestos
 
         this.ensureStyles();
         this.mount();
@@ -292,7 +295,7 @@ class EntradaForm {
                             </select>
                         `)}
                     </div>
-                    <div>
+                    <div id="${o.id}_cellFactura">
                         <label class="${cls.label}">${this.esc(o.labels.factura)}</label>
                         <input id="${o.id}_inpFactura" type="text" maxlength="50" autocomplete="off" placeholder="${this.esc(o.labels.facturaPh)}" class="${cls.input}">
                     </div>
@@ -331,15 +334,40 @@ class EntradaForm {
         if (window.lucide) lucide.createIcons();
     }
 
+    // Producción no lleva factura: sale del horno, no se compra.
+    isProduccion(originId) {
+        const o = this.origenMap[String(originId)];
+        return !!o && String(o.code || '').toUpperCase() === 'PRODUCCION';
+    }
+
+    // Proveedor solo si el tipo lo pide; Folio factura, en todos menos Producción.
+    // La rejilla lleva una columna por celda visible (5 fijas + esas dos).
     syncProveedorVisibility() {
-        const o      = this.opts;
-        const origen = $(`#${o.id}_selOrigen`).val();
-        const show   = this.requiresSupplier(origen);
+        const o       = this.opts;
+        const origen  = $(`#${o.id}_selOrigen`).val();
+        const show    = this.requiresSupplier(origen);
+        const produce = this.isProduccion(origen);
+        const factura = !produce;
+        const cols    = 5 + (show ? 1 : 0) + (factura ? 1 : 0);
+
         $(`#${o.id}_cellProveedor`).toggleClass('hidden', !show);
+        $(`#${o.id}_cellFactura`).toggleClass('hidden', !factura);
+        if (!factura) $(`#${o.id}_inpFactura`).val('');
+
         $(`#${o.id}_configGrid`)
-            .toggleClass('grid-cols-7', show)
-            .toggleClass('grid-cols-6', !show);
+            .removeClass('grid-cols-5 grid-cols-6 grid-cols-7')
+            .addClass(`grid-cols-${cols}`);
         this.syncOrigenIcon();
+        this.syncCostos(produce);
+    }
+
+    // Producción no lleva costo ni impuestos a la vista: solo el precio del producto. El
+    // costo del renglón sigue ahí (el del Catálogo) y es el que se registra.
+    syncCostos(soloPrecio) {
+        $(`#${this.opts.id}_resCostos`).toggleClass('hidden', soloPrecio);
+        if (this.soloPrecio === soloPrecio) return;
+        this.soloPrecio = soloPrecio;
+        this.renderLote();
     }
 
     addSupplierOption(sup) {
@@ -705,7 +733,7 @@ class EntradaForm {
                     <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>${this.esc(o.labels.unidadesLbl)} <strong class="text-gray-800 text-sm" id="${o.id}_qtyUnits">0</strong> uds</span>
                     <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>${this.esc(o.labels.categoriasLbl)} <strong class="text-gray-800 text-sm" id="${o.id}_qtyCats">0</strong></span>
                 </div>
-                <div class="flex items-center gap-5">
+                <div id="${o.id}_resCostos" class="flex items-center gap-5">
                     <div class="flex items-baseline gap-2">
                         <span class="text-[10px] uppercase tracking-wider text-gray-500">${this.esc(o.labels.costoSinImpLbl)}</span>
                         <span class="text-gray-700 font-semibold text-sm leading-none" id="${o.id}_qtyBase">$0.00</span>
@@ -893,36 +921,29 @@ class EntradaForm {
         return Number((prod && prod.stock_max) || 0);
     }
 
-    renderProductRow(p, i) {
+    // Precio de venta: el del catálogo; si el producto ya no está ahí, el que trae el renglón.
+    precioOf(p) {
+        const prod = (this.opts.json || []).find(x => String(x.id) === String(p.id));
+        return Number((prod || p).precio || 0);
+    }
+
+    // Lo que va entre Cantidad y quitar. En Producción, solo el precio (no se captura).
+    renderMontosCells(p, i) {
+        if (this.soloPrecio) {
+            return `
+                <td class="px-5 py-2 align-middle text-right w-28 whitespace-nowrap">
+                    <span class="text-gray-800 font-bold text-xs">${this.fmtMoney(this.precioOf(p))}</span>
+                </td>`;
+        }
+
         const cls         = this.cls;
-        const cant        = Number(p.cantidad || 0);
         const taxNum      = Number(p.tax || 0);
         const costoNum    = Number(p.costo || 0);
         const baseNum     = (p.costoSinTax != null && p.costoSinTax !== '') ? Number(p.costoSinTax) : this.baseFromCost(costoNum, taxNum);
-        const subtotal    = (cant * costoNum).toFixed(2);
+        const subtotal    = (Number(p.cantidad || 0) * costoNum).toFixed(2);
         const subtotalFmt = Number(subtotal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const baseFmt     = baseNum.toFixed(2);
         return `
-            <tr class="group border-b border-gray-100 last:border-b-0 hover:bg-blue-100/60 transition-colors" data-idx="${i}">
-                <td class="px-3 py-2 align-middle w-28">
-                    <span class="block truncate text-[11px] font-mono text-gray-500" title="${this.esc(p.sku)}">${this.esc(p.sku)}</span>
-                </td>
-                <td class="px-3 py-2 align-middle">
-                    <div class="group/prod flex items-center gap-2.5 min-w-0">
-                        ${this.prodThumb(p, 'w-8 h-8', 'w-3.5 h-3.5')}
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center gap-2 min-w-0">
-                                ${this.renderProductName(p)}
-                            </div>
-                            ${(p.categoria || this.unitOf(p)) ? `<p class="text-[10px] text-gray-400 truncate mt-0.5">${[p.categoria, this.unitOf(p)].filter(Boolean).map(x => this.esc(x)).join(' &middot; ')}</p>` : ''}
-                            ${this.equivaleHtml(p)}
-                        </div>
-                    </div>
-                </td>
-                <td class="px-2 py-2 align-middle text-center w-32" data-stock-cell>${this.stockCell(p)}</td>
-                <td class="px-2 py-2 align-middle w-24">
-                    <input type="number" min="0" step="0.01" value="${cant}" class="${cls.qtyInp}" data-field="cantidad" data-idx="${i}">
-                </td>
                 <td class="px-2 py-2 align-middle w-28">
                     <div class="relative" title="Costo con impuesto">
                         <span class="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none flex items-center">
@@ -950,7 +971,34 @@ class EntradaForm {
                 </td>
                 <td class="px-5 py-2 align-middle text-right w-28 whitespace-nowrap">
                     <span class="text-green-700 font-bold text-xs" data-subtotal>$${subtotalFmt}</span>${this.renderSubtotalExtra(p, i)}
+                </td>`;
+    }
+
+    renderProductRow(p, i) {
+        const cls  = this.cls;
+        const cant = Number(p.cantidad || 0);
+        return `
+            <tr class="group border-b border-gray-100 last:border-b-0 hover:bg-blue-100/60 transition-colors" data-idx="${i}">
+                <td class="px-3 py-2 align-middle w-28">
+                    <span class="block truncate text-[11px] font-mono text-gray-500" title="${this.esc(p.sku)}">${this.esc(p.sku)}</span>
                 </td>
+                <td class="px-3 py-2 align-middle">
+                    <div class="group/prod flex items-center gap-2.5 min-w-0">
+                        ${this.prodThumb(p, 'w-8 h-8', 'w-3.5 h-3.5')}
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 min-w-0">
+                                ${this.renderProductName(p)}
+                            </div>
+                            ${(p.categoria || this.unitOf(p)) ? `<p class="text-[10px] text-gray-400 truncate mt-0.5">${[p.categoria, this.unitOf(p)].filter(Boolean).map(x => this.esc(x)).join(' &middot; ')}</p>` : ''}
+                            ${this.equivaleHtml(p)}
+                        </div>
+                    </div>
+                </td>
+                <td class="px-2 py-2 align-middle text-center w-32" data-stock-cell>${this.stockCell(p)}</td>
+                <td class="px-2 py-2 align-middle w-24">
+                    <input type="number" min="0" step="0.01" value="${cant}" class="${cls.qtyInp}" data-field="cantidad" data-idx="${i}">
+                </td>
+                ${this.renderMontosCells(p, i)}
                 <td class="px-2 py-2 align-middle text-center w-10">
                     <button class="w-6 h-6 rounded-md inline-flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors" data-remove="${i}" title="Eliminar">
                         <i data-lucide="x" class="w-3 h-3"></i>
@@ -986,6 +1034,12 @@ class EntradaForm {
     }
 
     renderProductsTable() {
+        const montos = this.soloPrecio ? `
+                        <th class="text-right px-5 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">${this.esc(this.opts.labels.precioLbl)}</th>` : `
+                        <th class="text-left px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Costo c/imp</th>
+                        <th class="text-left px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Costo s/imp</th>
+                        <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">Imp. %</th>
+                        <th class="text-right px-5 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Subtotal</th>`;
         return `
             <table class="w-full border-collapse">
                 <thead class="sticky top-0 z-10 bg-gray-50 border-b border-gray-200">
@@ -993,11 +1047,7 @@ class EntradaForm {
                         <th class="text-left px-3 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">SKU</th>
                         <th class="text-left px-3 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold">Producto</th>
                         <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-32">Stock</th>
-                        <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">Cantidad</th>
-                        <th class="text-left px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Costo c/imp</th>
-                        <th class="text-left px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Costo s/imp</th>
-                        <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">Imp. %</th>
-                        <th class="text-right px-5 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Subtotal</th>
+                        <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">Cantidad</th>${montos}
                         <th class="w-10 px-2 py-2"></th>
                     </tr>
                 </thead>
@@ -1019,7 +1069,7 @@ class EntradaForm {
                         <input id="${o.id}_draftInput" type="text" autocomplete="off" value="${this.esc(this.draft.term)}" placeholder="${this.esc(o.labels.draftPh)}" class="${this.cls.search}">
                     </div>
                 </td>
-                <td colspan="6"></td>
+                <td colspan="${this.soloPrecio ? 3 : 6}"></td>
                 <td class="px-2 py-2 align-middle text-center w-10">
                     <button class="w-6 h-6 rounded-md inline-flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors" data-draft-remove title="${this.esc(o.labels.quitarRenglon)}">
                         <i data-lucide="x" class="w-3 h-3"></i>
@@ -1060,7 +1110,7 @@ class EntradaForm {
     renderSearchResult(p, i, term) {
         const o          = this.opts;
         const stockColor = p.stock === 0 ? 'text-red-500' : p.stock < 5 ? 'text-orange-500' : 'text-green-600';
-        const costoFmt   = Number(p.costo || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const monto      = this.soloPrecio ? this.precioOf(p) : p.costo;
         return `
             <div class="ef-cat-item flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-blue-50/60 border-b border-gray-100 last:border-b-0 transition-all group" data-add-id="${this.esc(p.id)}" data-cat-idx="${i}">
                 ${this.prodThumb(p, 'w-9 h-9', 'w-4 h-4')}
@@ -1073,8 +1123,8 @@ class EntradaForm {
                     ${this.coincidenciaHtml(p, term)}
                 </div>
                 <div class="text-right flex-shrink-0">
-                    <p class="text-[10px] text-gray-400 leading-none">${this.esc(o.labels.costoRefLbl)}</p>
-                    <p class="text-xs font-bold text-gray-700 mt-0.5">$${costoFmt}</p>
+                    <p class="text-[10px] text-gray-400 leading-none">${this.esc(this.soloPrecio ? o.labels.precioLbl : o.labels.costoRefLbl)}</p>
+                    <p class="text-xs font-bold text-gray-700 mt-0.5">${this.fmtMoney(monto || 0)}</p>
                 </div>
                 <div class="ef-add-btn w-7 h-7 rounded-lg bg-gray-100 border border-gray-200 text-gray-400 flex items-center justify-center flex-shrink-0 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 transition-all">
                     <i data-lucide="plus" class="w-4 h-4"></i>
@@ -1151,6 +1201,61 @@ class EntradaForm {
         $(`#${o.id}_qtyTax`).text(this.fmtMoney(totalTax));
         $(`#${o.id}_qtyCost`).text(this.fmtMoney(totalCosto));
         $(`#${o.id}_cntProductos`).text(totalItems);
+        this.saveBorrador();
+    }
+
+    // -- Borrador --
+
+    // Cada cambio de una captura nueva se manda a onBorrador (null = ya no hay productos)
+    // para recuperarla si se cierra la aplicación. Sin comprobante: pesa demasiado.
+    saveBorrador() {
+        const o = this.opts;
+        if (typeof o.onBorrador !== 'function' || this.editing || this.wrap.hasClass('hidden')) return;
+        if (!this.lote.length) { o.onBorrador(null); return; }
+
+        const id = o.id;
+        o.onBorrador({
+            origen:            $(`#${id}_selOrigen`).val() || '',
+            tipo:              $(`#${id}_selOrigen option:selected`).text(),
+            warehouse_id:      $(`#${id}_selAlmacen`).val() || '',
+            warehouse_area_id: $(`#${id}_selDestino`).val() || '',
+            supplier_id:       $(`#${id}_selProveedor`).val() || '',
+            fecha:             $(`#${id}_inpFecha`).val() || '',
+            nota:              $(`#${id}_inpNota`).val() || '',
+            factura:           $(`#${id}_inpFactura`).val() || '',
+            productos:         this.lote.map(p => ({
+                id:          p.id,
+                cantidad:    Number(p.cantidad || 0),
+                costo:       Number(p.costo || 0),
+                costoSinTax: Number(p.costoSinTax || 0),
+                tax:         Number(p.tax || 0)
+            }))
+        });
+    }
+
+    // Pone en la captura ya abierta lo que se quedó a medias. Devuelve cuántos productos no
+    // regresaron porque ya no están en el catálogo.
+    restoreBorrador(b) {
+        const id    = this.opts.id;
+        const filas = b.productos || [];
+
+        this.lote = filas.map(f => {
+            const prod = (this.opts.json || []).find(p => String(p.id) === String(f.id));
+            return prod ? Object.assign({}, prod, f, { id: prod.id }) : null;
+        }).filter(Boolean);
+
+        if ($(`#${id}_selDestino option[value="${Number(b.warehouse_area_id) || ''}"]`).length) $(`#${id}_selDestino`).val(String(b.warehouse_area_id || ''));
+        if (!this.soloPrecio) $(`#${id}_inpFactura`).val(b.factura || '');
+        this.renderLote();
+
+        return filas.length - this.lote.length;
+    }
+
+    // El usuario salió sin registrar (Cancelar o Escape): la captura nueva ya no se recupera.
+    discard() {
+        const nueva = !this.editing;
+        this.closeModal();
+        if (nueva && typeof this.opts.onBorrador === 'function') this.opts.onBorrador(null);
     }
 
     renderCatalogo() {
@@ -1942,7 +2047,7 @@ class EntradaForm {
     // busqueda + cerrar) ya no tira el lote completo.
     requestClose() {
         if (!this.lote.length) { this.closeModal(); return; }
-        this.confirmBox(this.opts.labels.confirmClose, () => this.closeModal(), {
+        this.confirmBox(this.opts.labels.confirmClose, () => this.discard(), {
             okLabel: this.opts.labels.confirmCloseOk
         });
     }
@@ -2299,7 +2404,7 @@ class EntradaForm {
                                 <p class="text-xs font-semibold text-gray-800 truncate">${this.esc(f.name)}</p>
                                 <i data-lucide="${sc.icon}" class="w-3 h-3 flex-shrink-0 ${sc.cls}"></i>
                             </div>
-                            <p class="text-[10px] text-gray-500">${f.productos.length} prod. . ${this.fmtQty(uds)} uds . ${this.fmtMoneyShort(tot)}</p>
+                            <p class="text-[10px] text-gray-500">${f.productos.length} prod. . ${this.fmtQty(uds)} uds${this.soloPrecio ? '' : ` . ${this.fmtMoneyShort(tot)}`}</p>
                         </div>
                         <button class="w-6 h-6 rounded-md flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 flex-shrink-0 transition-colors" data-delete-id="${f.id}" title="${this.esc(o.labels.confirmDel)}">
                             <i data-lucide="trash-2" class="w-3 h-3"></i>
@@ -2372,8 +2477,9 @@ class EntradaForm {
         const wrap = this.wrap;
         const id   = this.opts.id;
 
-        wrap.on('click', '[data-modal-close]',        () => this.closeModal());
+        wrap.on('click', '[data-modal-close]',        () => this.discard());
         wrap.on('change', `#${id}_selOrigen`,         () => this.syncProveedorVisibility());
+        wrap.on('change input', `#${id}_configGrid select, #${id}_configGrid input, #${id}_inpNota`, () => this.saveBorrador());
         wrap.on('click', `#${id}_btnNuevoProveedor`,  () => this.openNuevoProveedor());
         wrap.on('click', '[data-create-product]',     (e) => this.openNuevoProducto($(e.currentTarget).attr('data-create-product')));
         wrap.on('click', '[data-edit-product]',       (e) => { e.stopPropagation(); this.openNuevoProducto('', $(e.currentTarget).attr('data-edit-product')); });

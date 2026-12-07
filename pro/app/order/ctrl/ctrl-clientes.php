@@ -4,6 +4,7 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-order.php';
 require_once __DIR__ . '/../mdl/mdl-credito.php';
+require_once __DIR__ . '/../mdl/mdl-saldo.php';
 
 /*  Pedidos › Clientes (Etapa 6a): el directorio de clientes de la empresa.
 
@@ -29,10 +30,13 @@ require_once __DIR__ . '/../mdl/mdl-credito.php';
         su fila 'abono' en receivable. Se reparte de la venta mas vieja a la
         mas nueva.
       - El monedero solo se muestra: sube al cancelar una venta ya cortada y
-        baja al pagar con el en «Vender». */
+        baja al pagar con el en «Vender».
+      - La cuenta pendiente (plan-ventas-saldo) es otro cargo: «Abonar» la
+        reparte junto con el credito y su deuda resta del disponible, como
+        siempre. Solo se separa al mostrarla («Cuenta pendiente»). */
 class ctrl extends core {
 
-    use CreditLedger;
+    use CreditLedger, SaleBalance;
 
     const CLIENTS     = 'pos-clientes';
     const SALES       = 'pos-ventas';
@@ -559,8 +563,8 @@ class ctrl extends core {
 
         if ($limit === null)            return [$this->fail(422, 'El límite de crédito no es un monto válido.'), 0, 0];
         if ($limit > self::MAX_AMOUNT)  return [$this->fail(422, 'El límite de crédito no puede pasar de ' . money(self::MAX_AMOUNT) . '.'), 0, 0];
-        if ($enabled === 1 && $limit <= 0) return [$this->fail(422, 'Para dar crédito escribe un límite mayor a $0.'), 0, 0];
 
+        // Con el credito encendido, limite 0 = sin tope.
         return [null, $enabled, $limit];
     }
 
@@ -577,10 +581,13 @@ class ctrl extends core {
         return $methods;
     }
 
-    // La cuenta del cliente para su historial: numeros, si se puede abonar y movimientos.
+    /*  La cuenta del cliente para su historial: numeros, si se puede abonar y
+        movimientos. debt = todo lo que debe (credito + cuentas pendientes): es
+        lo que reparte «Abonar». pending = la parte de cuentas pendientes. */
     private function creditView($customerId, $account) {
-        $brief = $this->creditBrief($account, $this->qCreditDebt($customerId));
-        $moves = [];
+        $brief   = $this->creditBrief($account, $this->qCreditDebt($customerId));
+        $pending = min($this->qPendingDebt($customerId), $brief['debt']);
+        $moves   = [];
 
         foreach ($this->qCreditMoves($customerId, self::MOVES_MAX) as $move) {
             $charge = $move['kind'] === 'cargo';
@@ -588,7 +595,7 @@ class ctrl extends core {
 
             $moves[] = [
                 'kind'   => $charge ? 'cargo' : 'abono',
-                'label'  => $charge ? 'Venta a crédito' : 'Abono',
+                'label'  => $charge ? ($this->isPendingCharge($move) ? 'Cuenta pendiente' : 'Venta a crédito') : 'Abono',
                 'amount' => money($move['amount']),
                 'folio'  => $move['sale_id'] ? 'V' . (int) $move['sale_id'] : '',
                 'date'   => $time ? date('d/m/Y', $time) . ' ' . date('g:i A', $time) : '',
@@ -598,12 +605,16 @@ class ctrl extends core {
 
         return [
             'enabled'    => $brief['enabled'],
-            'limit'      => money($brief['limit']),
+            'limit'      => $brief['unlimited'] ? 'Sin tope' : money($brief['limit']),
             'debt'       => money($brief['debt']),
-            'available'  => money($brief['available']),
+            'credit_debt' => money(round($brief['debt'] - $pending, 2)),
+            'pending'    => money($pending),
+            'available'  => $brief['unlimited'] ? 'Sin tope' : money($brief['available']),
             'wallet'     => money($brief['wallet']),
             'debt_value' => $brief['debt'],
             'has_debt'   => $brief['debt'] > 0.005,
+            'has_pending' => $pending > 0.005,
+            'has_credit_debt' => $brief['debt'] - $pending > 0.005,
             'has_wallet' => $brief['wallet'] > 0.005,
             'can_pay'    => $brief['debt'] > 0.005 && Permission::can(self::SALES, 'create'),
             'moves'      => $moves
@@ -633,14 +644,14 @@ class ctrl extends core {
         return '<span class="' . $tone . ' whitespace-nowrap">' . money($amount) . '</span>';
     }
 
-    // Lo que debe a credito y, debajo, su limite. Guion = sin credito y sin adeudo.
+    // Lo que debe a credito y, debajo, su limite (o «Sin tope»). Guion = sin credito y sin adeudo.
     private function cellCredit($account) {
         $brief = $this->creditBrief($account, $account ? $account['debt'] : 0);
 
         if (!$brief['enabled'] && $brief['debt'] <= 0.005) return $this->cellZero();
 
         $tone = $brief['debt'] > 0.005 ? 'font-bold text-amber-600' : 'text-gray-400';
-        $sub  = $brief['enabled'] ? 'de ' . money($brief['limit']) : 'Crédito apagado';
+        $sub  = !$brief['enabled'] ? 'Crédito apagado' : ($brief['unlimited'] ? 'Sin tope' : 'de ' . money($brief['limit']));
 
         return '<div class="' . $tone . ' whitespace-nowrap">' . money($brief['debt']) . '</div>'
              . '<div class="ord-sub whitespace-nowrap">' . $sub . '</div>';

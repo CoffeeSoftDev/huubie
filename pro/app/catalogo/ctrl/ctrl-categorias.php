@@ -7,7 +7,8 @@ require_once __DIR__ . '/core-catalogo.php';
 /*  Pestaña Categorías: cada categoria es de una sucursal.
     Ícono (28/11/2026): el que se ve en el POS (Ventas, captura de pedidos y la
     tienda en línea). Sin elegir (NULL), el POS lo adivina por el nombre con
-    las mismas reglas de categoryAutoRules (core-catalogo.php). */
+    las mismas reglas de categoryAutoRules (core-catalogo.php).
+    Color (06/12/2026): el del distintivo; sin elegir (NULL), gris. */
 class ctrl extends core {
 
     // Íconos para elegir, con su dibujo, y las reglas del automático (la vista previa del modal).
@@ -67,8 +68,8 @@ class ctrl extends core {
 
         return $this->attempt(function () use ($in) {
             $this->must($this->qCreateCategory([
-                'values' => ['name', 'description', 'icon', 'branch_id', 'active'],
-                'data'   => [$in['name'], $in['description'], $in['icon'], $this->branchId(), 1]
+                'values' => ['name', 'description', 'icon', 'color', 'branch_id', 'active'],
+                'data'   => [$in['name'], $in['description'], $in['icon'], $in['color'], $this->branchId(), 1]
             ]), 'addCategory');
 
             return $this->ok('Categoría creada.');
@@ -90,9 +91,9 @@ class ctrl extends core {
 
         return $this->attempt(function () use ($in, $id) {
             $this->must($this->qUpdateCategory([
-                'values' => ['name', 'description', 'icon', 'updated_at = NOW()'],
+                'values' => ['name', 'description', 'icon', 'color', 'updated_at = NOW()'],
                 'where'  => ['id'],
-                'data'   => [$in['name'], $in['description'], $in['icon'], $id]
+                'data'   => [$in['name'], $in['description'], $in['icon'], $in['color'], $id]
             ]), 'editCategory');
 
             return $this->ok('Categoría actualizada.');
@@ -121,11 +122,13 @@ class ctrl extends core {
 
     // -- Auxiliares --
 
-    // Devuelve ['name','description','icon'] o una respuesta de error (trae 'status'). icon null = automático.
+    // Devuelve ['name','description','icon','color'] o una respuesta de error (trae 'status').
+    // icon null = automático; color null = gris.
     private function categoryInput() {
         $name        = $this->nameInput();
         $description = $this->textOrNull('description');
         $icon        = $this->textOrNull('icon');
+        $color       = $this->textOrNull('color');
 
         if ($name === '')                       return $this->fail(400, 'Escribe el nombre de la categoría.');
         if ($this->tooLong($name, 255))         return $this->fail(400, 'El nombre admite hasta 255 caracteres.');
@@ -135,19 +138,30 @@ class ctrl extends core {
             return $this->fail(400, 'El ícono elegido no es válido.');
         }
 
-        return ['name' => $name, 'description' => $description, 'icon' => $icon];
+        if ($color !== null && !preg_match('/^#[0-9A-Fa-f]{6}$/', $color)) {
+            return $this->fail(400, 'El color debe ir como #RRGGBB, por ejemplo #16A34A.');
+        }
+
+        return [
+            'name'        => $name,
+            'description' => $description,
+            'icon'        => $icon,
+            'color'       => $color === null ? null : strtoupper($color)
+        ];
     }
 
     // -- Ícono (lista, automático y dibujo viven en core-catalogo.php: categoryIcons, categoryIconFor, categoryIconSvg) --
 
-    /*  Distintivo con el ícono y el nombre. Elegido: color de la marca.
-        Automático: gris (.cp-cat-badge en catalogo.css). */
+    /*  Distintivo con el ícono y el nombre. Con color elegido, ese color;
+        sin color, gris (.cp-cat-badge en catalogo.css), aunque el ícono sea elegido. */
     private function categoryCell($item) {
         $chosen = trim((string) $item['icon']) !== '';
         $label  = $chosen ? 'Ícono elegido' : 'Ícono automático, según el nombre';
+        $color  = preg_match('/^#[0-9A-Fa-f]{6}$/', (string) $item['color']) ? strtoupper($item['color']) : '';
+        $style  = $color !== '' ? ' style="--pm-color:' . $color . '"' : '';
 
         return '<div class="flex items-center gap-3">'
-            . '<span class="cp-pm-badge cp-cat-badge' . ($chosen ? ' is-chosen' : '') . '" role="img" aria-label="' . $label . '" title="' . $label . '">'
+            . '<span class="cp-pm-badge cp-cat-badge"' . $style . ' role="img" aria-label="' . $label . '" title="' . $label . '">'
             . $this->categoryIconSvg($this->categoryIconFor($item))
             . '</span>'
             . '<div class="min-w-0">' . cellTitle($item['name']) . '</div>'

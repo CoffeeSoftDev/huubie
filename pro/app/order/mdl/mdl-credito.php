@@ -13,6 +13,7 @@
       - El abono copia venta, metodo, monto y paid_at de su pago: con eso se
         emparejan al quitar el pago.
       - Por venta: cargo - abonos = lo que se debe - lo pagado.
+      - credit_limit 0 = sin tope (como Pulpos): manda credit_enabled.
       - El monedero es customer.wallet. Se paga con el metodo de code PUNTOS
         de la sucursal (cada una tiene el suyo). qPaymentMethods nunca lo
         lista: va aparte, con qWalletMethod.
@@ -79,7 +80,7 @@ trait CreditLedger {
         ", [$branchId]);
     }
 
-    // Los numeros de un cliente ya redondeados: {enabled, limit, debt, available, wallet}.
+    // Los numeros de un cliente ya redondeados: {enabled, limit, unlimited, debt, available, wallet}. Con unlimited (sin tope), available no cuenta.
     protected function creditBrief($customer, $debt) {
         $enabled = $customer && (int) $customer['credit_enabled'] === 1;
         $limit   = $customer ? round((float) $customer['credit_limit'], 2) : 0.0;
@@ -88,6 +89,7 @@ trait CreditLedger {
         return [
             'enabled'   => $enabled,
             'limit'     => $limit,
+            'unlimited' => $enabled && $limit <= 0,
             'debt'      => $debt,
             'available' => $enabled ? max(round($limit - $debt, 2), 0) : 0.0,
             'wallet'    => $customer ? max(round((float) $customer['wallet'], 2), 0) : 0.0
@@ -96,15 +98,16 @@ trait CreditLedger {
 
     // -- Monedero --
 
-    // El metodo «Monedero» de la sucursal. Null = la sucursal no tiene un metodo activo con la clave PUNTOS.
+    // El «Monedero» que ve la sucursal: hoy es base de la empresa (branch_id NULL). Null = no hay uno activo con la clave PUNTOS.
     protected function qWalletMethod($branchId) {
         return $this->qRow("
-            SELECT id, name, IFNULL(code, '') AS code, 0 AS is_cash
-            FROM {$this->pos}payment_method
-            WHERE code = 'PUNTOS'
-                AND (branch_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
-            ORDER BY company_id IS NULL, id
+            SELECT pm.id, pm.name, IFNULL(pm.code, '') AS code, 0 AS is_cash
+            FROM {$this->pos}payment_method pm
+            INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE pm.code = 'PUNTOS'
+                AND (pm.branch_id = sb.id OR (pm.branch_id IS NULL AND (pm.company_id = sb.company_id OR pm.company_id IS NULL)))
+                AND IFNULL(pm.active, 1) = 1
+            ORDER BY pm.company_id IS NULL, pm.id
             LIMIT 1
         ", [$branchId]);
     }
@@ -257,11 +260,11 @@ trait CreditLedger {
         return $this->qUpdateIn('receivable', $array);
     }
 
-    // El cargo de una venta a credito: lo que quedo a deber al cobrarla.
-    protected function saveCreditCharge($saleId, $customerId, $turnId, $amount) {
+    // El cargo de una venta a credito: lo que quedo a deber al cobrarla. $dueDate: fecha de pago, opcional (null = sin fecha).
+    protected function saveCreditCharge($saleId, $customerId, $turnId, $amount, $dueDate = null) {
         $this->must($this->qCreateReceivable([
-            'values' => ['kind', 'description', 'amount', 'branch_id', 'user_id', 'customer_id', 'sale_id', 'turn_id', 'active'],
-            'data'   => ['cargo', "Crédito venta V{$saleId}", round((float) $amount, 2), $this->branchId(), $this->userId() ?: null, $customerId, $saleId, $turnId, 1]
+            'values' => ['kind', 'description', 'amount', 'due_date', 'branch_id', 'user_id', 'customer_id', 'sale_id', 'turn_id', 'active'],
+            'data'   => ['cargo', "Crédito venta V{$saleId}", round((float) $amount, 2), $dueDate, $this->branchId(), $this->userId() ?: null, $customerId, $saleId, $turnId, 1]
         ]), 'credit charge');
     }
 

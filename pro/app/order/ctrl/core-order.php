@@ -46,6 +46,12 @@ class core extends mdl {
     // Migración 2026-11-29: vista previa e impresión del corte con el turno abierto (Dueño y Supervisor; el Cajero, al cerrar).
     const TURN_PREVIEW  = 'ver-corte-turno';
 
+    // Migración 2026-11-29_permiso-imprimir-corte-turno: vista previa e Imprimir en Cierre de turno, abierto o cerrado (sin ella, el Cajero no los ve).
+    const TURN_PRINT    = 'imprimir-corte-turno';
+
+    // Casilla «Vender a crédito» de pos-ventas (al inicio solo el Dueño). La clave es de cuando se llamaba «Dejar cuenta pendiente» (migraciones 2026-11-29_ventas-saldo y 2026-12-06_vender-a-credito).
+    const SELL_CREDIT = 'dejar-pendiente';
+
     // Estados de sale_status (plantillas de Huubie, iguales en todas las bases).
     const QUOTE     = 1;
     const PENDING   = 2;

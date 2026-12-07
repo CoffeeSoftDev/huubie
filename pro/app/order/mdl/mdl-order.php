@@ -632,6 +632,7 @@ class mdl extends CRUD {
                 IFNULL(pmt.is_cash, 0) AS is_cash,
                 IFNULL(t.status, '')   AS turn_status,
                 IFNULL(t.folio, '')    AS turn_folio,
+                t.closed_at            AS turn_closed_at,
                 CONCAT_WS(' ', u.name, u.last_name) AS received_by,
                 IFNULL(p.branch_id, 0) AS branch_id,
                 IFNULL(b.name, '')     AS branch
@@ -721,6 +722,7 @@ class mdl extends CRUD {
                 IFNULL(c.id, 0)         AS category_id,
                 IFNULL(TRIM(c.name), '') AS category,
                 IFNULL(c.icon, '')      AS category_icon,
+                IFNULL(c.color, '')     AS category_color,
                 IFNULL(p.image, '')     AS image,
                 IFNULL(p.sku, '')       AS sku,
                 IFNULL(p.barcode, '')   AS barcode
@@ -987,7 +989,8 @@ class mdl extends CRUD {
             SELECT id, folio, status, IFNULL(opening_cash, 0) AS opening_cash,
                    IFNULL(opened_at, created_at) AS opened_at, IFNULL(reopen_reason, '') AS reopen_reason,
                    IFNULL(expected_cash, 0) AS expected_cash, IFNULL(total_sales, 0) AS total_sales,
-                   IFNULL(orders_count, 0) AS orders_count, IFNULL(sales_count, 0) AS sales_count
+                   IFNULL(orders_count, 0) AS orders_count, IFNULL(sales_count, 0) AS sales_count,
+                   IFNULL(counted_cash, 0) AS counted_cash, closed_at, close_user_id
             FROM {$this->pos}turn
             WHERE id = ?
                 AND branch_id = ?
@@ -1049,6 +1052,9 @@ class mdl extends CRUD {
                 IFNULL(pm.name, 'Sin método') AS name,
                 IFNULL(pm.is_cash, 0)         AS is_cash,
                 IFNULL(pm.code, '')           AS code,
+                IFNULL(pm.kind, '')           AS kind,
+                IFNULL(pm.icon, '')           AS icon,
+                IFNULL(pm.color, '')          AS color,
                 IFNULL(x.amount, 0)           AS amount,
                 x.counted
             FROM {$this->pos}turn_payment x
@@ -1308,17 +1314,22 @@ class mdl extends CRUD {
 
     // -- Cobro: lectura --
 
-    // Los de la sucursal: cada una da de alta los suyos. company_id NULL = del sistema (hoy ninguno).
-    // Monedero (PUNTOS) nunca sale aqui aunque lo pongan visible: cobrarlo como metodo normal no baja el saldo.
+    /*  Lo que cobra la sucursal: las base de su empresa (branch_id NULL, una sola
+        fila para todas) y después sus terminales, cada grupo por sort: el mismo
+        orden de Catálogo › Métodos de pago (qListPaymentMethods). company_id NULL
+        = del sistema (hoy ninguno). Migración 2026-11-30_metodos-pago-base-empresa.
+        Monedero (PUNTOS) nunca sale aqui aunque lo pongan visible: cobrarlo como metodo normal no baja el saldo. */
     public function qPaymentMethods($branchId) {
         return $this->qRows("
-            SELECT id, name, IFNULL(code, '') AS code, IFNULL(is_cash, 0) AS is_cash
-            FROM {$this->pos}payment_method
-            WHERE (branch_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
-                AND IFNULL(is_visible, 1) = 1
-                AND IFNULL(code, '') <> 'PUNTOS'
-            ORDER BY IFNULL(sort, 99), id
+            SELECT pm.id, pm.name, IFNULL(pm.code, '') AS code, IFNULL(pm.is_cash, 0) AS is_cash,
+                IFNULL(pm.kind, '') AS kind, IFNULL(pm.icon, '') AS icon, IFNULL(pm.color, '') AS color
+            FROM {$this->pos}payment_method pm
+            INNER JOIN {$this->bd}branches sb ON sb.id = ?
+            WHERE (pm.branch_id = sb.id OR (pm.branch_id IS NULL AND (pm.company_id = sb.company_id OR pm.company_id IS NULL)))
+                AND IFNULL(pm.active, 1) = 1
+                AND IFNULL(pm.is_visible, 1) = 1
+                AND IFNULL(pm.code, '') <> 'PUNTOS'
+            ORDER BY pm.branch_id IS NOT NULL, pm.sort, pm.name, pm.id
         ", [$branchId]);
     }
 
@@ -1422,9 +1433,13 @@ class mdl extends CRUD {
 
     // -- Cierre del día: lectura --
 
-    // Los turnos de un día = los que se ABRIERON en [$from, $to). Pide 3 parámetros.
-    protected function qDayTurnWhere($alias) {
-        return "{$alias}.branch_id = ?
+    /*  Los turnos de un día = los que se ABRIERON en [$from, $to). Pide 3 parámetros;
+        con $branches > 1 (Vendido con «Todas las sucursales»), una sucursal por
+        parámetro y después las 2 fechas. */
+    protected function qDayTurnWhere($alias, $branches = 1) {
+        $branch = $branches > 1 ? 'IN (' . implode(',', array_fill(0, $branches, '?')) . ')' : '= ?';
+
+        return "{$alias}.branch_id {$branch}
                 AND IFNULL({$alias}.opened_at, {$alias}.created_at) >= ?
                 AND IFNULL({$alias}.opened_at, {$alias}.created_at) < ?
                 AND IFNULL({$alias}.active, 1) = 1";

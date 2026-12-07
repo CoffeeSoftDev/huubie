@@ -174,17 +174,21 @@ class PublicPortal extends mdl {
         ];
     }
 
+    // mode: order · credit · pending (cuenta pendiente) · layaway (apartado: se entrega al liquidar).
     private function saleView($s) {
-        $credit = $s['kind'] === 'credit';
-        $when   = $credit
-                ? 'Compra del ' . $this->dayText($s['date'])
-                : ($s['date'] !== '' ? 'Entrega el ' . $this->dayText($s['date']) . ($s['time'] !== '' ? ' a las ' . $this->hour12($s['time']) : '') : 'Sin fecha de entrega');
+        $mode   = $s['mode'] ?? $s['kind'];
+        $until  = (string) ($s['until'] ?? '');
+        $titles = ['credit' => 'Compra a crédito', 'pending' => 'Cuenta pendiente', 'layaway' => 'Apartado', 'order' => 'Pedido'];
+        $when   = $mode === 'order'
+                ? ($s['date'] !== '' ? 'Entrega el ' . $this->dayText($s['date']) . ($s['time'] !== '' ? ' a las ' . $this->hour12($s['time']) : '') : 'Sin fecha de entrega')
+                : 'Compra del ' . $this->dayText($s['date'])
+                  . ($until !== '' ? ($mode === 'layaway' ? ' · recoger antes del ' : ' · pagar antes del ') . $this->dayText($until) : '');
 
         return [
             'id'    => $s['id'],
             'kind'  => $s['kind'],
             'folio' => $s['folio'],
-            'title' => $credit ? 'Compra a crédito' : 'Pedido',
+            'title' => $titles[$mode] ?? 'Pedido',
             'when'  => $when,
             'total' => $s['total'],
             'paid'  => $s['paid'],

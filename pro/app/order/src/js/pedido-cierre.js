@@ -1,15 +1,21 @@
 /*  Pedidos › cierre del día: el «Cierre del Día» de alpha, sin turnos.
 
-    A la izquierda, en pasos como la ventana «Corte Z» de Soft Restaurant:
-    la sucursal, la fecha (con su sello, la jornada y quién cerró), los días
-    anteriores sin cerrar, Reporte (Concentrado | Detallado), Hoja carta
-    (Horizontal | Vertical), Destino (Impresora, PDF o Excel) y un botón que
-    dice qué va a salir; aparte abajo, «Cerrar día» o «Reabrir día».
-    Como Soft, un día sin cerrar no se imprime ni se descarga: en pantalla
-    se ve como «PRECORTE Z». A la derecha el Corte Z de alpha (pedidos-cierre.js ›
-    renderExecutiveSummary): una hoja carta con el desglose por turno, los
-    cobros cruzados, las cotizaciones, el corte de caja por turno y el resumen
-    del día. Es el mismo papel que se imprime y que enseña el visor de Cortes.
+    La ventana «Corte Z» de Soft Restaurant (propuesta A1, aprobada el
+    02/12/2026: docs/propuesta-cierre-dia-soft.html, sección 03b), de 520 px
+    y SIN la hoja: la fecha (con su sello y la jornada), los días anteriores
+    sin cerrar y el bloque «Corte Z»: Reporte (Concentrado | Detallado), Hoja
+    carta (Horizontal | Vertical), Destino en 4 tarjetas (Impresora,
+    Pantalla, PDF, Excel) y un botón morado claro que dice qué va a salir.
+    Abajo y aparte, el día: «Cerrar día» en verde (apagado, con el porqué) o,
+    cerrado, quién lo cerró y «Reabrir día» (root).
+    La hoja solo se ve con Destino = Pantalla: se abre en otra ventana
+    (screenDay) con su zoom, «PDF» e «Imprimir». Es el Corte Z de alpha
+    (pedidos-cierre.js › renderExecutiveSummary): una hoja carta con el
+    desglose por turno, los cobros cruzados, las cotizaciones, el corte de
+    caja por turno y el resumen del día; el mismo papel que se imprime y que
+    enseña el visor de Cortes.
+    Como Soft, un día sin cerrar no se imprime ni se descarga: solo queda
+    Pantalla, que lo enseña como «PRECORTE Z».
     La fecha se cambia sin cerrar la ventana; al cerrar o reabrir, se repinta.
 
     Lo abren «Cierre del día» (franja de caja, Cortes, Historial) y el aviso
@@ -99,15 +105,10 @@ const ORD_DAY_SCREEN_CSS = `
     body { padding: 2px 14px 18px; }
     .z-doc { max-width: 1100px; margin: 0 auto; border-radius: 2px; box-shadow: 0 2px 12px rgba(0, 0, 0, .35); }`;
 
-/*  La ventana de impresión (printDay), con lo que alpha le pone en printDaily:
-    pdfPrintCss SIN @media print (también en pantalla: fondo blanco, relleno de
-    12 px y tablas ajustadas). El papel es carta con 8 mm de margen, vertical
-    (como alpha) u horizontal; en pantalla, la hoja con sombra: 816 px (8.5 in)
-    vertical o 1056 px (11 in) horizontal. */
-function ordDayWindowCss(landscape) {
-    const sheet = landscape ? 1056 : 816;
-
-    return `
+/*  Las reglas de papel de alpha (printDaily › pdfPrintCss, sin @media print):
+    relleno de 12 px y tablas ajustadas. Las usan la impresión (printDay) y la
+    vista previa en hojas (paintReport con sheets): así las dos parten igual. */
+const ORD_DAY_PAPER_CSS = `
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     html, body { background: #FFFFFF; }
     .z-doc { padding: 12px; }
@@ -116,12 +117,44 @@ function ordDayWindowCss(landscape) {
     table.z-table td, table.z-table th { white-space: normal !important; overflow-wrap: break-word; word-break: break-word; }
     .z-cards { page-break-inside: avoid; }
     .z-keep { break-inside: avoid; page-break-inside: avoid; }
-    tr.z-shift, tr.z-div { page-break-after: avoid; }
-    @page { size: letter ${landscape ? 'landscape' : 'portrait'}; margin: 8mm; }
-    @media screen {
-        body { padding: 24px 0; }
-        .z-doc { width: ${sheet}px; max-width: ${sheet}px; margin: 0 auto; box-shadow: 0 0 14px rgba(0, 0, 0, .45); }
-    }`;
+    tr.z-shift, tr.z-div { page-break-after: avoid; }`;
+
+// La hoja de impresión (printDay): carta con 8 mm de margen, vertical (como alpha) u horizontal.
+function ordDayWindowCss(landscape) {
+    return `${ORD_DAY_PAPER_CSS}
+    @page { size: letter ${landscape ? 'landscape' : 'portrait'}; margin: 8mm; }`;
+}
+
+/*  La hoja carta a tamaño real: el navegador imprime a 96 px por pulgada, así que
+    8.5 × 11 in = 816 × 1056 px (al revés en horizontal), y los 8 mm de margen
+    de @page = 30.2 px. El corte se mide y se parte en hojas a ese tamaño. */
+function ordDaySheet(landscape) {
+    const m = 8 * 96 / 25.4;
+
+    return landscape ? { w: 1056, h: 816, m: m } : { w: 816, h: 1056, m: m };
+}
+
+/*  El «100 %» del zoom de la vista previa = 80 % del papel (01/12/2026: el usuario
+    vio bien la hoja al 80 % y pidió que ese fuera el 100). La impresión no cambia. */
+const ORD_DAY_SHEET_SCALE = 0.8;
+
+/*  Solo en pantalla (paintReport con sheets): cada hoja con su sombra, una
+    debajo de otra y «Hoja N de M» abajo, fuera del papel. .z-measure es donde
+    se mide el corte al ancho útil de la hoja antes de partirlo (fuera del zoom).
+    Las 3 cajas del resumen van en 3 columnas como en el papel: el @media de
+    640 px de ORD_DAY_CSS las bajaría a una por el ancho del iframe. */
+function ordDaySheetsCss(sheet) {
+    return `
+    html, body { background: transparent; }
+    html { overflow-x: auto; overflow-y: hidden; }
+    body { padding: 4px 14px 34px; }
+    .z-zoom { width: max-content; min-width: 100%; }   /* a tamaño real, la hoja más ancha que la vista se recorre de lado sin cortarse */
+    .z-measure { position: absolute; top: 0; left: -100000px; width: ${sheet.w - 2 * sheet.m}px; }
+    .z-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+    .z-pages { display: flex; flex-direction: column; align-items: center; gap: 34px; }
+    .z-sheet { position: relative; flex-shrink: 0; width: ${sheet.w}px; height: ${sheet.h}px; padding: ${sheet.m}px; background: #FFFFFF; box-shadow: 0 2px 12px rgba(0, 0, 0, .35); }
+    .z-clip { overflow: hidden; }
+    .z-sheet-n { position: absolute; left: 0; right: 0; bottom: -24px; font: 600 12px 'Segoe UI', Arial, sans-serif; text-align: center; color: #6B7280; }`;
 }
 
 // 'GALILEA BARTOLOME' -> 'Galilea bartolome': nombres del Corte Z en formato oración (solo la primera letra en mayúscula).
@@ -141,11 +174,12 @@ const ORD_DAY_LIBS = {
     excel: 'assets/plugins/exceljs/exceljs.min.js'
 };
 
-// Los 3 destinos del Corte Z (los de Soft: Impresora, Pantalla y Excel; aquí PDF en lugar de Pantalla).
+// Los destinos del Corte Z: los de Soft (Impresora, Pantalla y Excel) más PDF. hint: la línea de la tarjeta.
 const ORD_DAY_DEST = {
-    printer: { label: 'Impresora', icon: 'printer',   run: 'Imprimir Corte Z' },
-    pdf:     { label: 'PDF',       icon: 'file-down', run: 'Descargar PDF' },
-    excel:   { label: 'Excel',     icon: 'sheet',     run: 'Descargar Excel' }
+    printer: { label: 'Impresora', hint: 'La de la caja',     icon: 'printer',   run: 'Imprimir Corte Z' },
+    screen:  { label: 'Pantalla',  hint: 'Ver la hoja aquí',  icon: 'monitor',   run: 'Ver Corte Z' },
+    pdf:     { label: 'PDF',       hint: 'Descargar archivo', icon: 'file-down', run: 'Descargar PDF' },
+    excel:   { label: 'Excel',     hint: 'Hoja de cálculo',   icon: 'sheet',     run: 'Descargar Excel' }
 };
 
 // Ruta del plugin desde app/order/ (todas las páginas que cargan pedido-cierre.js viven ahí).
@@ -228,13 +262,18 @@ class OrderClosure extends Templates {
         this.deskToday    = '';
         this.deskReq      = 0;
         this.deskClosed   = false;
-        this.zoom         = 100;    // zoom del Corte Z en pantalla (como alpha: 50–150 %); lo comparten el módulo y el visor
+        this.zoom         = 100;    // zoom del Corte Z en pantalla (como alpha: 50–150 %); el visor de Cortes
+        this.sheetZoom    = null;   // zoom de las hojas del módulo: null = que quepan a lo ancho; 100 = ORD_DAY_SHEET_SCALE del papel
+        this.sheetCount   = 0;      // hojas que ocupa el corte en papel (la vista previa las cuenta)
+        this.printing     = false;  // mandando a la impresora: la pantalla queda bloqueada (printLock)
         this.modeKey      = 'pro:cierre:mode:v1';
         this.mode         = this.savedMode();   // 'detail' = Detallado (todos los movimientos) · 'summary' = Concentrado
         this.orientKey    = 'pro:cierre:orient:v1';
         this.landscape    = this.savedOrient();   // hoja carta al imprimir: true = horizontal · false = vertical
         this.destKey      = 'pro:cierre:dest:v1';
-        this.dest         = this.savedDest();     // 'printer' · 'pdf' · 'excel'
+        this.dest         = this.savedDest();     // 'printer' · 'screen' · 'pdf' · 'excel' (sin cerrar el día solo vale 'screen': activeDest)
+        this.deskModal    = null;                 // la ventana del Cierre del día (csModal): su close, para el Esc (deskEsc)
+        this.viewData     = null;                 // el día que enseña la ventana de Pantalla
         this.running      = false;                // armando el PDF o el Excel
     }
 
@@ -280,13 +319,14 @@ class OrderClosure extends Templates {
         this.deskClosed = false;
         this.token      = ordToken();
 
-        // Del tamaño del «Cierre del Día» de alpha (940 px, 82vw): las medidas van en order.css › #modalOrderClosure.
-        this.csModal({
+        // La ventana «Corte Z» de Soft, 620 px: las medidas van en order.css › #modalOrderClosure.
+        // El pie de csModal no se usa: el de la ventana va en el cuerpo (deskBody). La sucursal, en su renglón.
+        this.deskModal = this.csModal({
             id:         'modalOrderClosure',
             title:      'Cierre del día',
-            subtitle:   data.branch || '',
+            subtitle:   'Corte Z',
             lucideIcon: 'calendar-check',
-            width:      'max-w-[940px]',
+            width:      'max-w-[620px]',
             saveText:   false,
             cancelText: 'Volver',
             body:       this.deskBody(data)
@@ -311,45 +351,63 @@ class OrderClosure extends Templates {
         this.deskPaint(data);
     }
 
-    // Los pasos de la ventana «Corte Z» de Soft: Fecha → Reporte → Hoja carta → Destino → el botón que lo saca.
+    /*  La distribución de la ventana «Corte Z» de Soft (02/12/2026: «el mismo
+        formato de distribución que tiene el Soft»):
+          arriba, a todo lo ancho   Sucursal (la «Empresa» de Soft)
+          izquierda, en recuadro    Fecha, la jornada abajo y lo del día:
+                                    quién lo cerró o por qué no se puede,
+                                    «Cerrar día» / «Reabrir día» (es el día
+                                    de ese recuadro, como el panel de alpha)
+                                    y los días sin cerrar
+          derecha                   Reporte, Hoja carta y Destino en fila
+          abajo a la derecha        el botón que saca el corte (el «Ejecutar»
+                                    de Soft) y Cerrar, como en Soft
+        02/12/2026: «Cerrar día» salió del pie; junto a «Cerrar» se prestaba a
+        pulsar uno por otro. */
     deskBody(data) {
+        // Destino como los botones de Soft: el ícono arriba y el nombre abajo, en fila. Para qué es, en el title.
         const dest = Object.entries(ORD_DAY_DEST).map(([key, d]) => `
-            <button type="button" class="${this.dest === key ? 'is-active' : ''}" data-dest="${key}" aria-pressed="${this.dest === key}"><i data-lucide="${d.icon}"></i>${d.label}</button>`).join('');
+            <button type="button" class="ord-dz-tile" data-dest="${key}" aria-pressed="false" data-hint="${d.label} · ${d.hint}">
+                <i data-lucide="${d.icon}"></i><span>${d.label}</span>
+            </button>`).join('');
 
         return `
-            <div class="ord-desk">
-                <aside class="ord-desk-side">
-                    <div class="ord-desk-field"><span>Sucursal</span><b>${esc(data.branch || '—')}</b></div>
-                    <div class="ord-desk-field">
-                        <div class="ord-desk-head"><label for="dc_date">Fecha</label><span id="dc_state"></span></div>
-                        <div class="ord-desk-pick"><input type="text" id="dc_date" readonly autocomplete="off"><i data-lucide="calendar" class="w-4 h-4"></i></div>
-                        <p id="dc_span" class="ord-desk-by"></p>
-                        <p id="dc_by" class="ord-desk-by"></p>
+            <div class="ord-dz">
+                <div class="ord-dz-body">
+                    <div class="ord-dz-branch"><span>Sucursal</span><b>${esc(data.branch || '—')}</b></div>
+                    <div class="ord-dz-cols">
+                        <section class="ord-dz-date" aria-label="Fecha">
+                            <div class="ord-desk-field">
+                                <div class="ord-desk-head"><label for="dc_date">Fecha</label><span id="dc_state"></span></div>
+                                <div class="ord-desk-pick"><input type="text" id="dc_date" readonly autocomplete="off"><i data-lucide="calendar" class="w-4 h-4"></i></div>
+                                <p id="dc_span" class="ord-desk-by"></p>
+                            </div>
+                            <div id="dc_day"></div>
+                            <div id="dc_action" class="ord-dz-dayact"></div>
+                            <div id="dc_pending"></div>
+                        </section>
+                        <section class="ord-dz-out" aria-label="Corte Z">
+                            <div class="ord-desk-field">
+                                <span>Reporte</span>
+                                <div class="ord-dz-seg">${this.modeButtons()}</div>
+                            </div>
+                            <div class="ord-desk-field" id="dc_sheet">
+                                <span>Hoja carta</span>
+                                <div class="ord-dz-seg">${this.orientButtons()}</div>
+                            </div>
+                            <div class="ord-desk-field">
+                                <span>Destino</span>
+                                <div class="ord-dz-tiles">${dest}</div>
+                            </div>
+                            <p id="dc_run_why" class="ord-desk-hint"></p>
+                        </section>
                     </div>
-                    <div id="dc_pending"></div>
-                    <div id="dc_why"></div>
-                    <div class="ord-desk-field">
-                        <span>Reporte</span>
-                        <div class="ord-desk-seg">${this.modeButtons()}</div>
-                    </div>
-                    <div class="ord-desk-field" id="dc_sheet">
-                        <span>Hoja carta</span>
-                        <div class="ord-desk-seg">${this.orientButtons()}</div>
-                    </div>
-                    <div class="ord-desk-field">
-                        <span>Destino</span>
-                        <div class="ord-desk-dest">${dest}</div>
-                    </div>
-                    <div class="ord-desk-btns">
-                        <button type="button" class="ord-desk-btn is-run" data-day="run" disabled></button>
-                        <p id="dc_run_why" class="ord-desk-hint"></p>
-                    </div>
-                    <div id="dc_action" class="ord-desk-day"></div>
-                </aside>
-                <section class="ord-desk-view">
-                    <div class="ord-desk-modes"><span id="dc_caption"></span></div>
-                    <div id="dc_paper" class="ord-viewer-desk ord-desk-paper" aria-label="Vista previa del cierre"></div>
-                </section>
+                </div>
+                <div class="ord-dz-foot">
+                    <span class="ord-dz-grow"></span>
+                    <button type="button" class="ord-dz-run" data-day="run" disabled></button>
+                    <button type="button" class="cs-modal-cancel ord-dz-back">Cerrar</button>
+                </div>
             </div>`;
     }
 
@@ -400,13 +458,13 @@ class OrderClosure extends Templates {
     async deskLoad() {
         const request = ++this.deskReq;
 
-        $('#dc_paper').addClass('is-loading');
+        $('#modalOrderClosure .ord-dz').addClass('is-loading');
 
         const data = await useFetch({ url: this._link, data: { opc: 'getDay', date: this.deskDay, report: 1 } });
 
         if (request !== this.deskReq || !$('#modalOrderClosure').length) return;
 
-        $('#dc_paper').removeClass('is-loading');
+        $('#modalOrderClosure .ord-dz').removeClass('is-loading');
 
         if (!data || data.status != 200) {
             alert({ icon: 'error', title: 'No se cargó el día', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
@@ -418,26 +476,22 @@ class OrderClosure extends Templates {
         this.deskPaint(data);
     }
 
-    // El sello, la jornada y quién cerró, los días pendientes, por qué no se puede, los botones y la hoja.
+    // El sello y la jornada, los días pendientes, el bloque del Corte Z y el pie del día.
     deskPaint(data) {
-        const c     = data.closure;
         const state = this.state(data);
-        const why   = this.reason(data);
 
         this.deskData = data;
 
         $('#dc_state').html(state ? `<span class="ord-desk-badge is-${state.tone}">${state.text}</span>` : '');
         $('#dc_span').html(this.span(data));
-        $('#dc_by').html(!c ? '' : c.closed_by ? `Por: <b>${esc(c.closed_by)}</b> — ${ordDate(c.closed_at, true)}` : `Cerrado el ${ordDate(c.closed_at, true)}`);
         $('#modalOrderClosure .ord-desk-pick').toggleClass('is-closed', !!data.closed);
 
         this.deskPending(data);
 
-        $('#dc_why').html(why ? `<p class="ord-desk-warn mb-0">${esc(why)}</p>` : '');
-        $('#dc_action').html(this.dayButton(data));
+        $('#dc_day').html(this.dayNote(data));
+        $('#dc_action').html(this.dayButtons(data));
 
         this.deskOutput();
-        this.deskPaper();
 
         if (window.lucide) lucide.createIcons();
     }
@@ -459,55 +513,72 @@ class OrderClosure extends Templates {
         return `Jornada <b>${ordHour(first.slice(11, 16))} – ${end}</b> · ${count}`;
     }
 
-    // -- Salida: impresora, PDF o Excel --
+    // -- Salida: impresora, pantalla, PDF o Excel --
+
+    /*  El destino que vale: el elegido; con el día sin cerrar, Pantalla (como
+        Soft, solo se ve; la elección guardada no se toca). */
+    activeDest() {
+        const data = this.deskData;
+
+        return data && !data.closed ? 'screen' : this.dest;
+    }
+
+    // Sin cerrar el día, Impresora, PDF y Excel se apagan.
+    destLocked(dest) {
+        const data = this.deskData;
+
+        return !!data && !data.closed && dest !== 'screen';
+    }
 
     /*  Por qué no sale el Corte Z; '' = sí sale. Como Soft («Existen turnos
         abiertos. No es posible imprimir el corte Z»): un día sin cerrar se ve
-        en pantalla como precorte, pero no se imprime ni se descarga. */
-    outputBlock(data) {
+        en Pantalla como precorte, pero no se imprime ni se descarga. Pantalla
+        no pide permiso de imprimir: solo ver el corte (data.hidden). */
+    outputBlock(data, dest = this.activeDest()) {
         if (!data) return 'Elige un día.';
-        if (typeof orders !== 'undefined' && orders && !orders.can('print')) return 'Tu rol no puede imprimir cortes.';
         if (!data.closed && !(data.turns || []).length) return 'No hubo operación este día.';
+        if (dest === 'screen') return data.hidden ? (data.hidden_reason || 'Tu rol no ve el Corte Z de un día sin cerrar.') : '';
+        if (typeof orders !== 'undefined' && orders && !orders.can('print')) return 'Tu rol no puede imprimir cortes.';
         if (!data.closed) return 'El Corte Z se imprime al cerrar el día.';
 
         return '';
     }
 
-    // El botón dice qué va a salir; apagado, abajo dice por qué. Con Excel la hoja carta no aplica.
+    /*  El botón dice qué va a salir; apagado, abajo dice por qué. Las tarjetas
+        marcan el destino que vale y, sin cerrar el día, apagan las que no.
+        Con Excel la hoja carta no aplica. */
     deskOutput() {
         const data  = this.deskData;
-        const dest  = ORD_DAY_DEST[this.dest];
-        const block = this.running ? '' : this.outputBlock(data);
+        const key   = this.activeDest();
+        const dest  = ORD_DAY_DEST[key];
+        const block = this.running ? '' : this.outputBlock(data, key);
         const off   = this.running || block !== '';
+        const text  = key === 'screen' && data && !data.closed ? 'Ver precorte Z' : dest.run;
 
         $('#modalOrderClosure button[data-day="run"]')
             .prop('disabled', off)
             .attr('title', block)
             .html(this.running
-                ? `<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>${this.dest === 'excel' ? 'Armando el Excel…' : 'Armando el PDF…'}`
-                : `<i data-lucide="${dest.icon}" class="w-4 h-4"></i>${dest.run}`);
+                ? `<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>${key === 'excel' ? 'Armando el Excel…' : 'Armando el PDF…'}`
+                : `<i data-lucide="${dest.icon}" class="w-4 h-4"></i>${text}`);
+
+        $('#modalOrderClosure button[data-dest]').each((i, el) => {
+            const which  = String($(el).attr('data-dest'));
+            const locked = this.destLocked(which);
+
+            $(el).toggleClass('is-active', which === key)
+                .attr({ 'aria-pressed': String(which === key), title: locked ? 'Se imprime y se descarga al cerrar el día' : $(el).attr('data-hint') })
+                .prop('disabled', locked || this.running);
+        });
 
         $('#dc_run_why').text(block);
-        $('#dc_sheet').toggleClass('is-off', this.dest === 'excel').find('button').prop('disabled', this.dest === 'excel');
-        $('#dc_caption').html(this.caption(data));
+        $('#dc_sheet').toggleClass('is-off', key === 'excel').find('button').prop('disabled', key === 'excel');
 
         if (window.lucide) lucide.createIcons();
     }
 
-    // Arriba de la hoja: qué va a salir (o, sin cerrar, que es un precorte que todavía no sale).
-    caption(data) {
-        const mode  = this.mode === 'summary' ? 'concentrado' : 'detallado';
-        const sheet = `carta ${this.landscape ? 'horizontal' : 'vertical'}`;
-
-        if (data && !data.closed) return `Vista previa · <b>Precorte Z</b> ${mode} · se imprime al cerrar el día`;
-
-        const out = { printer: sheet, pdf: `PDF ${sheet}`, excel: 'Excel' }[this.dest];
-
-        return `Así saldrá · <b>Corte Z</b> ${mode} · ${out}`;
-    }
-
     setDest(dest) {
-        if (!ORD_DAY_DEST[dest] || this.running) return;
+        if (!ORD_DAY_DEST[dest] || this.running || this.destLocked(dest)) return;
 
         this.dest = dest;
 
@@ -516,12 +587,6 @@ class OrderClosure extends Templates {
         } catch (e) {
             // Sin almacenamiento: el destino dura lo que dure la página.
         }
-
-        $('#modalOrderClosure button[data-dest]').each((i, el) => {
-            const active = $(el).attr('data-dest') === dest;
-
-            $(el).toggleClass('is-active', active).attr('aria-pressed', String(active));
-        });
 
         this.deskOutput();
     }
@@ -537,26 +602,37 @@ class OrderClosure extends Templates {
         }
     }
 
-    // El botón del panel: lo manda al destino elegido.
+    // El botón del bloque: lo manda al destino que vale.
     async runDay(data) {
-        const block = this.outputBlock(data);
+        const key   = this.activeDest();
+        const block = this.outputBlock(data, key);
 
         if (block) return alert({ icon: 'warning', title: block, btn1: true, btn1Text: 'Entendido' });
 
-        if (this.dest === 'printer') return this.printDay(data);
+        if (key === 'screen')  return this.screenDay(data);
+        if (key === 'printer') return this.printDay(data);
+
+        await this.download(key, data);
+    }
+
+    // PDF o Excel, con el botón que lo pidió diciendo «Armando…» mientras tanto.
+    async download(kind, data) {
+        if (this.running) return;
 
         this.running = true;
         this.deskOutput();
+        this.viewButtons();
 
         try {
-            if (this.dest === 'pdf') await this.pdfDay(data);
+            if (kind === 'pdf') await this.pdfDay(data);
             else await this.excelDay(data);
         } catch (e) {
-            alert({ icon: 'error', title: this.dest === 'pdf' ? 'No se armó el PDF' : 'No se armó el Excel', text: 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            alert({ icon: 'error', title: kind === 'pdf' ? 'No se armó el PDF' : 'No se armó el Excel', text: 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
         }
 
         this.running = false;
         this.deskOutput();
+        this.viewButtons();
     }
 
     // El sello junto a «Fecha»: Cerrado, En curso (hoy), Por cerrar (un día anterior) o nada si no hubo operación.
@@ -589,19 +665,35 @@ class OrderClosure extends Templates {
         return '';
     }
 
-    // Aparte y abajo, como alpha: «Cerrar día» a quien cierra; con el día cerrado, «Reabrir día» solo a root.
-    dayButton(data) {
-        const button = (kind, icon, text, on, why) => `<button type="button" class="ord-desk-btn is-${kind}" data-day="${kind}"${on ? '' : ` disabled title="${esc(why)}"`}><i data-lucide="${icon}" class="w-4 h-4"></i>${text}</button>`;
+    /*  Lo del día, bajo la jornada (en el recuadro de la fecha): quién y
+        cuándo lo cerró o, a quien cierra, por qué todavía no se puede. */
+    dayNote(data) {
+        const c = data.closure;
 
         if (data.closed) {
-            return data.can.root
-                ? button('reopen', 'rotate-ccw', 'Reabrir día', data.can.reopen, data.can.reopen_reason) + '<p>Solo root · pide el motivo</p>'
-                : '';
+            const when = c ? ordDate(c.closed_at, true) : '';
+
+            return `<p class="ord-dz-who"><i data-lucide="check"></i><span>${c && c.closed_by ? `Cerrado por <b>${esc(c.closed_by)}</b> · ${when}` : `Cerrado${when ? ' · ' + when : ''}`}</span></p>`;
+        }
+
+        if (!orders.can('create') || data.can.close) return '';
+
+        return `<p class="ord-dz-lock"><i data-lucide="lock"></i><span>${esc(this.reason(data) || 'No se puede cerrar el día.')}</span></p>`;
+    }
+
+    /*  En el recuadro de la fecha, bajo lo del día (como el panel de alpha, aparte del Corte Z): «Cerrar día» en
+        verde a quien cierra (apagado, con el porqué en el title y en el
+        recuadro de la fecha); con el día cerrado, «Reabrir día» solo a root. */
+    dayButtons(data) {
+        const button = (kind, icon, text, on, why) => `<button type="button" class="ord-dz-day is-${kind}" data-day="${kind}"${on ? '' : ` disabled title="${esc(why)}"`}><i data-lucide="${icon}" class="w-4 h-4"></i>${text}</button>`;
+
+        if (data.closed) {
+            return data.can.root ? button('reopen', 'rotate-ccw', 'Reabrir día', data.can.reopen, this.reason(data) || 'No se puede reabrir el día.') : '';
         }
 
         if (!orders.can('create')) return '';
 
-        return button('close', 'check-check', 'Cerrar día', data.can.close, data.can.close_reason || 'No se puede cerrar el día.');
+        return button('close', 'check-check', 'Cerrar día', data.can.close, this.reason(data) || 'No se puede cerrar el día.');
     }
 
     // -- Concentrado | Detallado --
@@ -634,10 +726,7 @@ class OrderClosure extends Templates {
             $(el).toggleClass('is-active', active).attr('aria-pressed', String(active));
         });
 
-        if (this.deskData) {
-            this.deskOutput();
-            this.deskPaper();
-        }
+        if (this.deskData) this.deskOutput();
     }
 
     // Sin elección guardada: Detallado, el corte de siempre.
@@ -688,19 +777,111 @@ class OrderClosure extends Templates {
         }
     }
 
-    // El zoom va en la fila de «Vista previa», a la derecha del subtítulo; sin hoja, no hay zoom.
-    deskPaper() {
-        const data = this.deskData;
-        const has  = data && (data.closed || data.turns.length > 0);
-        const bar  = $('#modalOrderClosure .ord-desk-modes');
+    // -- Pantalla: la hoja en su propia ventana --
 
-        bar.find('.ord-z-tools').remove();
+    /*  Destino = Pantalla (como Soft): las hojas carta tal como salen en la
+        impresora, encima del Cierre del día. Arriba el zoom y, a la derecha,
+        «PDF» e «Imprimir» (apagados con el día sin cerrar: es un precorte).
+        csModal ata Esc a TODAS sus ventanas a la vez (keydown.csModal): con
+        esta encima, un Esc cerraría las dos. Aquí Esc cierra solo esta y, al
+        cerrarla por donde sea, el Cierre del día recupera su Esc (deskEsc). */
+    screenDay(data) {
+        this.viewData   = data;
+        this.sheetCount = 0;
 
-        if (has && data.hidden) return $('#dc_paper').html(`<div class="ord-viewer-empty"><i data-lucide="eye-off" class="w-7 h-7"></i><p>${esc(data.hidden_reason)}</p></div>`);
+        const view = this.csModal({
+            id:         'modalOrderClosureView',
+            title:      `${data.closed ? 'Corte Z' : 'Precorte Z'} · ${ordDate(data.date)}`,
+            subtitle:   this.viewSubtitle(),
+            lucideIcon: 'monitor',
+            width:      'max-w-[1000px]',
+            saveText:   false,
+            cancelText: 'Cerrar',
+            body:       `
+                <div class="ord-dzv">
+                    <div class="ord-dzv-bar">
+                        <div class="ord-dzv-zoom"></div>
+                        <span class="ord-dz-grow"></span>
+                        <button type="button" class="ord-dzv-btn is-out" data-view="pdf"></button>
+                        <button type="button" class="ord-dzv-btn is-soft" data-view="print"></button>
+                    </div>
+                    <div id="dc_paper" class="ord-viewer-desk ord-dzv-paper" aria-label="Vista previa del Corte Z"></div>
+                </div>`
+        });
 
-        if (has) return this.paintReport($('#dc_paper'), data, null, this.mode, bar);
+        $('#modalOrderClosureView')
+            .on('click', 'button[data-view]', (e) => this.viewOut(String($(e.currentTarget).attr('data-view'))))
+            .on('click', '.cs-modal-x, .cs-modal-cancel, .cs-modal-bg', () => this.deskEsc());
 
-        $('#dc_paper').html('<div class="ord-viewer-empty"><i data-lucide="calendar-x" class="w-7 h-7"></i><p>No hubo operación este día.</p></div>');
+        $(document).off('keydown.csModal').on('keydown.csModal', (e) => {
+            if (e.key !== 'Escape') return;
+
+            view.close();
+            this.deskEsc();
+        });
+
+        this.viewButtons();
+        this.paintReport($('#dc_paper'), data, null, this.mode, $('#modalOrderClosureView .ord-dzv-zoom'), { sheets: true });
+    }
+
+    // Bajo el título: el reporte, la hoja y cuántas hojas ocupa (las cuenta paginate).
+    viewSubtitle() {
+        const mode  = this.mode === 'summary' ? 'Concentrado' : 'Detallado';
+        const sheet = `carta ${this.landscape ? 'horizontal' : 'vertical'}`;
+        const count = this.sheetCount > 0 ? ` · ${this.sheetCount} ${this.sheetCount === 1 ? 'hoja' : 'hojas'}` : '';
+        const text  = `${mode} · ${sheet}${count}`;
+
+        $('#modalOrderClosureView .cs-modal-head p').text(text);
+
+        return text;
+    }
+
+    // «PDF» e «Imprimir» de la ventana de Pantalla: apagados con su porqué; «Armando…» mientras sale el PDF.
+    viewButtons() {
+        const data = this.viewData;
+
+        if (!data || !$('#modalOrderClosureView').length) return;
+
+        const pdf   = this.outputBlock(data, 'pdf');
+        const print = this.outputBlock(data, 'printer');
+
+        $('#modalOrderClosureView button[data-view="pdf"]')
+            .prop('disabled', this.running || pdf !== '')
+            .attr('title', pdf)
+            .html(this.running
+                ? '<i data-lucide="loader-circle" class="w-4 h-4 animate-spin"></i>Armando el PDF…'
+                : '<i data-lucide="file-down" class="w-4 h-4"></i>PDF');
+
+        $('#modalOrderClosureView button[data-view="print"]')
+            .prop('disabled', this.running || print !== '')
+            .attr('title', print)
+            .html('<i data-lucide="printer" class="w-4 h-4"></i>Imprimir');
+
+        if (window.lucide) lucide.createIcons();
+    }
+
+    viewOut(kind) {
+        const data = this.viewData;
+
+        if (!data || this.running) return;
+        if (kind === 'print') return this.printDay(data);
+        if (kind === 'pdf')   return this.download('pdf', data);
+    }
+
+    // El Esc del Cierre del día, de vuelta tras cerrar la ventana de Pantalla (ver screenDay).
+    deskEsc() {
+        this.viewData = null;
+
+        if (!$('#modalOrderClosure').length || !this.deskModal) return;
+
+        const desk = this.deskModal;
+
+        $(document).off('keydown.csModal').on('keydown.csModal', (e) => {
+            if (e.key !== 'Escape') return;
+
+            desk.close();
+            this.deskExit();
+        });
     }
 
     deskAction(kind) {
@@ -825,31 +1006,48 @@ class OrderClosure extends Templates {
 
     // -- Impresion --
 
-    /*  Como alpha (pedidos-cierre.js › printDaily), en carta vertical u
-        horizontal según el select «Orientación» (this.landscape): una ventana
-        con el Corte Z en su hoja y, a los 600 ms, el diálogo de impresión ya
-        orientado (@page de ordDayWindowCss). En la ventana van las reglas de
-        papel de alpha (pdfPrintCss): relleno de 12 px y tablas ajustadas. Lo
-        usan el Cierre del día y el visor de Cortes (mode: el suyo).
-        Como Soft, un día sin cerrar no se imprime (también desde el visor). */
+    /*  En carta vertical u horizontal según «Hoja carta» (this.landscape), con
+        el diálogo ya orientado (@page de ordDayWindowCss) y las reglas de papel
+        de alpha. Antes abría una ventana aparte (como alpha) que se quedaba en
+        blanco al cerrar el diálogo; ahora sale del iframe oculto de los tickets
+        (ordPrintDoc): no queda nada abierto. Mientras dura, la pantalla queda
+        bloqueada (printLock). Lo usan el Cierre del día y el visor de Cortes
+        (mode: el suyo). Como Soft, un día sin cerrar no se imprime. */
     printDay(data, mode = this.mode) {
         if (!data.closed) return this.notClosedWarn(data);
+        if (this.printing) return;
 
-        const landscape = this.landscape;
-        const win       = window.open('', '', landscape ? 'height=900,width=1140' : 'height=900,width=900');
+        this.printing = true;
+        this.printLock(true);
 
-        if (!win) return alert({ icon: 'warning', title: 'No se abrió la impresión', text: 'El navegador bloqueó la ventana. Permite las ventanas emergentes de Huubie y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+        ordPrintDoc(
+            `Corte Z ${mode === 'summary' ? 'concentrado' : 'detallado'} ${ordDate(data.date)}`,
+            ORD_DAY_CSS + ordDayWindowCss(this.landscape),
+            this.dayReport(data, { mode }),
+            () => {
+                this.printing = false;
+                this.printLock(false);
+            }
+        );
+    }
 
-        win.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">'
-            + `<title>Corte Z ${mode === 'summary' ? 'concentrado' : 'detallado'} ${esc(ordDate(data.date))}</title>`
-            + `<style>${ORD_DAY_CSS}${ordDayWindowCss(landscape)}</style></head>`
-            + `<body>${this.dayReport(data, { mode })}</body></html>`);
-        win.document.close();
+    /*  La pantalla tapada mientras sale la impresión: no se toca nada hasta
+        cerrar el diálogo (ordPrintDoc avisa con done). Si el navegador no
+        avisa, un clic en el aviso lo quita. */
+    printLock(on) {
+        $('#ordPrintLock').remove();
 
-        setTimeout(() => {
-            win.focus();
-            win.print();
-        }, 600);
+        if (!on) return;
+
+        $('<div>', { id: 'ordPrintLock', class: 'ord-print-lock', role: 'alert', 'aria-live': 'assertive' })
+            .html('<div class="ord-print-lock-card"><i data-lucide="printer"></i><b>Imprimiendo el Corte Z…</b><span>Termina o cancela en el diálogo de impresión.</span></div>')
+            .on('click', () => {
+                this.printing = false;
+                this.printLock(false);
+            })
+            .appendTo('body');
+
+        if (window.lucide) lucide.createIcons();
     }
 
     // El aviso de Soft («Existen turnos abiertos. No es posible imprimir el corte Z»), con lo que falta.
@@ -1294,8 +1492,11 @@ class OrderClosure extends Templates {
         cambiar el ancho o el zoom). onRow(id): clic en un pedido o venta del
         día (el visor de Cortes abre su ticket); sin él, las filas no se pulsan.
         mode: Concentrado o Detallado (el del módulo, salvo que el visor mande el suyo).
-        bar: dónde va el zoom (el Cierre del día lo pone junto a «Vista previa»); sin él, arriba de la hoja. */
-    paintReport(target, data, onRow, mode = this.mode, bar = null) {
+        bar: dónde va el zoom (el Cierre del día lo pone junto a «Vista previa»); sin él, arriba de la hoja.
+        opts.sheets: en hojas carta de tamaño real (paintSheets), como las del Cierre del día. */
+    paintReport(target, data, onRow, mode = this.mode, bar = null, opts = {}) {
+        if (opts.sheets) return this.paintSheets($(target), data, mode, bar);
+
         const box   = $(target);
         const tools = $(`
             <div class="ord-z-tools" role="toolbar" aria-label="Zoom del corte Z">
@@ -1379,6 +1580,177 @@ class OrderClosure extends Templates {
         const doc = frame.contentDocument;
 
         if (doc && doc.body) frame.style.height = `${Math.ceil(doc.body.getBoundingClientRect().height)}px`;
+    }
+
+    // -- Corte Z en hojas (Cierre del día) --
+
+    /*  La vista previa como sale en la impresora: el corte se mide al ancho útil
+        de la hoja carta (sin margen) con las mismas reglas de papel, se parte en
+        hojas sin cortar renglones (paginate) y cada hoja se pinta a su tamaño
+        real con su margen de 8 mm. Arriba dice cuántas hojas ocupa (caption).
+        Zoom: arranca ajustado al ancho de la vista sin pasar de 100 %, y
+        100 % = 80 % del papel (ORD_DAY_SHEET_SCALE). */
+    paintSheets(box, data, mode, bar) {
+        const sheet = ordDaySheet(this.landscape);
+        const tools = $(`
+            <div class="ord-z-tools" role="toolbar" aria-label="Zoom de la vista previa">
+                <button type="button" class="ord-z-btn" data-zoom="out" title="Alejar" aria-label="Alejar"><i data-lucide="zoom-out"></i></button>
+                <button type="button" class="ord-z-btn ord-z-pct" data-zoom="fit" title="Ajustar a la vista" aria-label="Ajustar a la vista">–</button>
+                <button type="button" class="ord-z-btn" data-zoom="in" title="Acercar" aria-label="Acercar"><i data-lucide="zoom-in"></i></button>
+                <button type="button" class="ord-z-btn ord-z-max" data-zoom="real"></button>
+            </div>`);
+
+        box.html(`
+            <div class="ord-z-view">
+                <article class="ord-z-paper" aria-label="Vista previa del corte Z en hojas carta"><iframe class="ord-z-frame" title="Corte Z"></iframe></article>
+            </div>`);
+
+        if (bar) $(bar).append(tools);
+        else box.find('.ord-z-view').prepend(tools);
+
+        const frame = box.find('iframe.ord-z-frame')[0];
+
+        tools.on('click', 'button[data-zoom]', (e) => {
+            const kind = $(e.currentTarget).attr('data-zoom');
+            const now  = this.sheetZoomOf(frame, sheet);
+
+            if (kind === 'fit')  this.sheetZoom = null;
+            if (kind === 'real') this.sheetZoom = this.sheetZoom === 100 ? null : 100;
+            if (kind === 'out')  this.sheetZoom = Math.max(30, now - 10);
+            if (kind === 'in')   this.sheetZoom = Math.min(150, now + 10);
+
+            this.sheetApply(frame, sheet, tools);
+        });
+
+        frame.addEventListener('load', () => {
+            this.sheetCount = this.paginate(frame, sheet);
+
+            this.viewSubtitle();
+
+            this.sheetApply(frame, sheet, tools);
+
+            // Si la vista cambia de ancho y el zoom es «ajustar», las hojas se reacomodan.
+            // Se mide el papel (.ord-z-paper), no el iframe: con zoom el iframe puede ser más ancho (sheetApply).
+            if (window.ResizeObserver) {
+                const paper = frame.parentElement;
+                let width   = paper.clientWidth;
+
+                new ResizeObserver(() => {
+                    if (paper.clientWidth === width) return;
+
+                    width = paper.clientWidth;
+                    this.sheetApply(frame, sheet, tools);
+                }).observe(paper);
+            }
+        });
+
+        frame.srcdoc = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="color-scheme" content="light">'
+            + `<style>${ORD_DAY_CSS}${ORD_DAY_PAPER_CSS}${ordDaySheetsCss(sheet)}</style></head>`
+            + `<body><div class="z-measure">${this.dayReport(data, { mode })}</div><div class="z-zoom"><div class="z-pages"></div></div></body></html>`;
+    }
+
+    /*  Parte el corte medido (.z-measure) en hojas del alto útil de la carta.
+        Como la impresora, no corta un renglón: el corte va antes de una fila,
+        de una sección o de las cajas del resumen; nunca justo después del
+        título de un turno, dentro de un bloque que no se parte (.z-keep, las
+        cajas) ni entre el encabezado de una tabla y su primera fila. Si un
+        bloque no cabe en una hoja entera, se corta donde se acaba la hoja.
+        Cada hoja enseña su tramo: el corte completo, recorrido hacia arriba
+        y recortado. Devuelve cuántas hojas son. */
+    paginate(frame, sheet) {
+        const doc     = frame.contentDocument;
+        const measure = doc ? doc.querySelector('.z-measure') : null;
+        const pages   = doc ? doc.querySelector('.z-pages') : null;
+
+        if (!measure || !pages) return 0;
+
+        const room  = sheet.h - 2 * sheet.m;
+        const box   = measure.getBoundingClientRect();
+        const total = box.height;
+        const cuts  = [];
+
+        measure.querySelectorAll('tbody > tr, .z-sec, .z-banner, .z-cards, .z-foot').forEach((el) => {
+            const prev = el.previousElementSibling;
+
+            if (el.parentElement.closest('.z-keep, .z-cards')) return;
+            if (el.matches('tr') && (!prev || prev.matches('tr.z-shift, tr.z-div'))) return;
+
+            cuts.push(el.getBoundingClientRect().top - box.top);
+        });
+
+        cuts.sort((a, b) => a - b);
+
+        const parts = [];
+        let start   = 0;
+
+        while (total - start > 1) {
+            if (start + room >= total) {
+                parts.push([start, total]);
+                break;
+            }
+
+            const fit = cuts.filter((c) => c > start + 1 && c <= start + room);
+            const end = fit.length ? fit[fit.length - 1] : start + room;
+
+            parts.push([start, end]);
+            start = end;
+        }
+
+        const html = measure.innerHTML;
+
+        pages.innerHTML = parts.map(([from, to], i) => '<div class="z-sheet">'
+            + `<div class="z-clip" style="height:${to - from}px"><div style="margin-top:${-from}px">${html}</div></div>`
+            + `<span class="z-sheet-n">Hoja ${i + 1} de ${parts.length}</span>`
+            + '</div>').join('');
+
+        measure.remove();
+
+        return parts.length;
+    }
+
+    // El zoom que se ve: el elegido o, en «ajustar», el que deja la hoja al ancho de la vista (sin pasar de 100 %).
+    sheetZoomOf(frame, sheet) {
+        if (this.sheetZoom) return this.sheetZoom;
+
+        const room = Math.max(0, frame.parentElement.clientWidth - 28);   // el ancho del papel menos los 14 px de cada lado del body
+
+        return Math.max(30, Math.min(100, Math.floor(room / (sheet.w * ORD_DAY_SHEET_SCALE) * 100)));
+    }
+
+    // Pone el zoom en las hojas, el alto del iframe y la barra: porcentaje, topes y «Ver al 100 %».
+    sheetApply(frame, sheet, tools) {
+        const zoom = this.sheetZoomOf(frame, sheet);
+        const doc  = frame.contentDocument;
+        const wrap = doc ? doc.querySelector('.z-zoom') : null;
+        const real = this.sheetZoom === 100;
+
+        const scale = zoom / 100 * ORD_DAY_SHEET_SCALE;   // lo que mide la hoja en pantalla contra el papel
+
+        if (wrap) wrap.style.zoom = String(scale);
+
+        /*  Hoja más ancha que la vista (con zoom): el iframe toma el ancho de la
+            hoja y la vista se recorre de lado con su barra, a la vista abajo de la ventana.
+            Dentro del iframe la barra quedaba al pie de todas las hojas, fuera de la vista. */
+        const need = Math.ceil(sheet.w * scale) + 28;   // la hoja con zoom + los 14 px de cada lado del body
+
+        frame.style.width = need > frame.parentElement.clientWidth ? `${need}px` : '';
+
+        this.fitReport(frame);
+
+        // Con barra de lado (hoja más ancha que la vista), el alto suma la barra: si no, tapa el pie de la última hoja.
+        const root = doc ? doc.documentElement : null;
+        const bar  = root ? frame.clientHeight - root.clientHeight : 0;   // lo que mide la barra de lado (0 sin ella)
+
+        if (bar > 0) frame.style.height = `${frame.clientHeight + bar}px`;
+
+        tools.find('button.ord-z-pct').text(`${zoom}%`).attr('title', this.sheetZoom ? 'Ajustar a la vista' : 'Ajustado a la vista');
+        tools.find('button[data-zoom="out"]').prop('disabled', zoom <= 30);
+        tools.find('button[data-zoom="in"]').prop('disabled', zoom >= 150);
+        tools.find('button.ord-z-max')
+            .attr({ title: real ? 'Ajustar a la vista' : 'Ver al 100 %', 'aria-label': real ? 'Ajustar a la vista' : 'Ver al 100 %' })
+            .html(`<i data-lucide="${real ? 'minimize' : 'maximize'}"></i>`);
+
+        if (window.lucide) lucide.createIcons();
     }
 
     /*  El Corte Z de alpha (pedidos-cierre.js › renderExecutiveSummary) con los

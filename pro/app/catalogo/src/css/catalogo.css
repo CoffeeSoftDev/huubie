@@ -364,11 +364,11 @@ body:not(.dark-mode) #tabbarCatalogo .cs-tabs-panels table .cp-foto {
     display: none;
 }
 
-/* Sin foto pero su categoría tiene ícono elegido: ese ícono, en el color de
-   la marca (como el distintivo «Ícono elegido» de Categorías). */
+/* Sin foto: el ícono de su categoría con el color de la categoría
+   (--cat-color en el style, ctrl-productos.php productThumb); sin color, gris. */
 #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia.cp-foto-cat {
     background-image: none;
-    color: rgb(var(--brand-600, 192 90 64));
+    color: var(--cat-color, #94A3B8);
 }
 
 #tabbarCatalogo .cs-tabs-panels table .cp-chip {
@@ -597,18 +597,28 @@ button.cp-pm-color.is-active {
 }
 
 /* -- Categoría: ícono del POS (28/11/2026) --
-   Reusa el distintivo y la rejilla de Método de pago. Elegido: color de la
-   marca. Automático (el POS lo elige por el nombre): gris. */
+   Reusa el distintivo, la rejilla y los colores de Método de pago.
+   Color (06/12/2026): el elegido; sin color, gris. categorias.js lo pone en
+   el panel y en la muestra; en la tabla viene en el style del distintivo. */
 #modalCategory .cs-modal-panel {
-    --pm-color: rgb(var(--brand-600, 192 90 64));
+    --pm-color: #64748B;
+}
+
+/* Son muchos íconos: la rejilla se recorre por dentro y la ventana no crece. */
+#modalCategory .cp-pm-iconos {
+    max-height: 246px;
+    padding: 3px;
+    overflow-y: auto;
+    scrollbar-width: thin;
 }
 
 .cp-cat-badge {
     --pm-color: #64748B;
 }
 
-.cp-cat-badge.is-chosen {
-    --pm-color: rgb(var(--brand-600, 192 90 64));
+/* «Sin color»: círculo blanco con raya, al inicio de los colores rápidos. */
+button.cp-pm-color.cp-pm-sin-color {
+    background: linear-gradient(135deg, transparent calc(50% - 1px), #94A3B8 calc(50% - 1px), #94A3B8 calc(50% + 1px), transparent calc(50% + 1px)), #fff;
 }
 
 /* -- Identificación: foto a la izquierda, campos a la derecha --
@@ -1329,7 +1339,7 @@ body.dark-mode #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia {
 
 body.dark-mode #tabbarCatalogo .cs-tabs-panels table .cp-foto-vacia.cp-foto-cat {
     background-image: none;
-    color: #6B7280;
+    color: var(--cat-color, #6B7280);
 }
 
 body.dark-mode #modalProduct .cp-seccion p,

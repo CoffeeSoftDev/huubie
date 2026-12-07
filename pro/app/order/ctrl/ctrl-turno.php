@@ -24,11 +24,19 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
         ya no coincide, la vista lo avisa (changed) y Recalcular rehace la foto.
       - Recalcular: turno cerrado y su dia sin cerrar. Lo contado, las fechas y
         quien cerro no cambian. La nota queda en reopen_reason con fecha y hora.
+      - Corregir turno (fixCount), como «Modificar datos del turno» de Soft
+        Restaurant: turno cerrado, tambien con su dia cerrado (el cierre del
+        dia lee lo declarado de sus turnos), sin motivo y sin reabrir.
+        Sobrescribe lo declarado (turn_payment.counted y turn.counted_cash);
+        lo cobrado, lo esperado, las fechas y quien cerro no cambian. Lo que
+        cambio queda como una linea en reopen_reason con fecha y hora.
 
-    Permisos: abrir y cerrar = create (la cajera). Reabrir y recalcular =
-    «Reabrir o recalcular turno» (core::TURN_FIX; hoy Dueño y Supervisor).
-    El corte de un turno abierto (vista previa e impresión en el módulo) =
-    «Ver corte del turno abierto» (core::TURN_PREVIEW): el Cajero lo ve al cerrar. */
+    Permisos: abrir y cerrar = create (la cajera). Reabrir, recalcular y
+    corregir turno = «Reabrir o recalcular turno» (core::TURN_FIX; hoy
+    Dueño y Supervisor).
+    La vista previa e Imprimir del módulo Cierre de turno = «Ver e imprimir el
+    corte de turno» (core::TURN_PRINT; el Cajero no la tiene). Con el turno
+    todavía abierto, además «Ver corte del turno abierto» (core::TURN_PREVIEW). */
 class ctrl extends core {
     use WhatsAppNotices;
 
@@ -57,9 +65,14 @@ class ctrl extends core {
 
             // company y logo: el encabezado del ticket del corte (formato de alpha).
             // shift: el modo Detallado de ese ticket (lo piden el módulo de cierre y el visor).
-            // En el módulo, el de un turno abierto solo con TURN_PREVIEW: sin él, el corte sale al cerrar.
-            $preview = $turn && ($turn['status'] !== 'open' || $this->need(self::TURN_PREVIEW) === null);
+            // En el módulo (shift=1), solo con TURN_PRINT; el de un turno abierto, además con TURN_PREVIEW.
+            $preview = $turn && $this->need(self::TURN_PRINT) === null && ($turn['status'] !== 'open' || $this->need(self::TURN_PREVIEW) === null);
             $shift   = $turn && (($this->post('shift') === '1' && $preview) || $this->post('detail') === '1');
+            $can     = $this->turnCan($turn, $open);
+            $view    = $turn ? $this->turnView($turn) : null;
+
+            // fix_rows: lo que abre «Corregir turno» (lo declarado y lo esperado); solo a quien lo puede corregir.
+            if ($view && $can['fix_count']) $view['fix_rows'] = $this->fixRows($turn);
 
             return [
                 'status'  => 200,
@@ -68,12 +81,12 @@ class ctrl extends core {
                 'logo'    => $this->companyLogo(),
                 'user'    => isset($_SESSION['user']) ? trim((string) $_SESSION['user']) : '',
                 'today'  => date('Y-m-d'),
-                'turn'   => $turn ? $this->turnView($turn) : null,
+                'turn'   => $view,
                 'detail' => $turn && $this->post('detail') === '1' ? $this->cutDetail([(int) $turn['id']]) : null,
                 'shift'  => $shift ? $this->shiftDetail($turn) : null,
                 'brief'  => $this->turnBrief(),
                 'day'    => $this->dayBrief(),
-                'can'    => $this->turnCan($turn, $open)
+                'can'    => $can
             ];
         }, 'No se pudo leer el turno.');
     }
@@ -352,13 +365,15 @@ class ctrl extends core {
 
             $counted = array_filter($rows, function ($row) { return $row['counted'] !== null; });
 
+            $rows = array_map(function ($row) { return array_merge($row, $this->methodLook($row)); }, $rows);
+
             return $counted ? $this->countRows($rows, $opening) : [];
         }
 
         $list = [];
 
         foreach ($this->qPaymentMethods($this->branchId()) as $method) {
-            $list[(int) $method['id']] = ['id' => $method['id'], 'name' => $method['name'], 'is_cash' => $method['is_cash'], 'amount' => 0, 'counted' => null];
+            $list[(int) $method['id']] = ['id' => $method['id'], 'name' => $method['name'], 'is_cash' => $method['is_cash'], 'amount' => 0, 'counted' => null] + $this->methodLook($method);
         }
 
         foreach ($stats['methods'] as $method) {
@@ -372,6 +387,85 @@ class ctrl extends core {
         }
 
         return $this->countRows(array_values($list), $opening);
+    }
+
+    /*  Lo que abre «Corregir turno» en un turno cerrado: las formas de su corte
+        con lo declarado y lo esperado, y las de la sucursal que no están en él
+        (esperado $0, sin declarar). Sin Monedero. El orden de la declaración al
+        cerrar (turnCounts): las de la sucursal y después las que solo están en
+        el corte. El fondo va al primer efectivo (countRows). */
+    private function fixRows($turn) {
+        $cut = [];
+
+        foreach ($this->qTurnCutPayments((int) $turn['id']) as $row) {
+            if ($row['id'] !== null && $row['code'] !== 'PUNTOS') $cut[(int) $row['id']] = $row;
+        }
+
+        $list = [];
+
+        foreach ($this->qPaymentMethods($this->branchId()) as $method) {
+            $id     = (int) $method['id'];
+            $row    = $cut[$id] ?? ['id' => $id, 'name' => $method['name'], 'is_cash' => $method['is_cash'], 'amount' => 0, 'counted' => null];
+            $list[] = array_merge($row, $this->methodLook($method));
+
+            unset($cut[$id]);
+        }
+
+        foreach ($cut as $row) $list[] = array_merge($row, $this->methodLook($row));
+
+        return $this->countRows($list, round((float) $turn['opening_cash'], 2));
+    }
+
+    /*  Lo declarado contra la lista de formas ($list: id, is_cash, expected y
+        counted vigente). Una forma que no llega en $counts se queda como estaba.
+        rows: cada forma con lo nuevo y su diferencia. counted_cash: el efectivo
+        declarado (un efectivo vacío cuenta lo esperado; todo vacío = lo
+        esperado, la regla de siempre). gap: declarado - esperado de las formas
+        declaradas. any: se declaró al menos una. */
+    private function declareMath(array $list, array $counts, $expectedCash) {
+        $rows  = [];
+        $cash  = 0;
+        $blind = true;
+        $gap   = 0;
+        $any   = false;
+
+        foreach ($list as $row) {
+            $value = array_key_exists($row['id'], $counts) ? $counts[$row['id']] : $row['counted'];
+
+            $rows[] = array_merge($row, ['counted' => $value, 'difference' => $value === null ? null : round($value - $row['expected'], 2)]);
+
+            if ($value !== null) {
+                $any  = true;
+                $gap += $value - $row['expected'];
+            }
+
+            if (!$row['is_cash']) continue;
+
+            $cash += $value ?? $row['expected'];
+
+            if ($value !== null) $blind = false;
+        }
+
+        return [
+            'rows'         => $rows,
+            'counted_cash' => $blind ? round((float) $expectedCash, 2) : round($cash, 2),
+            'gap'          => round($gap, 2),
+            'any'          => $any
+        ];
+    }
+
+    /*  Ícono y color de la forma de pago como en Catálogo › Formas de pago
+        (ctrl-metodos-pago › iconFor/methodCell): sin ícono elegido, el de su tipo;
+        color solo si es #RRGGBB. Vacío = la declaración pone el suyo. */
+    private function methodLook($method) {
+        $kinds = ['efectivo' => 'banknote', 'tarjeta' => 'credit-card', 'transferencia' => 'arrow-left-right', 'vales' => 'ticket', 'puntos' => 'star'];
+        $icon  = trim((string) ($method['icon'] ?? ''));
+        $kind  = trim((string) ($method['kind'] ?? ''));
+        $color = trim((string) ($method['color'] ?? ''));
+
+        if ($icon === '' && isset($kinds[$kind])) $icon = $kinds[$kind];
+
+        return ['icon' => $icon, 'color' => preg_match('/^#[0-9A-Fa-f]{6}$/', $color) ? strtoupper($color) : ''];
     }
 
     // El fondo va al primer efectivo. difference solo con contado (null = sin contar).
@@ -392,7 +486,9 @@ class ctrl extends core {
                 'is_cash'    => $cash,
                 'expected'   => $expected,
                 'counted'    => $counted,
-                'difference' => $counted === null ? null : round($counted - $expected, 2)
+                'difference' => $counted === null ? null : round($counted - $expected, 2),
+                'icon'       => isset($row['icon']) ? $row['icon'] : '',
+                'color'      => isset($row['color']) ? $row['color'] : ''
             ];
         }
 
@@ -431,19 +527,32 @@ class ctrl extends core {
         $boss   = $this->need(self::TURN_FIX) === null;
         $reopen = $boss ? $this->reopenBlock($turn, $open) : 'Tu rol no puede reabrir turnos.';
         $recalc = $boss ? $this->recalcBlock($turn) : 'Tu rol no puede recalcular turnos.';
+        $fix    = $boss ? $this->fixBlock($turn) : 'Tu rol no puede corregir turnos.';
         $day    = $create && !$open ? $this->dayBlock() : '';
 
-        // preview: el corte (vista previa e impresión) de un turno abierto. Uno cerrado lo ve quien ve el módulo.
+        // print_cut: la vista previa y el Imprimir del módulo Cierre de turno (sin ella no se ven nunca).
+        // preview: además, verlos con el turno todavía abierto.
         return [
             'open'          => $create && !$open && $day === '',
             'open_reason'   => $day,
             'close'         => $create && $turn && $turn['status'] === 'open',
+            'print_cut'     => $this->need(self::TURN_PRINT) === null,
             'preview'       => $this->need(self::TURN_PREVIEW) === null,
             'reopen'        => $reopen === '',
             'reopen_reason' => $reopen,
             'recalc'        => $recalc === '',
-            'recalc_reason' => $recalc
+            'recalc_reason' => $recalc,
+            'fix_count'     => $fix === '',
+            'fix_reason'    => $fix
         ];
+    }
+
+    // '' = se puede corregir el turno. Como Soft, también con su día cerrado: el cierre del día lee lo declarado de sus turnos.
+    private function fixBlock($turn) {
+        if (!$turn)                       return 'No hay turno elegido.';
+        if ($turn['status'] !== 'closed') return 'La declaración se hace al cerrar el turno.';
+
+        return '';
     }
 
     // '' = se puede recalcular. Con el día cerrado su foto manda: primero se reabre el día.
@@ -554,32 +663,16 @@ class ctrl extends core {
 
                 // Solo cuentan las formas de la lista del módulo (turnCounts); lo demás se ignora.
                 // Efectivo: lo contado, y lo esperado de un efectivo que se dejó vacío.
+                $math     = $this->declareMath($this->turnCounts($turn, $stats), $counts, $stats['expected']);
+                $declared = $math['rows'];
                 $byMethod = [];
-                $cash     = 0;
-                $blind    = true;
-                $gap      = 0;
-                $any      = false;
 
-                foreach ($this->turnCounts($turn, $stats) as $row) {
-                    $value = array_key_exists($row['id'], $counts) ? $counts[$row['id']] : null;
+                foreach ($declared as $row) $byMethod[$row['id']] = $row['counted'];
 
-                    $byMethod[$row['id']] = $value;
-
-                    if ($value !== null) {
-                        $any  = true;
-                        $gap += $value - $row['expected'];
-                    }
-
-                    if (!$row['is_cash']) continue;
-
-                    $cash += $value ?? $row['expected'];
-
-                    if ($value !== null) $blind = false;
-                }
-
-                $counted    = $blind ? $stats['expected'] : round($cash, 2);
+                $counted    = $math['counted_cash'];
                 $difference = round($counted - $stats['expected'], 2);
-                $gap        = round($gap, 2);
+                $gap        = $math['gap'];
+                $any        = $math['any'];
 
                 $this->saveCutRows($id, $stats, $byMethod);
 
@@ -599,11 +692,14 @@ class ctrl extends core {
 
                 // counted: se contó al menos una forma de pago; gap = contado - esperado de las contadas.
                 // difference: la del efectivo (counted_cash - expected_cash).
+                // counts: cada forma con lo esperado al cerrar y lo declarado; el aviso de cerrado
+                // enseña su faltante o sobrante (la declaración es a ciegas).
                 return $this->ok('Turno ' . $turn['folio'] . ' cerrado. ' . $text, [
                     'id'         => $id,
                     'difference' => $difference,
                     'gap'        => $gap,
-                    'counted'    => $any
+                    'counted'    => $any,
+                    'counts'     => $declared
                 ]);
             });
         }, 'No se pudo cerrar el turno.');
@@ -689,6 +785,120 @@ class ctrl extends core {
                 'data'   => $byStatus
             ]), 'saveCutRows turn_status insert');
         }
+    }
+
+    // -- Corregir turno --
+
+    /*  «Corregir turno» (TURN_FIX: Dueño y Supervisor), como «Modificar datos
+        del turno» de Soft Restaurant: sobrescribe lo declarado de un turno
+        cerrado, sin motivo, sin reabrir y también con su día cerrado. counts
+        como closeTurn; una forma que no llega se queda como estaba. Lo nuevo
+        queda en turn_payment.counted y turn.counted_cash; lo que cambió, como una
+        línea en reopen_reason («Reaperturas y recálculos» del corte). Lo
+        cobrado, lo esperado, las fechas y quien cerró no cambian. */
+    public function fixCount() {
+        $fail = $this->need(self::TURN_FIX, 'corregir turnos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id    = $this->postId();
+        $token = $this->post('token');
+
+        $again = $this->tokenResult($token);
+        if ($again) return $again;
+
+        $counts = $this->postCounts();
+
+        if ($id <= 0)          return $this->fail(422, 'Falta el turno.');
+        if ($counts === false) return $this->fail(422, 'Revisa lo declarado: cada forma de pago lleva una cantidad de $0.00 a ' . money(self::MAX_CASH) . '.');
+
+        $answer = $this->attempt(function () use ($id, $counts) {
+            return $this->transaction(function () use ($id, $counts) {
+                $turn = $this->qLockTurn($id, $this->branchId());
+
+                if (!$turn) return $this->fail(404, "El turno {$id} no existe en " . $this->scope()['branch'] . '.');
+
+                $block = $this->fixBlock($turn);
+                if ($block !== '') return $this->fail(409, $block);
+
+                $expected = (float) $turn['expected_cash'];
+                $list     = $this->fixRows($turn);
+                $after    = $this->declareMath($list, $counts, $expected);
+                $changes  = [];
+
+                // Mismo orden que $list: renglón por renglón, lo que cambió.
+                foreach ($after['rows'] as $i => $row) {
+                    $old = $list[$i]['counted'];
+                    $new = $row['counted'];
+
+                    if ($old === null && $new === null) continue;
+                    if ($old !== null && $new !== null && abs($old - $new) < 0.005) continue;
+
+                    $changes[] = ['id' => $row['id'], 'name' => $row['name'], 'before' => $old, 'after' => $new];
+                }
+
+                if (!$changes) return $this->fail(422, 'No cambiaste nada: escribe lo correcto en la forma de pago que estaba mal.');
+
+                // Lo nuevo en el renglón de la forma en el corte; si no tiene (no se cobró ni se declaró), uno con cobrado $0.
+                $cut = [];
+
+                foreach ($this->qTurnCutPayments($id) as $row) {
+                    if ($row['id'] !== null) $cut[(int) $row['id']] = true;
+                }
+
+                foreach ($changes as $change) {
+                    if (isset($cut[$change['id']])) {
+                        $this->must($this->qUpdateTurnPayment([
+                            'values' => ['counted', 'updated_at = NOW()'],
+                            'where'  => ['turn_id', 'payment_method_id', 'active = 1'],
+                            'data'   => [$change['after'], $id, $change['id']]
+                        ]), 'fixCount turn_payment');
+
+                        continue;
+                    }
+
+                    $this->must($this->qCreateTurnPayment([
+                        'values' => ['turn_id', 'payment_method_id', 'amount', 'counted', 'active'],
+                        'data'   => [$id, $change['id'], 0, $change['after'], 1]
+                    ]), 'fixCount turn_payment insert');
+                }
+
+                // El rastro, como Recalcular: «02/12/2026 9:40 AM · Corregido por …: Efectivo $4,500.00 » $450.00».
+                $stamp = date('d/m/Y g:i A') . ' · ' . $this->fixNote($changes);
+                $prior = trim((string) $turn['reopen_reason']);
+                $notes = $prior === '' ? $stamp : $prior . "\n" . $stamp;
+
+                $this->must($this->qUpdateTurn([
+                    'values' => ['counted_cash', 'reopen_reason', 'updated_at = NOW()'],
+                    'where'  => ['id'],
+                    'data'   => [$after['counted_cash'], $notes, $id]
+                ]), 'fixCount turn');
+
+                // Las palabras de Soft al guardar. counted: quedó declarada al menos una forma;
+                // gap = declarado - esperado de las declaradas (la regla del cierre).
+                return $this->ok('Datos del turno actualizados', [
+                    'id'      => $id,
+                    'folio'   => (string) $turn['folio'],
+                    'gap'     => $after['gap'],
+                    'counted' => $after['any'],
+                    'counts'  => $after['rows']
+                ]);
+            });
+        }, 'No se pudo corregir el turno.');
+
+        $this->rememberToken($token, $answer);
+
+        return $answer;
+    }
+
+    // La línea del rastro: quién corrigió y cada forma que cambió, lo de antes » lo de ahora.
+    private function fixNote(array $changes) {
+        $amount = function ($value) { return $value === null ? 'sin declarar' : money($value); };
+        $lines  = array_map(function ($c) use ($amount) {
+            return $c['name'] . ' ' . $amount($c['before']) . ' » ' . $amount($c['after']);
+        }, $changes);
+        $who    = isset($_SESSION['user']) ? trim((string) $_SESSION['user']) : '';
+
+        return ($who !== '' ? 'Corregido por ' . $who : 'Corregido') . ': ' . implode(' · ', $lines);
     }
 
     // -- Recalcular --

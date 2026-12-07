@@ -49,8 +49,65 @@ class PaymentMethods extends Templates {
                     class: 'col-12 col-lg-2',
                     text: 'Nuevo método',
                     onClick: () => this.add()
+                },
+                {
+                    opc: 'button',
+                    id: 'btnSaleRules',
+                    class: 'col-12 col-lg-3',
+                    text: 'Anticipo de apartado',
+                    color_btn: 'outline',
+                    onClick: () => this.saleRules()
                 }
             ]
+        });
+    }
+
+    // -- Anticipo de apartado --
+    // Lo mínimo que la caja cobra al apartar en Ventas, en % del total. Es de la sucursal.
+
+    async saleRules() {
+        const response = await useFetch({ url: this._link, data: { opc: 'getSaleRules' } });
+
+        if (!response || response.status != 200) return notify(response);
+
+        const percent = Number(response.data.layaway_min_percent);
+
+        this.csModal({
+            id: 'modalSaleRules',
+            title: 'Anticipo de apartado',
+            subtitle: 'Lo mínimo que se cobra al apartar en Ventas',
+            lucideIcon: 'package-check',
+            json: [
+                {
+                    id: 'srHelp',
+                    tipo: 'html',
+                    class: 'w-full',
+                    html: '<p class="cp-pm-nota">Al apartar, el cliente deja este porcentaje del total y se lleva el producto cuando liquida. Con 0 no se pide mínimo.</p>'
+                },
+                { id: 'layaway_min_percent', lbl: 'Anticipo mínimo (%)', tipo: 'number', min: 0, max: 100, step: 'any', required: true, class: 'w-full sm:w-1/2', value: percent }
+            ],
+            onSave: (values, close) => this.saveSaleRules(values, close)
+        });
+    }
+
+    saveSaleRules(values, close) {
+        const raw     = String(values.layaway_min_percent ?? '').trim();
+        const percent = Number(raw);
+
+        if (raw === '' || !(percent >= 0 && percent <= 100)) {
+            warnBox('El anticipo mínimo debe ser un número de 0 a 100.');
+            return;
+        }
+
+        return saveFrom('modalSaleRules', async () => {
+            const response = await useFetch({ url: this._link, data: { opc: 'editSaleRules', layaway_min_percent: raw } });
+
+            if (response && response.status == 200) {
+                close();
+                afterSave(response);
+            } else {
+                notify(response);
+            }
         });
     }
 
@@ -255,7 +312,9 @@ class PaymentMethods extends Templates {
         this.csModal({
             id: 'modalPaymentMethod',
             title: 'Editar método de pago',
-            subtitle: 'Cambia los datos de esta forma de cobro',
+            subtitle: response.data.branch_id === null && response.data.company_id !== null
+                ? 'Forma base: el cambio aplica a todas las sucursales'
+                : 'Cambia los datos de esta forma de cobro',
             lucideIcon: 'credit-card',
             json: this.jsonForm(response.data, options),
             onSave: (values, close) => this.save('editPaymentMethod', { ...values, id }, close)
@@ -317,11 +376,15 @@ class PaymentMethods extends Templates {
 
         body.children('tr').has('.cp-orden-grip').addClass('cp-orden-fila');
 
+        // Las base solo entre las base y las terminales entre las terminales (siempre van después).
+        const group = (tr) => $(tr).find('.cp-orden-grip').data('group');
+
         Sortable.create(body[0], {
             draggable: 'tr.cp-orden-fila',
             handle: '.cp-orden-grip',
             animation: 150,
             ghostClass: 'cp-orden-fantasma',
+            onMove: (e) => group(e.dragged) === group(e.related),
             onEnd: (e) => {
                 if (e.oldIndex !== e.newIndex) this.saveOrder();
             }
@@ -341,10 +404,19 @@ class PaymentMethods extends Templates {
         this.ls();
     }
 
+    // Una base es de toda la empresa: activarla o desactivarla cambia todas las sucursales.
+    isBase(id) {
+        return $(`#tbPaymentMethods .cp-orden-grip[data-id="${Number(id)}"]`).data('group') === 'base';
+    }
+
     status(id, active) {
+        const where = this.isBase(id) ? ' en todas las sucursales' : '';
+
         confirmSend(this, {
             title: active ? '¿Activar el método de pago?' : '¿Desactivar el método de pago?',
-            text: active ? 'Volverá a estar disponible para cobrar.' : 'Dejará de estar disponible para cobrar. Los cobros ya registrados no cambian.',
+            text: active
+                ? `Volverá a estar disponible para cobrar${where}.`
+                : `Dejará de estar disponible para cobrar${where}. Los cobros ya registrados no cambian.`,
             danger: !active,
             data: { opc: 'statusPaymentMethod', id, active },
             done: (response) => afterSave(response, () => this.ls())

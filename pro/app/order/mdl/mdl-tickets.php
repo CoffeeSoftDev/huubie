@@ -8,7 +8,8 @@
     del ctrl que llegue en 'opc', y los de un trait cuentan. */
 trait TicketVisor {
 
-    // Los tickets capturados en [desde, hasta), lo mas nuevo arriba. $limit: uno de mas para saber si se corto.
+    /*  Los tickets capturados en [desde, hasta), lo mas nuevo arriba. $limit: uno de mas para saber si se corto.
+        charge_kind = de que es el cargo vivo: 'pending' (nacio «Pendiente venta V…», antes del 06/12/2026) o 'credit'. */
     protected function qTicketList($branchId, $from, $to, $limit) {
         return $this->qRows("
             SELECT
@@ -16,9 +17,18 @@ trait TicketVisor {
                 s.folio,
                 s.sale_type_id,
                 s.sale_status_id,
+                s.delivery_status,
                 s.created_at,
                 s.delivery_date,
                 s.delivery_time,
+                IFNULL((SELECT IF(r.description LIKE 'Pendiente venta %', 'pending', 'credit')
+                          FROM {$this->pos}receivable r
+                         WHERE r.sale_id = s.id
+                           AND r.kind = 'cargo'
+                           AND IFNULL(r.active, 1) = 1
+                           AND r.deleted_at IS NULL
+                         ORDER BY r.id
+                         LIMIT 1), '') AS charge_kind,
                 s.total,
                 IFNULL(s.tip_amount, 0) AS tip_amount,
                 IFNULL(st.name, '')     AS status,
