@@ -342,7 +342,7 @@ class ctrl extends core {
         return $id;
     }
 
-    // La categoría de la sucursal con el nombre de la de la Matriz. Si la tiene inactiva, la copia queda sin categoría.
+    // La categoría de la sucursal con el nombre de la del producto de la empresa. Si la tiene inactiva, la copia queda sin categoría.
     private function branchCategory($source) {
         if ($source['category'] === null || $source['category'] === '') return null;
 
@@ -350,7 +350,7 @@ class ctrl extends core {
 
         if ($found) return (int) $found['active'] === 1 ? (int) $found['id'] : null;
 
-        // La copia se lleva el ícono y el color de la de la Matriz (NULL = automático por el nombre / gris).
+        // La copia se lleva el ícono y el color de la original (NULL = automático por el nombre / gris).
         $this->must($this->qCreateCategory([
             'values' => ['name', 'description', 'icon', 'color', 'branch_id', 'active'],
             'data'   => [$source['category'], $source['category_description'], $source['category_icon'], $source['category_color'], $this->branchId(), 1]
@@ -447,7 +447,7 @@ class ctrl extends core {
         if ($subcategoryId === null) return null;
         if ($categoryId === null)    return $this->fail(400, 'Elige primero la categoría de la subcategoría.');
 
-        // La que ya tenía se queda aunque sea de la Matriz (como en categoryProblem).
+        // La que ya tenía se queda aunque sea de otra sucursal (como en categoryProblem).
         if ((int) $keepId > 0 && $subcategoryId === (int) $keepId) return null;
 
         $subcategory = $this->qGetSubcategory($subcategoryId, $this->branchId());

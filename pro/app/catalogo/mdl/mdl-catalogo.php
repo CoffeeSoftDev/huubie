@@ -612,7 +612,7 @@ class mdl extends CRUD {
         ", [$productId]);
     }
 
-    // Otros productos con la misma foto (la copia de «Hacer propio» comparte la de la Matriz).
+    // Otros productos con la misma foto (la copia de «Hacer propio» comparte la del producto de la empresa).
     public function qCountProductsWithImage($image, $exceptId) {
         return $this->qCount("
             SELECT COUNT(*)
