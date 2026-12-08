@@ -673,7 +673,8 @@ class ctrl extends core {
                     'name'     => trim((string) $p['name']),
                     'price'    => round((float) $p['price'], 2),
                     'category' => (string) $p['category'] !== '' ? (string) $p['category'] : 'Otros',
-                    'branch'   => (string) $p['branch'],
+                    // branch_id NULL = producto de la empresa (Catálogo › «Pertenece a»).
+                    'branch'   => $p['branch_id'] === null ? 'Todas las sucursales' : (string) $p['branch'],
                     'store'    => (int) $p['in_catalog'] === 1,
                     'picked'   => $on
                 ];

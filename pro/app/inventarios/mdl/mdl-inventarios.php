@@ -149,9 +149,12 @@ class mdl extends CRUD {
     }
 
     // -- Productos del Catalogo que llevan inventario --
-    /*  Los de la sucursal y los de la Matriz que la sucursal no tiene con el mismo
-        nombre (la regla de Catalogo y Pedidos). Solo is_inventoriable = 1 y solo
-        product (se vende) y supply (insumo): servicios y paquetes no se cuentan. */
+    /*  Los de la sucursal y los compartidos que la sucursal no tiene con el
+        mismo nombre (la regla de Catalogo y Pedidos). Compartido = producto de
+        la empresa (branch_id NULL, «Todas las sucursales», 08/12/2026) o insumo
+        de la Matriz (los insumos siguen con esa regla). Solo is_inventoriable = 1
+        y solo product (se vende) y supply (insumo): servicios y paquetes no se
+        cuentan. Params: [empresa, sucursal, matriz, sucursal]. */
 
     // $all: sin mirar is_inventoriable (el Catálogo de insumos: un insumo lo lleva siempre).
     private function qVisibleProducts($all = false) {
@@ -165,7 +168,7 @@ class mdl extends CRUD {
             {$inventoriable}
             AND (
                 p.branch_id = ?
-                OR (p.branch_id = ? AND NOT EXISTS (
+                OR ((p.branch_id IS NULL OR (p.kind = 'supply' AND p.branch_id = ?)) AND NOT EXISTS (
                     SELECT 1
                     FROM {$this->pos}product t
                     WHERE t.company_id = p.company_id
@@ -223,7 +226,7 @@ class mdl extends CRUD {
 
     // -- Productos de venta en el Catálogo de insumos (lleven inventario o no) --
 
-    // Los que ve la sucursal: los suyos y los de la Matriz sin uno propio con el mismo nombre.
+    // Los que ve la sucursal: los suyos y los de la empresa sin uno propio con el mismo nombre.
     public function qProductRows($companyId, $branchId, $mainId) {
         return $this->qRows("
             SELECT
@@ -258,7 +261,7 @@ class mdl extends CRUD {
         ", [$id, $companyId, $branchId, $mainId, $branchId]);
     }
 
-    // Otros con la misma foto (la copia de «Hacer propio» comparte la de la Matriz): no se borra del disco.
+    // Otros con la misma foto (la copia de «Hacer propio» comparte la del original): no se borra del disco.
     public function qCountItemsWithImage($image, $exceptId) {
         return $this->qCount("SELECT COUNT(*) FROM {$this->pos}product WHERE image = ? AND id <> ?", [$image, $exceptId]);
     }

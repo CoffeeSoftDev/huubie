@@ -288,13 +288,6 @@ class core extends mdl {
         return $this->adopted ? $this->adopted['home'] : $this->branchId();
     }
 
-    // Matriz = la primera sucursal activa de la empresa: en BD no hay marca.
-    protected function mainBranchId() {
-        $main = $this->qFirstBranch($this->companyId());
-
-        return $main ? (int) $main['id'] : $this->branchId();
-    }
-
     // URL del logo de la empresa para el ticket impreso ('' si no ha subido uno).
     // 4 = los dirname() de app/order/ctrl/ a pro/ (companyLogoUrl, _CoffeeSoft.php).
     protected function companyLogo() {

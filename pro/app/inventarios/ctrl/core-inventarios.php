@@ -654,8 +654,9 @@ class core extends mdl {
     // -- Ficha de inventario (Stock › «Abrir ficha» y Catálogo de insumos › Productos) --
     /*  Lo de la ficha que se ve sin tocarse (foto, nombre, categoría, precio,
         costo) y su sección Inventario. «Lleva inventario», unidad y vida útil
-        son del producto: solo los cambia la sucursal dueña (los de la Matriz se
-        cambian en la Matriz, como en el Catálogo de venta). Área, mínimo,
+        son del producto: los cambia la sucursal dueña o, si es de todas las
+        sucursales (branch_id NULL), cualquiera, como en el Catálogo de venta.
+        Los insumos de la Matriz se cambian en la Matriz. Área, mínimo,
         máximo y lotes los cambia cualquiera que pueda editar. Cada ctrl pide
         su permiso antes de llamarlas. */
 
@@ -680,7 +681,7 @@ class core extends mdl {
                 'unit_id'          => $p['unit_id'] ? (int) $p['unit_id'] : '',
                 'shelf_life_days'  => $p['shelf_life_days'] === null ? '' : (int) $p['shelf_life_days'],
                 'is_inventoriable' => $supply ? 1 : (int) $p['is_inventoriable'],
-                'own'              => (int) $p['branch_id'] === $this->branchId()
+                'own'              => $p['branch_id'] === null || (int) $p['branch_id'] === $this->branchId()
             ],
             'units'     => $this->fichaUnits($this->companyId(), (int) $p['unit_id']),
             'areas'     => $this->fichaAreas($this->companyId(), $this->branchId()),
@@ -695,9 +696,9 @@ class core extends mdl {
 
         $id     = (int) $p['id'];
         $supply = $p['kind'] === 'supply';
-        $own    = (int) $p['branch_id'] === $this->branchId();
+        $own    = $p['branch_id'] === null || (int) $p['branch_id'] === $this->branchId();
 
-        // De la Matriz: se quedan como están.
+        // Insumo de la Matriz visto desde otra sucursal: se quedan como están.
         $product = $own
             ? $this->fichaProductInput($this->companyId(), (int) $p['unit_id'], $supply)
             : ['unit_id' => $p['unit_id'] ? (int) $p['unit_id'] : null, 'shelf_life_days' => $p['shelf_life_days'] === null ? null : (int) $p['shelf_life_days']];

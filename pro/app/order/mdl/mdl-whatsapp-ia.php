@@ -16,7 +16,7 @@
         demas que mande se ignora y queda anotado en la propuesta.
       - Catalogo: el de Tienda en linea (in_catalog) o la lista propia
         (wa_agent_product), segun wa_agent.catalog_mode. Los productos de la
-        Matriz cuentan para todas las sucursales, como en Pedidos.
+        empresa («Todas las sucursales») cuentan para todas, como en Pedidos.
       - Las de lectura no escriben, salvo portal_enlace: crea el enlace del
         portal del cliente si no lo tenia (el de Clientes › Comprobantes).
       - Las tres de F4 (pedido_borrador, pasar_a_persona, comprobante_guardar)
@@ -239,8 +239,8 @@ trait WhatsAppAgentAI {
         return $this->qRows("SELECT company_id FROM {$this->crm}wa_agent WHERE enabled = 1 ORDER BY company_id");
     }
 
-    // El catalogo propio del agente (catalog_mode = 'own'), de la sucursal y de la Matriz.
-    protected function qWaAgentProducts($companyId, $branchId, $mainId) {
+    // El catalogo propio del agente (catalog_mode = 'own'), de la sucursal y de la empresa (branch_id NULL).
+    protected function qWaAgentProducts($companyId, $branchId) {
         return $this->qRows("
             SELECT p.id, p.name, IFNULL(p.description, '') AS description, IFNULL(p.price, 0) AS price,
                    IFNULL(TRIM(c.name), '') AS category, p.branch_id
@@ -248,12 +248,12 @@ trait WhatsAppAgentAI {
             INNER JOIN {$this->pos}product p ON p.id = ap.product_id AND p.company_id = ap.company_id
             LEFT JOIN {$this->pos}category c ON c.id = p.category_id AND IFNULL(c.active, 1) = 1
             WHERE ap.company_id = ?
-                AND p.branch_id IN (?, ?)
+                AND (p.branch_id = ? OR p.branch_id IS NULL)
                 AND IFNULL(p.active, 1) = 1
                 AND IFNULL(p.is_custom, 0) = 0
                 AND p.kind IN ('product', 'service')
             ORDER BY (c.id IS NULL), c.name, p.name, p.id
-        ", [$companyId, $branchId, $mainId]);
+        ", [$companyId, $branchId]);
     }
 
     /*  Pedidos (1) y pedidos de la tienda (4) de la sucursal que son de este
@@ -610,7 +610,6 @@ trait WhatsAppAgentAI {
     // Lo que el modelo sabe del chat; las herramientas leen SOLO de aqui.
     protected function agentContext(array $agent, array $chat) {
         $company  = $this->qCompany((int) $chat['company_id']);
-        $main     = $this->qFirstBranch((int) $chat['company_id']);
         $branchId = (int) $chat['branch_id'];
         $digits   = preg_replace('/\D/', '', (string) $chat['phone']);
         $phone10  = strlen($digits) >= 10 ? substr($digits, -10) : '';
@@ -627,7 +626,6 @@ trait WhatsAppAgentAI {
             'branch_id'  => $branchId,
             'branch'     => (string) $chat['branch'],
             'address'    => trim((string) $chat['address']),
-            'main_id'    => $main ? (int) $main['id'] : $branchId,
             'phone10'    => $phone10,
             'customer'   => $customer,
             'name'       => $this->agentFirstName($customer ? $customer['name'] : $chat['name']),
@@ -1167,7 +1165,7 @@ trait WhatsAppAgentAI {
         ];
     }
 
-    // Catalogo propio: si la sucursal y la Matriz tienen el mismo nombre, se queda el de la sucursal.
+    // Catalogo propio: si la sucursal y la empresa tienen el mismo nombre, se queda el de la sucursal.
     private function agentDedupe(array $rows, $branchId) {
         $out = [];
 

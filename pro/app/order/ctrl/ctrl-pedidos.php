@@ -608,7 +608,7 @@ class ctrl extends core {
                 $customers[] = ['id' => (int) $c['id'], 'valor' => $this->customerLabel($c['name'], $c['phone'])];
             }
 
-            foreach ($this->qCatalogProducts($this->companyId(), $this->branchId(), $this->mainBranchId()) as $p) {
+            foreach ($this->qCatalogProducts($this->companyId(), $this->branchId()) as $p) {
                 $category = $p['category'] !== '' ? $p['category'] : 'Sin categoría';
                 $key      = mb_strtolower($category, 'UTF-8');
 
@@ -1272,7 +1272,7 @@ class ctrl extends core {
                     $line['price']      = (float) $old['price'];
                 } else {
                     $productId = isset($item['product_id']) ? (int) $item['product_id'] : 0;
-                    $product   = $productId > 0 ? $this->qGetCatalogProduct($productId, $this->companyId(), $this->branchId(), $this->mainBranchId()) : null;
+                    $product   = $productId > 0 ? $this->qGetCatalogProduct($productId, $this->companyId(), $this->branchId()) : null;
 
                     if (!$product) return $this->fail(422, "{$pos}: ese producto ya no está en el catálogo.");
 

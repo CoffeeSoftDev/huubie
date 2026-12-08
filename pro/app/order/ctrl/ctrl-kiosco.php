@@ -11,7 +11,7 @@
       - El token es lo unico que identifica al kiosco. Token que no existe o
         sucursal inactiva: 404 sin decir cual de las dos.
       - El catalogo es el de Ventas en esa sucursal (los de la sucursal mas los
-        de la Matriz que no repite por nombre), sin paquetes ni pasteles
+        de la empresa que no repite por nombre), sin paquetes ni pasteles
         personalizados. No depende del switch «Catálogo» de la tienda en linea.
       - Precio y nombre salen de la base, nunca del navegador.
       - El pedido NO es una venta: queda en kiosk_order (status open) hasta que
@@ -246,11 +246,7 @@ class PublicKiosk extends mdl {
     // -- Consultas --
 
     private function products($kiosk) {
-        $company = (int) $kiosk['company_id'];
-        $branch  = (int) $kiosk['branch_id'];
-        $main    = $this->qFirstBranch($company);
-
-        return $this->qStoreProducts($company, $branch, $main ? (int) $main['id'] : $branch, false);
+        return $this->qStoreProducts((int) $kiosk['company_id'], (int) $kiosk['branch_id'], false);
     }
 
     // -- Formato --

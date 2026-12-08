@@ -372,11 +372,7 @@ class PublicStore extends mdl {
     // -- Consultas --
 
     private function products($store) {
-        $company = (int) $store['company_id'];
-        $branch  = (int) $store['branch_id'];
-        $main    = $this->qFirstBranch($company);
-
-        return $this->qStoreProducts($company, $branch, $main ? (int) $main['id'] : $branch, true);
+        return $this->qStoreProducts((int) $store['company_id'], (int) $store['branch_id'], true);
     }
 
     // El ultimo pedido de ese telefono desde $since, con lo que se compara un envio repetido.

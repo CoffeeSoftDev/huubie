@@ -21,8 +21,9 @@ require_once __DIR__ . '/../mdl/mdl-tienda.php';
       - Rechazar (queda Cancelado y tipo 4) solo mientras no se acepta y sin
         abonos. Ya aceptado es un pedido como cualquier otro: se cancela en
         Pedidos con sus reglas, y en la bandeja sale «Cancelado en Pedidos».
-      - El switch «En tienda» de un producto de la Matriz vale para todas las
-        sucursales que lo comparten (product.in_catalog es del producto). */
+      - El switch «En tienda» de un producto de todas las sucursales (de la
+        empresa, branch_id NULL) vale para todas las que lo venden
+        (product.in_catalog es del producto). */
 class ctrl extends core {
 
     use OnlineStore;
@@ -81,7 +82,7 @@ class ctrl extends core {
             [$from, $to] = $this->dayRange(date('Y-m-d'));
 
             $counts   = $this->qWebOrderCounts($this->branchId(), $from, $to);
-            $products = $this->qStoreProducts($this->companyId(), $this->branchId(), $this->mainBranchId(), true);
+            $products = $this->qStoreProducts($this->companyId(), $this->branchId(), true);
 
             return [
                 'status'   => 200,
@@ -147,7 +148,7 @@ class ctrl extends core {
 
                 if ($active === 0) return $this->ok('Tienda cerrada. El enlace ya no recibe pedidos.');
 
-                $products = $this->qStoreProducts($this->companyId(), $this->branchId(), $this->mainBranchId(), true);
+                $products = $this->qStoreProducts($this->companyId(), $this->branchId(), true);
 
                 if (!$products) return $this->ok('Tienda abierta, pero sin productos: elige cuáles salen en la pestaña «Productos».');
 
@@ -190,13 +191,11 @@ class ctrl extends core {
 
         return $this->attempt(function () use ($filter) {
             $canEdit    = Permission::can(self::STORE, 'update');
-            $mainId     = $this->mainBranchId();
-            $isMain     = $mainId === $this->branchId();
             $rows       = [];
             $categories = [];
             $inStore    = 0;
 
-            foreach ($this->qStoreProducts($this->companyId(), $this->branchId(), $mainId) as $p) {
+            foreach ($this->qStoreProducts($this->companyId(), $this->branchId()) as $p) {
                 $on = (int) $p['in_catalog'] === 1;
 
                 if ($on) $inStore++;
@@ -207,7 +206,8 @@ class ctrl extends core {
                 if ($filter === 'on' && !$on)  continue;
                 if ($filter === 'off' && $on)  continue;
 
-                $rows[] = $this->productRow($p, $on, $canEdit, !$isMain && (int) $p['branch_id'] === $mainId, $category);
+                // branch_id NULL = de todas las sucursales (Catálogo › «Pertenece a»).
+                $rows[] = $this->productRow($p, $on, $canEdit, $p['branch_id'] === null, $category);
             }
 
             $options = [];
@@ -225,7 +225,7 @@ class ctrl extends core {
     }
 
     /*  Prende o apaga «En tienda» de uno o varios productos. Solo los del
-        catalogo de esta sucursal (los suyos y los de la Matriz que comparte). */
+        catalogo de esta sucursal (los suyos y los de todas las sucursales). */
     public function setStoreProducts() {
         $fail = $this->needStore('update') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -243,7 +243,7 @@ class ctrl extends core {
         return $this->attempt(function () use ($ids, $on) {
             return $this->transaction(function () use ($ids, $on) {
                 $allowed = array_map('intval', array_column(
-                    $this->qStoreProducts($this->companyId(), $this->branchId(), $this->mainBranchId()), 'id'
+                    $this->qStoreProducts($this->companyId(), $this->branchId()), 'id'
                 ));
 
                 $foreign = array_diff($ids, $allowed);
@@ -591,7 +591,7 @@ class ctrl extends core {
             'Categoría'   => h($category),
             'Precio'      => '<span class="font-semibold text-gray-800">' . money($p['price']) . '</span>',
             'Origen'      => $shared
-                ? '<span class="ord-pill bg-violet-50 text-violet-700">Matriz</span><div class="ord-sub">Cambia en todas las sucursales</div>'
+                ? '<span class="ord-pill bg-violet-50 text-violet-700">Todas las sucursales</span><div class="ord-sub">Cambia en todas las sucursales</div>'
                 : '<span class="ord-pill bg-slate-100 text-slate-600">Sucursal</span>',
             'En tienda'   => $on
                 ? '<span class="ord-pill bg-emerald-50 text-emerald-700">Sí sale</span>'

@@ -5,8 +5,8 @@
       - «Pedidos»: la bandeja de lo que llega por el enlace. Aceptar lo pasa a
         Pedidos (pide turno abierto); rechazar pide motivo. Los dos ofrecen
         avisarle al cliente por WhatsApp con el mensaje ya escrito.
-      - «Productos»: qué sale en la tienda. Un producto de la Matriz es de
-        todas las sucursales que lo comparten: cambiarlo aquí lo cambia allá.
+      - «Productos»: qué sale en la tienda. Un producto de todas las
+        sucursales es de la empresa: cambiarlo aquí lo cambia en las demás.
 
     La página pública (pedir.php) es otra: no usa esta clase.
     Los estilos tnd-* se inyectan desde aquí (storeCSS) para no tocar order.css.
@@ -873,7 +873,7 @@ class OnlineShop extends Templates {
         if ($.fn.DataTable.isDataTable('#tbStoreProducts')) $('#tbStoreProducts').DataTable().draw();
     }
 
-    // Uno de la Matriz se confirma: el cambio es de todas las sucursales que lo comparten.
+    // Uno de todas las sucursales se confirma: el cambio es de todas las que lo venden.
     async toggleProduct(id, on, shared) {
         if (this.saving) return;
 
@@ -881,7 +881,7 @@ class OnlineShop extends Templates {
             const r = await alert({
                 icon:     'question',
                 title:    on ? '¿Agregarlo a la tienda?' : '¿Quitarlo de la tienda?',
-                text:     'Es un producto de la Matriz: el cambio aplica en la tienda de todas las sucursales que lo venden.',
+                text:     'Es un producto de todas las sucursales: el cambio aplica en la tienda de todas las que lo venden.',
                 btn1:     true,
                 btn1Text: on ? 'Agregar' : 'Quitar',
                 btn2:     true,
@@ -910,7 +910,7 @@ class OnlineShop extends Templates {
         const r    = await alert({
             icon:     'question',
             title:    on ? `¿Agregar ${what} a la tienda?` : `¿Quitar ${what} de la tienda?`,
-            text:     'Son los que deja ver el filtro de ahora, en todas las páginas. Los de la Matriz cambian también en las demás sucursales.',
+            text:     'Son los que deja ver el filtro de ahora, en todas las páginas. Los de todas las sucursales cambian también en las demás.',
             btn1:     true,
             btn1Text: on ? 'Agregar' : 'Quitar',
             btn2:     true,

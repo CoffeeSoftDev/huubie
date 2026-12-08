@@ -362,7 +362,12 @@ class ctrl extends core {
             }
 
             if ($destBranch !== $this->branchId() && !$this->qProduct($id, $this->companyId(), $destBranch, $this->mainBranchId())) {
-                return $this->fail(400, "«{$p['name']}» no está en el Catálogo de " . $this->shortBranch($dest['branch'] ?? '') . ': dalo de alta en la Matriz para que lo vean todas las sucursales.');
+                // Un producto se comparte con «Pertenece a: Todas las sucursales»; un insumo, dándolo de alta en la Matriz.
+                $how = $p['kind'] === 'supply'
+                    ? 'dalo de alta en la Matriz para que lo vean todas las sucursales.'
+                    : 'en el Catálogo de venta márcalo «Todas las sucursales».';
+
+                return $this->fail(400, "«{$p['name']}» no está en el Catálogo de " . $this->shortBranch($dest['branch'] ?? '') . ': ' . $how);
             }
 
             $lines[$id] = ['product_id' => $id, 'name' => $p['name'], 'unit' => $p['unit'] ?: 'PZA', 'quantity' => $qty, 'cost' => round((float) $p['cost'], 4)];

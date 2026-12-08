@@ -9,10 +9,10 @@
       - online_store es una fila por sucursal. Sin fila = la tienda nunca se
         configuro: ctrl-tienda la crea apagada la primera vez que se abre.
       - Que productos salen: el mismo filtro de Pedidos (qCatalogProducts:
-        los de la sucursal mas los de la Matriz que la sucursal no repite por
+        los de la sucursal mas los de la empresa que la sucursal no repite por
         nombre) y ademas product.in_catalog = 1, el switch «Catálogo» de
-        Catálogo › Productos. Un producto de la Matriz es de todas las
-        sucursales que lo comparten: prenderlo aqui lo prende en todas.
+        Catálogo › Productos. Un producto de la empresa («Todas las
+        sucursales») es de todas: prenderlo aqui lo prende en todas.
       - Paquetes (kind 'bundle') y pasteles personalizados no salen: Pedidos
         no sabe editarlos y un pedido aceptado se edita en Pedidos.
       - Un pedido de la tienda es una venta con sale_type_id 4 (E-commerce) en
@@ -87,10 +87,11 @@ trait OnlineStore {
 
     // -- Productos --
 
-    /*  El catalogo de la sucursal (filtro de Pedidos) con su marca de tienda.
+    /*  El catalogo de la sucursal (filtro de Pedidos: los suyos y los de la
+        empresa, branch_id NULL) con su marca de tienda.
         $onlyStore = true deja solo los que salen en la tienda (in_catalog = 1).
-        Params: [empresa, sucursal, matriz, sucursal, sucursal]. */
-    protected function qStoreProducts($companyId, $branchId, $mainId, $onlyStore = false) {
+        Params: [empresa, sucursal, sucursal]. */
+    protected function qStoreProducts($companyId, $branchId, $onlyStore = false) {
         $store = $onlyStore ? 'AND IFNULL(p.in_catalog, 0) = 1' : '';
 
         return $this->qRows("
@@ -110,13 +111,13 @@ trait OnlineStore {
                 ON c.id = p.category_id
                 AND IFNULL(c.active, 1) = 1
             WHERE p.company_id = ?
-                AND p.branch_id IN (?, ?)
+                AND (p.branch_id = ? OR p.branch_id IS NULL)
                 AND IFNULL(p.is_custom, 0) = 0
                 AND p.kind IN ('product', 'service')
                 AND IFNULL(p.active, 1) = 1
                 {$store}
                 AND NOT (
-                    p.branch_id <> ?
+                    p.branch_id IS NULL
                     AND EXISTS (
                         SELECT 1
                         FROM {$this->pos}product o
@@ -129,7 +130,7 @@ trait OnlineStore {
                     )
                 )
             ORDER BY (c.id IS NULL), c.name, p.name, p.id
-        ", [$companyId, $branchId, $mainId, $branchId, $branchId]);
+        ", [$companyId, $branchId, $branchId]);
     }
 
     // Prende o apaga «sale en la tienda» de varios productos. Los ids ya vienen validados.

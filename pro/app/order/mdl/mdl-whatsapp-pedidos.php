@@ -166,13 +166,13 @@ trait WhatsAppAgentOrders {
     // -- Catalogo del agente --
 
     /*  Los productos que el agente puede ofrecer y pedir en esa sucursal.
-        $ctx: company_id, branch_id, main_id y agent['catalog_mode']. */
+        $ctx: company_id, branch_id y agent['catalog_mode']. */
     protected function agentCatalogRows(array $ctx) {
         $mode = (string) ($ctx['agent']['catalog_mode'] ?? 'store');
 
         return $mode === 'own'
-            ? $this->agentDedupe($this->qWaAgentProducts($ctx['company_id'], $ctx['branch_id'], $ctx['main_id']), $ctx['branch_id'])
-            : $this->qStoreProducts($ctx['company_id'], $ctx['branch_id'], $ctx['main_id'], true);
+            ? $this->agentDedupe($this->qWaAgentProducts($ctx['company_id'], $ctx['branch_id']), $ctx['branch_id'])
+            : $this->qStoreProducts($ctx['company_id'], $ctx['branch_id'], true);
     }
 
     // -- pedido_borrador --
@@ -608,13 +608,11 @@ trait WhatsAppAgentOrders {
             return $this->agentRefuse('La tienda en línea de la sucursal está apagada y el pedido no tendría dónde caer. Enciéndela en Tienda en línea o atiéndelo a mano.');
         }
 
-        $main    = $this->qFirstBranch($companyId);
         $catalog = [];
 
         foreach ($this->agentCatalogRows([
             'company_id' => $companyId,
             'branch_id'  => $branchId,
-            'main_id'    => $main ? (int) $main['id'] : $branchId,
             'agent'      => ['catalog_mode' => (string) ($agent['catalog_mode'] ?? 'store')]
         ]) as $row) {
             $catalog[(int) $row['id']] = $row;

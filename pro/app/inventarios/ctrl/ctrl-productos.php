@@ -11,8 +11,8 @@ require_once __DIR__ . '/core-catalogo.php';
     ficha» (fichaResponse en core-inventarios). Nombre, precio y categoría se
     cambian en el Catálogo de venta.
 
-    Los de la Matriz, en otra sucursal: «Inventario», unidad y vida útil se
-    cambian en la Matriz; área, mínimo, máximo y lotes sí desde aquí. */
+    Los de todas las sucursales (de la empresa, branch_id NULL, 08/12/2026)
+    se cambian desde cualquiera, como los de la sucursal. */
 class ctrl extends coreCatalogo {
 
     // Los filtros: categorías de los productos que ve la sucursal y las áreas de sus almacenes.
@@ -66,7 +66,7 @@ class ctrl extends coreCatalogo {
             if ($area !== null && (int) $p['warehouse_area_id'] !== $area) continue;
 
             $id   = (int) $p['id'];
-            $own  = (int) $p['branch_id'] === $this->branchId();
+            $own  = $p['branch_id'] === null || (int) $p['branch_id'] === $this->branchId();
             $min  = (float) $p['stock_min'];
             $max  = (float) $p['stock_max'];
             $wa   = (int) $p['warehouse_area_id'];
@@ -74,7 +74,7 @@ class ctrl extends coreCatalogo {
 
             $item = [
                 'id'         => $id,
-                'Producto'   => $this->itemCell($p['name'], $p['image'], 'icon-birthday', [$p['sku'], $own ? '' : 'De la Matriz']),
+                'Producto'   => $this->itemCell($p['name'], $p['image'], 'icon-birthday', [$p['sku'], $own ? '' : 'De otra sucursal']),
                 'Categoría'  => trim((string) $p['category']) !== '' ? h(trim($p['category'])) : $this->dash(),
                 'Inventario' => $this->trackCell($id, $on, $own && $edit, $own),
                 'Unidad'     => $p['unit'] ? h($p['unit']) : $this->dash(),
@@ -102,8 +102,8 @@ class ctrl extends coreCatalogo {
         return $this->listed('productos', $row);
     }
 
-    /*  El apagador de la columna: on = 1 lo enciende. Solo los de la sucursal
-        (los de la Matriz se cambian en la Matriz). Apagar pide existencia en 0. */
+    /*  El apagador de la columna: on = 1 lo enciende. Los de la sucursal y los
+        de todas las sucursales. Apagar pide existencia en 0. */
     public function inventarioProducto() {
         $fail = $this->needSave(1);
         if ($fail) return $fail;
@@ -112,7 +112,7 @@ class ctrl extends coreCatalogo {
         $on = $this->flag('on');
 
         if (!$p || $p['kind'] !== 'product') return $this->fail(404, 'Ese producto no está en el Catálogo de la sucursal.');
-        if ((int) $p['branch_id'] !== $this->branchId()) return $this->fail(409, 'Es de la Matriz: su inventario se enciende o se apaga en la Matriz.');
+        if ($p['branch_id'] !== null && (int) $p['branch_id'] !== $this->branchId()) return $this->fail(409, 'Es de otra sucursal: su inventario se enciende o se apaga allá.');
         if ((int) $p['is_inventoriable'] === $on) return $this->ok($on ? 'Ya llevaba inventario.' : 'Ya no llevaba inventario.');
 
         if ($on === 0) {
@@ -151,7 +151,7 @@ class ctrl extends coreCatalogo {
         $class = 'cp-inv' . ($on ? ' is-on' : '');
 
         if (!$canChange) {
-            $why = $own ? 'Tu rol no lo cambia' : 'Se cambia en la Matriz';
+            $why = $own ? 'Tu rol no lo cambia' : 'Se cambia en su sucursal';
 
             return '<span class="' . $class . ' is-locked" role="img" aria-label="' . ($on ? 'Lleva inventario' : 'Sin inventario') . '. ' . $why . '"></span>';
         }
