@@ -2136,8 +2136,14 @@ class OrderPay extends Templates {
 
     methodHint(m) {
         const hints = { 'banknote': 'Pago en efectivo', 'credit-card': 'Débito o crédito', 'arrow-left-right': 'Depósito o SPEI' };
+        const icon  = this.methodIcon(m);
+        const name  = String((m && m.name) || '').toLowerCase();
 
-        return hints[this.methodIcon(m)] || 'Otro método';
+        // Con Tarjeta de Débito y de Crédito en la lista, «Débito o crédito» sale en las dos y confunde.
+        if (icon === 'credit-card' && /d[eé]b/.test(name))  return 'Pago con débito';
+        if (icon === 'credit-card' && /cr[eé]d/.test(name)) return 'Pago con crédito';
+
+        return hints[icon] || 'Otro método';
     }
 
     methodColor(icon) {

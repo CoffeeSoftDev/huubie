@@ -145,8 +145,6 @@ class ctrl extends core {
             $filters = $this->listFilters();
             $items   = $this->listItems($filters);
             $many    = count($filters['branches']) > 1;
-            $open    = $this->qOpenTurn($this->branchId());
-            $openId  = $open ? (int) $open['id'] : 0;
             $print   = Permission::can(self::HISTORY, 'print');
             $all     = $this->canAll();
             $sell    = Permission::can(self::SALES, 'create');
@@ -155,8 +153,8 @@ class ctrl extends core {
 
             foreach ($items as $item) {
                 $rows[] = $item['kind'] === 'P'
-                        ? $this->orderRow($item['data'], $openId, $print, $many)
-                        : $this->saleRow($item['data'], $openId, $print, $all, $sell, $due, $many);
+                        ? $this->orderRow($item['data'], $print)
+                        : $this->saleRow($item['data'], $print, $all, $sell, $due);
             }
 
             $turns = [];
@@ -382,16 +380,14 @@ class ctrl extends core {
     }
 
     /*  Una fila de la tabla. Las claves son los encabezados. $sell: el rol vende
-        (abona y entrega apartados). $due: «Por cobrar», donde Hora se vuelve
-        Antigüedad (misma columna: historial.js alinea por posicion). $many:
-        «Todas las sucursales»: la sucursal va bajo el folio y la venta de otra
-        solo se ve e imprime (se cambia eligiendo su sucursal en la barra). */
-    private function saleRow($s, $openId, $print, $all, $sell = false, $due = false, $many = false) {
+        (abona y entrega apartados). $due: «Por cobrar», donde la Antigüedad va
+        bajo la Fecha. La venta de otra sucursal («Todas las sucursales») solo
+        se ve e imprime (se cambia eligiendo su sucursal en la barra). */
+    private function saleRow($s, $print, $all, $sell = false, $due = false) {
         $id        = (int) $s['id'];
         $statusId  = (int) $s['sale_status_id'];
         $cancelled = $statusId === self::CANCELLED;
         $own       = (int) $s['branch_id'] === $this->branchId();
-        $inTurn    = $openId > 0 && (int) $s['turn_id'] === $openId;
         $stamp     = strtotime($s['created_at']);
         $seller    = trim((string) $s['seller']);
         $methods   = trim((string) $s['methods']);
@@ -405,54 +401,52 @@ class ctrl extends core {
         if ($own && $layaway && $sell && $balance <= 0.005) $menu[] = ['icon' => 'icon-ok', 'text' => 'Entregar', 'onclick' => "orderDetail.deliver({$id})"];
         if ($own && $all && !$cancelled)                    $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
 
-        // Orden de columnas pedido por el usuario (29/11/2026): folio, creación, cliente, total, hora, métodos, estado, turno, atendió; y tipo al final (08/12/2026).
+        // Orden de columnas pedido por el usuario (08/12/2026): folio, sucursal, fecha, cliente, pago, total, deuda, atendió, tipo, estado.
         return [
-            'id'                => $id,
-            'Folio'             => $this->cellFolio($id, $s['folio'], $inTurn, $cancelled, 'V', $many ? $s['branch'] : ''),
-            'Creación'          => $this->cellDay($stamp),
-            'Cliente'           => $this->cellCustomer($s['customer'], $s['phone']),
-            'Total'             => $this->cellTotal($s['total'], $s['subtotal'], $s['discount_amount']),
-            ($due ? 'Antigüedad' : 'Hora') => $due ? $this->cellAge($s['created_at']) : $this->cellHour($stamp),
-            'Métodos de pago'   => $methods !== '' ? '<span class="text-gray-600">' . h($methods) . '</span>' : $this->cellZero(),
-            'Estado'            => $layaway ? $this->layawayPill($s['delivery_date'], $balance) : $this->statusPill($statusId, $s['status'], $balance, $charge, $charge !== '' ? $s['due_date'] : null),
-            'Turno'             => $s['turn_folio'] !== '' ? '<span class="text-gray-600 whitespace-nowrap">' . h($s['turn_folio']) . '</span>' : $this->cellZero(),
-            'Atendió'           => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
-            'Tipo'              => $this->cellKind('V'),
-            'dropdown'          => $menu
+            'id'       => $id,
+            'Folio'    => $this->cellFolio($id, $s['folio'], $cancelled, 'V'),
+            'Sucursal' => $this->cellBranch($s['branch']),
+            'Fecha'    => $this->cellDate($stamp, $due ? $this->cellAge($s['created_at']) : ''),
+            'Cliente'  => $this->cellCustomer($s['customer'], $s['phone']),
+            'Pago'     => $methods !== '' ? '<span class="text-gray-600">' . h($methods) . '</span>' : $this->cellZero(),
+            'Total'    => $this->cellTotal($s['total'], $s['subtotal'], $s['discount_amount']),
+            'Deuda'    => $this->cellDebt($cancelled ? 0 : $balance),
+            'Atendió'  => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
+            'Tipo'     => $this->cellKind('V'),
+            'Estado'   => $layaway ? $this->layawayPill($s['delivery_date'], $balance) : $this->statusPill($statusId, $s['status'], $balance, $charge, $charge !== '' ? $s['due_date'] : null),
+            'dropdown' => $menu
         ];
     }
 
-    /*  Un pedido cobrado en el periodo. Creación = el día en que se capturó el
-        pedido; Hora = la de su último cobro del periodo («cobro» debajo);
-        Atendió = quien lo cobro (si el pago no lo guardo, quien lo capturo);
-        Total = lo cobrado en el periodo y, debajo, el total del pedido.
-        $many: «Todas las sucursales»: bajo el folio, donde se cobro. */
-    private function orderRow($o, $openId, $print, $many = false) {
+    /*  Un pedido cobrado en el periodo. Fecha = la de su último cobro del
+        periodo («cobro» debajo); Sucursal = donde se cobró; Atendió = quien lo
+        cobro (si el pago no lo guardo, quien lo capturo); Total = lo cobrado en
+        el periodo y, debajo, el total del pedido; Deuda = lo que le falta al pedido. */
+    private function orderRow($o, $print) {
         $id        = (int) $o['id'];
         $statusId  = (int) $o['sale_status_id'];
         $cancelled = $statusId === self::CANCELLED;
-        $inTurn    = $openId > 0 && in_array((string) $openId, explode(',', (string) $o['turn_ids']), true);
         $seller    = trim((string) $o['seller']);
         $methods   = trim((string) $o['methods']);
-        $turns     = trim((string) $o['turns']);
+        $balance   = round($this->dueOf($o) - (float) $o['paid'], 2);
 
         $menu = [['icon' => 'icon-eye', 'text' => 'Ver', 'onclick' => "orderDetail.showOrder({$id})"]];
 
         if ($print) $menu[] = ['icon' => 'icon-print', 'text' => 'Imprimir', 'onclick' => "orderDetail.print({$id}, 'order')"];
 
         return [
-            'id'                => $id,
-            'Folio'             => $this->cellFolio($id, $o['folio'], $inTurn, $cancelled, 'P', $many ? $o['branch'] : ''),
-            'Creación'          => $this->cellDay(strtotime($o['created_at'])),
-            'Cliente'           => $this->cellCustomer($o['customer'], $o['phone']),
-            'Total'             => $this->cellCharged($o['charged'], $o['total']),
-            'Hora'              => $this->cellHour(strtotime($o['charged_at']), 'cobro'),
-            'Métodos de pago'   => $methods !== '' ? '<span class="text-gray-600">' . h($methods) . '</span>' : $this->cellZero(),
-            'Estado'            => $this->statusPill($statusId, $o['status'], $this->dueOf($o) - (float) $o['paid']),
-            'Turno'             => $turns !== '' ? '<span class="text-gray-600 whitespace-nowrap">' . h($turns) . '</span>' : $this->cellZero(),
-            'Atendió'           => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
-            'Tipo'              => $this->cellKind('P'),
-            'dropdown'          => $menu
+            'id'       => $id,
+            'Folio'    => $this->cellFolio($id, $o['folio'], $cancelled, 'P'),
+            'Sucursal' => $this->cellBranch($o['branch']),
+            'Fecha'    => $this->cellDate(strtotime($o['charged_at']), 'cobro'),
+            'Cliente'  => $this->cellCustomer($o['customer'], $o['phone']),
+            'Pago'     => $methods !== '' ? '<span class="text-gray-600">' . h($methods) . '</span>' : $this->cellZero(),
+            'Total'    => $this->cellCharged($o['charged'], $o['total']),
+            'Deuda'    => $this->cellDebt($cancelled ? 0 : $balance),
+            'Atendió'  => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
+            'Tipo'     => $this->cellKind('P'),
+            'Estado'   => $this->statusPill($statusId, $o['status'], $balance),
+            'dropdown' => $menu
         ];
     }
 
@@ -466,32 +460,39 @@ class ctrl extends core {
     }
 
     /*  El folio es el enlace al detalle (Ver detalles): order.css › #tbSaleHistory
-        lo pinta como enlace. $branch: con «Todas las sucursales», debajo, de cuál es. */
-    private function cellFolio($id, $folio, $inTurn, $cancelled, $kind = 'V', $branch = '') {
-        $dot    = $inTurn ? '<span class="ord-dot" aria-label="Del turno abierto"></span>' : '';
+        lo pinta como enlace. La sucursal va en su propia columna (cellBranch).
+        Sin el punto verde del turno abierto (lista del 08/12/2026). */
+    private function cellFolio($id, $folio, $cancelled, $kind = 'V') {
         $mark   = $cancelled ? ' data-cancelled="1"' : '';
         $number = $folio !== null && $folio !== '' ? $folio : $id;
         $open   = $kind === 'P' ? 'orderDetail.showOrder(' . (int) $id . ')' : 'orderDetail.show(' . (int) $id . ')';
-        $place  = trim((string) $branch) !== '' ? '<div class="ord-sub whitespace-nowrap">' . h($branch) . '</div>' : '';
 
         return '<button type="button" class="ord-folio" onclick="' . $open . '" title="Ver detalles"' . $mark . '>'
-             .   $dot . $kind . h($number)
-             . '</button>' . $place;
+             .   $kind . h($number)
+             . '</button>';
     }
 
-    // «Creación»: solo la fecha (la hora va en su propia columna).
-    private function cellDay($stamp) {
-        if (!$stamp) return $this->cellZero();
+    // «Sucursal»: la de la venta; en un pedido, donde se cobró.
+    private function cellBranch($branch) {
+        $branch = trim((string) $branch);
 
-        return '<span class="text-gray-600 whitespace-nowrap">' . shortDate(date('Y-m-d H:i:s', $stamp)) . '</span>';
+        return $branch !== '' ? '<span class="text-gray-600 whitespace-nowrap">' . h($branch) . '</span>' : $this->cellZero();
     }
 
-    // «Hora»; $what debajo («cobro» en los pedidos: es la hora en que se cobró).
-    private function cellHour($stamp, $what = '') {
+    /*  «Fecha»: el día y la hora en una sola columna. $sub debajo: «cobro» en los
+        pedidos (es cuando se cobró) o la antigüedad en «Por cobrar». */
+    private function cellDate($stamp, $sub = '') {
         if (!$stamp) return $this->cellZero();
 
-        return '<span class="text-gray-600 whitespace-nowrap">' . date('g:i A', $stamp) . '</span>'
-             . ($what !== '' ? '<div class="ord-sub">' . $what . '</div>' : '');
+        return '<span class="text-gray-600 whitespace-nowrap">' . shortDate(date('Y-m-d H:i:s', $stamp)) . ' ' . date('g:i A', $stamp) . '</span>'
+             . ($sub !== '' ? '<div class="ord-sub">' . $sub . '</div>' : '');
+    }
+
+    // «Deuda»: lo que falta por cobrar. Pagada, con saldo a favor o cancelada: «-».
+    private function cellDebt($balance) {
+        if ($balance <= 0.005) return $this->cellZero();
+
+        return '<span class="text-red-600 whitespace-nowrap">' . money($balance) . '</span>';
     }
 
     // Lo cobrado del pedido en el periodo y, si no es todo, de cuanto es el pedido.
@@ -582,7 +583,7 @@ class ctrl extends core {
         return '<span class="ord-pill ' . $tone . '">' . h($name !== '' ? $name : 'Sin estado') . '</span>' . $owes;
     }
 
-    // «Antigüedad» en Por cobrar: los dias desde la venta, en el tono de su tramo.
+    // La antigüedad en Por cobrar (bajo la Fecha): los dias desde la venta, en el tono de su tramo.
     private function cellAge($createdAt) {
         $days  = $this->ageDays($createdAt);
         $tones = ['d7' => 'text-gray-700', 'd30' => 'text-amber-700', 'old' => 'text-red-600'];

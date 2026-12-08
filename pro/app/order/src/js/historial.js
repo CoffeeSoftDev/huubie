@@ -20,7 +20,7 @@
     Una venta a crédito también la abona quien vende («Registrar abono»).
 
     Por cobrar (F6): Tipo «Por cobrar» lista las V con saldo de cualquier
-    fecha, la más vieja arriba, con su Antigüedad en lugar de la Hora y los
+    fecha, la más vieja arriba, con su antigüedad bajo la Fecha y los
     indicadores por tramo (0–7, 8–30, más de 30 días) y vencidas (paintDue). */
 
 let api = 'ctrl/ctrl-historial.php';
@@ -587,9 +587,9 @@ class SaleHistory extends Templates {
                 striped: true,
                 hover:   true,
                 f_size:  13,
-                // Folio 1 · Creación 2 · Cliente 3 · Total 4 · Hora (Antigüedad en Por cobrar) 5 · Métodos 6 · Estado 7 · Turno 8 · Atendió 9 · Tipo 10 · acciones 11
-                right:   [4],
-                center:  [1, 2, 5, 7, 8, 10, 11],
+                // Folio 1 · Sucursal 2 · Fecha 3 · Cliente 4 · Pago 5 · Total 6 · Deuda 7 · Atendió 8 · Tipo 9 · Estado 10 · acciones 11
+                right:   [6, 7],
+                center:  [1, 3, 9, 10, 11],
                 ...ORD_TABLE,
                 ...this.emptyState()
             },

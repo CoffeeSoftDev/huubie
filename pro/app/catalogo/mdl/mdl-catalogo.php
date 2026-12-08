@@ -487,6 +487,34 @@ class mdl extends CRUD {
         return $row ? $row['name'] : null;
     }
 
+    /*  Categorías del modal de Productos: las activas de la sucursal, las que
+        usan los productos de la empresa y la que ya tenía ($keepId). Sin las de
+        la empresa, una sucursal sin categorías propias (Kafeto) no podía dar de
+        alta un producto (08/12/2026). Por nombre: primero la que ya tenía,
+        luego la de la sucursal; el ctrl deja una por nombre. */
+    public function qProductCategoryOptions($branchId, $companyId, $keepId = 0) {
+        return $this->qRows("
+            SELECT id, name AS valor
+            FROM {$this->pos}category
+            WHERE ({$this->qSeenCategories()} AND IFNULL(active, 1) = 1)
+                OR id = ?
+            ORDER BY TRIM(name), id = ? DESC, branch_id = ? DESC, id
+        ", [$branchId, $companyId, $keepId, $keepId, $branchId]);
+    }
+
+    // Las subcategorías activas de esas categorías (sean de la sucursal que sean) y la que ya tenía.
+    public function qProductSubcategoryOptions(array $categoryIds, $keepId = 0) {
+        if (empty($categoryIds)) $categoryIds = [0];
+
+        return $this->qRows("
+            SELECT id, name AS valor, category_id
+            FROM {$this->pos}subcategory
+            WHERE (category_id IN ({$this->qIn($categoryIds)}) AND IFNULL(active, 1) = 1)
+                OR id = ?
+            ORDER BY name
+        ", array_merge(array_values($categoryIds), [$keepId]));
+    }
+
     /*  Dónde se busca el repetido: $shared = false, en la sucursal; true (el
         producto es o será de la empresa), en la sucursal y en la empresa. Uno
         de la sucursal sí puede llamarse como uno de la empresa: lo reemplaza

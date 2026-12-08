@@ -129,6 +129,11 @@ button.ord-folio:hover {
 body.dark-mode #tbSaleHistory button.ord-folio { color: rgb(var(--brand-400, 214 128 104)); text-decoration-color: rgb(var(--brand-400, 214 128 104) / .4); }
 body.dark-mode #tbSaleHistory button.ord-folio:hover { color: #FFFFFF; text-decoration-color: currentColor; }
 
+/* Vendido: los textos de la tabla sin negritas (lista del 08/12/2026): folio, primera
+   columna (soft.css), estado, tipo, saldo, antigüedad y «Hoy». El encabezado no cambia. */
+#tbSaleHistory tbody td,
+#tbSaleHistory tbody td * { font-weight: 400; }
+
 /* Del turno abierto. */
 .ord-dot {
     width: 6px;
@@ -4264,11 +4269,14 @@ body.sale-full #menu-sidebar { display: none !important; }
 
 /* -- Ventas · descuento del producto (ventas.js › discountLine) --
    El tope del motivo bajo el select, % | $ en botones (ord-seg) junto al campo,
-   porcentajes rápidos (ord-goal) y la cuenta: importe, descuento y lo que queda. */
-#modalSaleLineDiscount .ld-seg { display: flex; }
-#modalSaleLineDiscount .ld-seg button.ord-seg { white-space: nowrap; font-size: 15px; }
-#modalSaleLineDiscount .ld-quick { display: flex; flex-wrap: wrap; gap: 6px; }
-#modalSaleLineDiscount button.ord-goal { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+   porcentajes rápidos (ord-goal) y la cuenta: importe, descuento y lo que queda.
+   08/12/2026 anchos parejos: % | $ toma el alto del campo (discountLine) y los
+   rápidos van en rejilla de casillas iguales a todo el ancho; el del tope ocupa dos. */
+#modalSaleLineDiscount .ld-seg { display: flex; height: 38px; }
+#modalSaleLineDiscount .ld-seg button.ord-seg { height: 100%; white-space: nowrap; font-size: 15px; }
+#modalSaleLineDiscount .ld-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
+#modalSaleLineDiscount button.ord-goal { justify-content: center; min-height: 30px; padding: 0 6px; font-size: 12.5px; }
+#modalSaleLineDiscount button.ord-goal.is-max { grid-column: span 2; }
 
 .ld-cap { display: flex; align-items: flex-start; gap: 6px; margin: -4px 0 0; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
 .ld-cap svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: #059669; }

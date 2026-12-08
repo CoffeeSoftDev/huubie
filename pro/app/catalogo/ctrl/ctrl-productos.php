@@ -53,12 +53,13 @@ class ctrl extends core {
         $fail = $this->needBranch();
         if ($fail) return array_merge($fail, ['categories' => [], 'subcategories' => [], 'kinds' => [], 'units' => [], 'areas' => []]);
 
-        $branch = $this->branchId();
+        $branch     = $this->branchId();
+        $categories = $this->categoryOptions($this->postId('keep_category_id'));
 
         return [
             'status'        => 200,
-            'categories'    => $this->qCategoryOptions($branch, $this->postId('keep_category_id')),
-            'subcategories' => $this->qSubcategoryOptions($branch, $this->postId('keep_subcategory_id')),
+            'categories'    => $categories,
+            'subcategories' => $this->subcategoryOptions($categories, $this->postId('keep_subcategory_id')),
             'kinds'         => $this->productKinds(),
             // Unidades y áreas del módulo Inventarios: las de la empresa y las de los almacenes de la sucursal.
             'units'         => $this->unitOptions($this->postId('keep_unit_id')),
@@ -96,8 +97,8 @@ class ctrl extends core {
             }
         }
 
-        // El último creado arriba: el id crece con cada alta (de la sucursal y de la empresa viven en la misma tabla).
-        usort($items, fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
+        // Por nombre A→Z, como el catálogo de Nueva venta (ORDER BY p.name: sin distinguir mayúsculas ni acentos).
+        usort($items, fn ($a, $b) => strcmp($this->sortName($a['name']), $this->sortName($b['name'])) ?: (int) $a['id'] <=> (int) $b['id']);
 
         $row = array_map(fn ($item) => $this->productRow($item), $items);
 
@@ -333,6 +334,13 @@ class ctrl extends core {
         return $value === '' ? null : $value;
     }
 
+    // Clave para ordenar por nombre como MySQL: minúsculas y sin acentos («Árbol» junto a «arroz»).
+    private function sortName($name) {
+        $name = mb_strtolower(trim((string) $name), 'UTF-8');
+
+        return strtr($name, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
+    }
+
     // Solo dentro de transaction().
     private function newId($what) {
         $id = $this->qLastInsertId();
@@ -415,10 +423,14 @@ class ctrl extends core {
 
         // La unidad es opcional aunque lleve inventario (08/12/2026): «Sin unidad» se cuenta por pieza, como en la ficha de Inventarios.
 
-        $problem = $this->categoryProblem($categoryId, $current ? (int) $current['category_id'] : 0);
-        if ($problem) return $problem;
+        // Se acepta solo lo que ofrece el modal: las de la sucursal, las de los productos de la empresa y la que ya tenía.
+        $categories = $this->categoryOptions($current ? (int) $current['category_id'] : 0);
 
-        $problem = $this->subcategoryProblem($subcategoryId, $categoryId, $current ? (int) $current['subcategory_id'] : 0);
+        if (!in_array($categoryId, array_column($categories, 'id'), true)) {
+            return $this->fail(400, 'La categoría elegida no existe o está inactiva. Elige otra.');
+        }
+
+        $problem = $this->subcategoryProblem($subcategoryId, $categoryId, $categories, $current ? (int) $current['subcategory_id'] : 0);
         if ($problem) return $problem;
 
         return [
@@ -442,27 +454,50 @@ class ctrl extends core {
         ];
     }
 
-    // null si la subcategoría sirve; si no, la respuesta de error. $keepId: la que ya tenía (se acepta inactiva).
-    private function subcategoryProblem($subcategoryId, $categoryId, $keepId = 0) {
+    /*  null si la subcategoría sirve; si no, la respuesta de error. Como la
+        categoría: solo una de las que ofrece el modal ($categories) o la que ya
+        tenía ($keepId, aunque esté inactiva o sea de otra sucursal). */
+    private function subcategoryProblem($subcategoryId, $categoryId, array $categories, $keepId = 0) {
         if ($subcategoryId === null) return null;
         if ($categoryId === null)    return $this->fail(400, 'Elige primero la categoría de la subcategoría.');
 
-        // La que ya tenía se queda aunque sea de otra sucursal (como en categoryProblem).
-        if ((int) $keepId > 0 && $subcategoryId === (int) $keepId) return null;
+        $found = null;
 
-        $subcategory = $this->qGetSubcategory($subcategoryId, $this->branchId());
+        foreach ($this->subcategoryOptions($categories, $keepId) as $row) {
+            if ((int) $row['id'] === $subcategoryId) $found = $row;
+        }
 
-        if (!$subcategory) return $this->fail(400, 'La subcategoría elegida no existe.');
+        if (!$found) return $this->fail(400, 'La subcategoría elegida no existe o está inactiva. Elige otra.');
 
-        if ((int) $subcategory['category_id'] !== $categoryId) {
+        if ((int) $found['category_id'] !== $categoryId) {
             return $this->fail(400, 'La subcategoría no pertenece a la categoría elegida.');
         }
 
-        if ((int) $subcategory['active'] === 0 && (int) $subcategory['id'] !== (int) $keepId) {
-            return $this->fail(409, 'La subcategoría elegida está inactiva. Actívala o elige otra.');
+        return null;
+    }
+
+    /*  Las categorías del modal, una por nombre (Ventas y Pedidos las juntan
+        por nombre). Las de la empresa permiten dar de alta desde cualquier
+        sucursal, aunque no tenga categorías propias. */
+    private function categoryOptions($keepId = 0) {
+        $seen = [];
+        $rows = [];
+
+        foreach ($this->qProductCategoryOptions($this->branchId(), $this->companyId(), $keepId) as $row) {
+            $key = mb_strtolower(trim($row['valor']), 'UTF-8');
+
+            if (isset($seen[$key])) continue;
+
+            $seen[$key] = true;
+            $rows[]     = ['id' => (int) $row['id'], 'valor' => trim($row['valor'])];
         }
 
-        return null;
+        return $rows;
+    }
+
+    // Las subcategorías de esas categorías; el modal las filtra por category_id.
+    private function subcategoryOptions(array $categories, $keepId = 0) {
+        return $this->qProductSubcategoryOptions(array_column($categories, 'id'), $keepId);
     }
 
     /*  Respuesta 409 si el nombre, el SKU o el código de barras ya están ocupados; null si están libres.

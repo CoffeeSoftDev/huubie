@@ -1127,7 +1127,8 @@ class Sale extends OrderForm {
         const lock  = this.opts.can_authorize ? '' : ' · requiere Dueño o Supervisor';
         const gross = this.round2(this.unitPrice(line) * line.quantity);
         const only  = reasons.length === 1 ? reasons[0].id : '';
-        const label = (text) => `<span class="block text-xs font-semibold text-gray-500 mb-1.5">${text}</span>`;
+        // Mismo <label> que pinta csModal en Motivo y Porcentaje: los cuatro títulos se ven iguales.
+        const label = (text) => `<label class="block text-xs font-semibold text-gray-500 mb-1.5">${text}</label>`;
         const seg   = (mode, text, name) => `<button type="button" class="ord-seg" data-mode="${mode}" title="${name}" aria-label="${name}">${text}</button>`;
 
         this.ldMode = d ? d.mode : 'percent';
@@ -1190,6 +1191,11 @@ class Sale extends OrderForm {
 
         this.paintLineDiscount(index);
 
+        // % | $ del mismo alto que el campo de al lado.
+        const height = $('#ld_value').outerHeight();
+
+        if (height > 0) modal.find('.ld-seg').css('height', `${height}px`);
+
         $(d || only ? '#ld_value' : '#ld_reason_id').trigger('focus');
     }
 
@@ -1229,19 +1235,31 @@ class Sale extends OrderForm {
 
         if (reason && max > 0 && !steps.includes(max)) steps.push(max);
 
-        const chips = steps.map((p) => `<button type="button" class="ord-goal${percent && value === p ? ' is-active' : ''}" data-pct="${p}">${p} %${reason && p === max ? ' · máx.' : ''}</button>`).join('');
+        // is-max: el tope del motivo lleva «· máx.» y ocupa dos casillas de la rejilla.
+        const chips = steps.map((p) => {
+            const top = reason && p === max;
 
-        $('#ld_quick').toggle(steps.length > 0).html(steps.length ? `<span class="block text-xs font-semibold text-gray-500 mb-1.5">Rápido</span><div class="ld-quick">${chips}</div>` : '');
+            return `<button type="button" class="ord-goal${percent && value === p ? ' is-active' : ''}${top ? ' is-max' : ''}" data-pct="${p}">${p} %${top ? ' · máx.' : ''}</button>`;
+        }).join('');
 
-        const discount = reason && value !== null && value > 0 ? { reason_id: Number(reason.id), reason: reason.name, mode: this.ldMode, value: value } : null;
+        $('#ld_quick').toggle(steps.length > 0).html(steps.length ? `<label class="block text-xs font-semibold text-gray-500 mb-1.5">Rápido</label><div class="ld-quick">${chips}</div>` : '');
+
+        /*  La cuenta se ve en cuanto hay % o $, con o sin motivo: antes «Queda en»
+            se quedaba en el importe completo hasta elegir el motivo y parecía que
+            el descuento no entraba. El motivo pone el tope y es lo que lo aplica. */
+        const draft    = value !== null && value > 0 ? { mode: this.ldMode, value: value } : null;
+        const discount = reason && draft ? { reason_id: Number(reason.id), reason: reason.name, ...draft } : null;
         const error    = discount ? this.lineDiscountFail(line, discount) : '';
-        const off      = discount && !error ? this.lineOff({ ...line, discount: discount }) : 0;
+        const guess    = draft ? this.lineOff({ ...line, discount: draft }) : 0;
+        const over     = draft && ((percent && value > 100) || guess > gross + 0.005);
+        const off      = !draft || error || over ? 0 : guess;
 
         let note = { tone: '', text: '' };
 
-        if (!reason)                         note.text = 'Elige el motivo del descuento.';
+        if (raw !== '' && !draft)            note = { tone: 'is-bad', text: 'El descuento tiene que ser mayor a 0, con hasta 2 decimales.' };
+        else if (over)                       note = { tone: 'is-bad', text: percent ? 'El descuento no puede pasar de 100 %.' : 'El descuento no puede ser mayor que el importe del producto.' };
+        else if (!reason)                    note = draft ? { tone: 'is-bad', text: 'Falta el motivo: elígelo arriba para aplicar el descuento.' } : { tone: '', text: 'Elige el motivo del descuento.' };
         else if (raw === '')                 note.text = percent ? 'Escribe el porcentaje o toca uno de los rápidos.' : 'Escribe cuántos pesos se descuentan.';
-        else if (value === null || value <= 0) note = { tone: 'is-bad', text: 'El descuento tiene que ser mayor a 0, con hasta 2 decimales.' };
         else if (error)                      note = { tone: 'is-bad', text: error };
         else                                 note = { tone: 'is-ok', text: percent ? `El ${value} % son ${money(off)} menos.` : `${money(off)} es el ${gross > 0 ? this.round2(off / gross * 100) : 0} % del importe.` };
 
