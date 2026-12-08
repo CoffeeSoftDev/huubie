@@ -709,11 +709,35 @@ class mdl extends CRUD {
         ", [$branchId, $phone]);
     }
 
-    /*  Lo que se puede pedir: lo de la sucursal mas lo que comparte la Matriz.
+    /*  Lo que se puede pedir: lo de la sucursal mas lo de la empresa
+        (branch_id NULL: «Todas las sucursales», migra 2026-12-08_productos-de-empresa).
         Si la sucursal tiene uno con el mismo nombre, se ofrece el suyo y el de
-        la Matriz se esconde. Mismo filtro de Catalogo. La categoria inactiva no
-        esconde el producto: cae en "Sin categoria". */
-    public function qCatalogProducts($companyId, $branchId, $mainId) {
+        la empresa se esconde. Mismo filtro de Catalogo. La categoria inactiva no
+        esconde el producto: cae en "Sin categoria". Params: [empresa, sucursal, sucursal]. */
+    private function qSoldHere() {
+        return "
+            p.company_id = ?
+            AND (p.branch_id = ? OR p.branch_id IS NULL)
+            AND IFNULL(p.is_custom, 0) = 0
+            AND p.kind IN ('product', 'service')
+            AND IFNULL(p.active, 1) = 1
+            AND NOT (
+                p.branch_id IS NULL
+                AND EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}product o
+                    WHERE o.company_id = p.company_id
+                        AND o.branch_id = ?
+                        AND LOWER(TRIM(o.name)) = LOWER(TRIM(p.name))
+                        AND IFNULL(o.is_custom, 0) = 0
+                        AND o.kind IN ('product', 'service')
+                        AND IFNULL(o.active, 1) = 1
+                )
+            )
+        ";
+    }
+
+    public function qCatalogProducts($companyId, $branchId) {
         return $this->qRows("
             SELECT
                 p.id,
@@ -730,53 +754,19 @@ class mdl extends CRUD {
             LEFT JOIN {$this->pos}category c
                 ON c.id = p.category_id
                 AND IFNULL(c.active, 1) = 1
-            WHERE p.company_id = ?
-                AND p.branch_id IN (?, ?)
-                AND IFNULL(p.is_custom, 0) = 0
-                AND p.kind IN ('product', 'service')
-                AND IFNULL(p.active, 1) = 1
-                AND NOT (
-                    p.branch_id <> ?
-                    AND EXISTS (
-                        SELECT 1
-                        FROM {$this->pos}product o
-                        WHERE o.company_id = p.company_id
-                            AND o.branch_id = ?
-                            AND LOWER(TRIM(o.name)) = LOWER(TRIM(p.name))
-                            AND IFNULL(o.is_custom, 0) = 0
-                            AND o.kind IN ('product', 'service')
-                            AND IFNULL(o.active, 1) = 1
-                    )
-                )
+            WHERE {$this->qSoldHere()}
             ORDER BY p.name, p.id
-        ", [$companyId, $branchId, $mainId, $branchId, $branchId]);
+        ", [$companyId, $branchId, $branchId]);
     }
 
-    public function qGetCatalogProduct($id, $companyId, $branchId, $mainId) {
+    public function qGetCatalogProduct($id, $companyId, $branchId) {
         return $this->qRow("
             SELECT p.id, p.name, IFNULL(p.price, 0) AS price, IFNULL(p.category_id, 0) AS category_id
             FROM {$this->pos}product p
             WHERE p.id = ?
-                AND p.company_id = ?
-                AND p.branch_id IN (?, ?)
-                AND IFNULL(p.is_custom, 0) = 0
-                AND p.kind IN ('product', 'service')
-                AND IFNULL(p.active, 1) = 1
-                AND NOT (
-                    p.branch_id <> ?
-                    AND EXISTS (
-                        SELECT 1
-                        FROM {$this->pos}product o
-                        WHERE o.company_id = p.company_id
-                            AND o.branch_id = ?
-                            AND LOWER(TRIM(o.name)) = LOWER(TRIM(p.name))
-                            AND IFNULL(o.is_custom, 0) = 0
-                            AND o.kind IN ('product', 'service')
-                            AND IFNULL(o.active, 1) = 1
-                    )
-                )
+                AND {$this->qSoldHere()}
             LIMIT 1
-        ", [$id, $companyId, $branchId, $mainId, $branchId, $branchId]);
+        ", [$id, $companyId, $branchId, $branchId]);
     }
 
     // Opciones vivas del pastel: grupos de la empresa y plantillas (company_id NULL).
