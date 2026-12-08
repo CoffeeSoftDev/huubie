@@ -7,6 +7,7 @@ require_once __DIR__ . '/../mdl/mdl-credito.php';
 require_once __DIR__ . '/../mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../mdl/mdl-ticket.php';
 require_once __DIR__ . '/../mdl/mdl-saldo.php';
+require_once __DIR__ . '/../mdl/mdl-producto-venta.php';
 
 /*  Ventas › Vendido (antes «Historial»: V2 del plan de Ventas; desde el
     27/11/2026 se llama Vendido y vive en el menu de Ventas).
@@ -75,6 +76,7 @@ class ctrl extends core {
     use LoyaltyCards;
     use TicketLink;
     use SaleBalance;
+    use SaleProductSheet;
 
     const SALES        = 'pos-ventas';
     const HISTORY      = 'pos-historial';
@@ -86,6 +88,7 @@ class ctrl extends core {
     const MAX_NOTE     = 200;
     const MAX_REASON   = 255;
     const MAX_ROWS     = 2000;
+    const SHEET_MOVES  = 5;     // «Últimos movimientos» de la ficha del producto
 
     // Lo que dice la etiqueta de un apartado vivo (SaleBalance::layawayState).
     const LAYAWAY_STATES = ['open' => 'Apartado', 'expired' => 'Vencido', 'ready' => 'Listo para entregar'];
@@ -402,7 +405,7 @@ class ctrl extends core {
         if ($own && $layaway && $sell && $balance <= 0.005) $menu[] = ['icon' => 'icon-ok', 'text' => 'Entregar', 'onclick' => "orderDetail.deliver({$id})"];
         if ($own && $all && !$cancelled)                    $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
 
-        // Orden de columnas pedido por el usuario (29/11/2026): folio, creación, cliente, total, hora, métodos, estado, turno, atendió.
+        // Orden de columnas pedido por el usuario (29/11/2026): folio, creación, cliente, total, hora, métodos, estado, turno, atendió; y tipo al final (08/12/2026).
         return [
             'id'                => $id,
             'Folio'             => $this->cellFolio($id, $s['folio'], $inTurn, $cancelled, 'V', $many ? $s['branch'] : ''),
@@ -414,6 +417,7 @@ class ctrl extends core {
             'Estado'            => $layaway ? $this->layawayPill($s['delivery_date'], $balance) : $this->statusPill($statusId, $s['status'], $balance, $charge, $charge !== '' ? $s['due_date'] : null),
             'Turno'             => $s['turn_folio'] !== '' ? '<span class="text-gray-600 whitespace-nowrap">' . h($s['turn_folio']) . '</span>' : $this->cellZero(),
             'Atendió'           => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
+            'Tipo'              => $this->cellKind('V'),
             'dropdown'          => $menu
         ];
     }
@@ -447,11 +451,19 @@ class ctrl extends core {
             'Estado'            => $this->statusPill($statusId, $o['status'], $this->dueOf($o) - (float) $o['paid']),
             'Turno'             => $turns !== '' ? '<span class="text-gray-600 whitespace-nowrap">' . h($turns) . '</span>' : $this->cellZero(),
             'Atendió'           => $seller !== '' ? '<span class="text-gray-700">' . h($seller) . '</span>' : '<span class="text-gray-400">Sin registro</span>',
+            'Tipo'              => $this->cellKind('P'),
             'dropdown'          => $menu
         ];
     }
 
     // -- Celdas («V» venta, «P» pedido) --
+
+    // Columna «Tipo», la última antes de las acciones (08/12/2026: el folio ya no dice «Pedido»).
+    private function cellKind($kind) {
+        return $kind === 'P'
+            ? '<span class="ord-kind">Pedido</span>'
+            : '<span class="ord-kind ord-kind-sale">Venta</span>';
+    }
 
     /*  El folio es el enlace al detalle (Ver detalles): order.css › #tbSaleHistory
         lo pinta como enlace. $branch: con «Todas las sucursales», debajo, de cuál es. */
@@ -460,12 +472,11 @@ class ctrl extends core {
         $mark   = $cancelled ? ' data-cancelled="1"' : '';
         $number = $folio !== null && $folio !== '' ? $folio : $id;
         $open   = $kind === 'P' ? 'orderDetail.showOrder(' . (int) $id . ')' : 'orderDetail.show(' . (int) $id . ')';
-        $tag    = $kind === 'P' ? '<span class="ord-kind">Pedido</span>' : '';
         $place  = trim((string) $branch) !== '' ? '<div class="ord-sub whitespace-nowrap">' . h($branch) . '</div>' : '';
 
         return '<button type="button" class="ord-folio" onclick="' . $open . '" title="Ver detalles"' . $mark . '>'
              .   $dot . $kind . h($number)
-             . '</button>' . $tag . $place;
+             . '</button>' . $place;
     }
 
     // «Creación»: solo la fecha (la hora va en su propia columna).
@@ -618,6 +629,118 @@ class ctrl extends core {
 
             return $bundle;
         }, 'No se pudo abrir el pedido.');
+    }
+
+    // -- Ficha del producto (dentro del detalle de la venta) --
+
+    /*  Lo que se ve al tocar un producto de la venta (08/12/2026, como el
+        «Detalle del Producto» de Pulpos): sus datos, lo que hay en cada
+        sucursal, su precio con margen y sus últimos 5 movimientos (ventas e
+        Inventarios). Costo, margen y ganancia solo para Dueño o Supervisor
+        (canAll): la Cajera solo ve el precio. */
+    public function getProductInfo() {
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+
+        return $this->attempt(function () use ($id) {
+            $p = $id > 0 ? $this->qSheetProduct($id, $this->companyId()) : null;
+
+            if (!$p) return $this->fail(404, 'Ese producto ya no está en el catálogo de la empresa.');
+
+            $productId = (int) $p['id'];
+            $inv       = $this->qSheetInventory($productId, (int) $p['unit_id']) ?: [];
+            $tracked   = $p['kind'] === 'supply' || ($p['kind'] === 'product' && (int) $p['is_inventoriable'] === 1);
+            $costs     = $this->canAll();
+            $price     = round((float) $p['price'], 2);
+            $cost      = round((float) $p['cost'], 2);
+            $min       = round((float) ($inv['stock_min'] ?? 0), 4);
+            $branches  = [];
+            $total     = 0.0;
+
+            foreach ($tracked ? $this->qSheetStock($productId, $this->companyId()) : [] as $b) {
+                $qty        = round((float) $b['quantity'], 4);
+                $total     += $qty;
+                $branches[] = ['name' => $b['name'], 'stock' => $qty, 'min' => $min];
+            }
+
+            return [
+                'status'   => 200,
+                'product'  => [
+                    'id'       => $productId,
+                    'name'     => $p['name'],
+                    'sku'      => $p['sku'],
+                    'barcode'  => $p['barcode'],
+                    'image'    => $p['image'],
+                    'category' => $p['category'],
+                    'unit'     => (string) ($inv['unit'] ?? ''),
+                    'tracked'  => $tracked,
+                    'stock'    => round($total, 4),
+                    'price'    => $price,
+                    'cost'     => $costs ? $cost : null
+                ],
+                'branches' => $branches,
+                // Hoy hay una sola lista: el precio del Catálogo. Margen = ganancia sobre el precio.
+                // Costo en 0 = falta el dato (como en el Catálogo, que pinta «—»): sin margen ni ganancia.
+                'prices'   => [[
+                    'list'   => 'Público',
+                    'price'  => $price,
+                    'margin' => $costs && $cost > 0 && $price > 0 ? round(($price - $cost) / $price * 100, 1) : null,
+                    'profit' => $costs && $cost > 0 ? round($price - $cost, 2) : null
+                ]],
+                'moves'    => $this->sheetMoves($productId)
+            ];
+        }, 'No se pudo abrir el producto.');
+    }
+
+    /*  Los últimos movimientos, del más nuevo al más viejo: los de Inventarios
+        y las ventas o pedidos que no dejaron salida en el almacén (la de un
+        producto con inventario ya está en Inventarios). prev/post null = esa
+        venta no mueve existencias. */
+    private function sheetMoves($productId) {
+        $types = ['ENTRADA' => 'Entrada', 'SALIDA' => 'Salida', 'TRANSFERENCIA' => 'Traspaso', 'AJUSTE' => 'Ajuste', 'CANCELACION' => 'Cancelación'];
+        $moves = [];
+
+        foreach ($this->qSheetStockMoves($productId, $this->companyId(), self::SHEET_MOVES) as $m) {
+            $moves[] = [
+                'at'    => (string) $m['occurred_at'],
+                'sort'  => (string) $m['sort_at'],
+                'what'  => trim(trim((string) $m['concept']) . ' · ' . trim((string) $m['folio']), ' ·'),
+                'type'  => $types[$m['movement_type']] ?? (string) $m['movement_type'],
+                'qty'   => (float) $m['quantity'],
+                'prev'  => $m['stock_prev'] === null ? null : (float) $m['stock_prev'],
+                'post'  => $m['stock_post'] === null ? null : (float) $m['stock_post'],
+                'place' => $m['branch'] !== '' ? $m['branch'] : $m['warehouse']
+            ];
+        }
+
+        $sales   = $this->qSheetSales($productId, $this->companyId(), self::SHEET_MOVES);
+        $covered = $this->qSheetSalesWithOutflow($productId, array_map('intval', array_column($sales, 'sale_id')));
+
+        foreach ($sales as $s) {
+            if (in_array((int) $s['sale_id'], $covered, true)) continue;
+
+            $isOrder = !in_array((int) $s['sale_type_id'], [2, 3], true);
+
+            $moves[] = [
+                'at'    => (string) $s['created_at'],
+                'sort'  => (string) $s['created_at'],
+                'what'  => ($isOrder ? 'Pedido ' : 'Venta ') . $this->saleFolio($s['sale_type_id'], $s['folio'], $s['sale_id']),
+                'type'  => $isOrder ? 'Pedido' : 'Venta',
+                'qty'   => -(float) $s['quantity'],
+                'prev'  => null,
+                'post'  => null,
+                'place' => $s['branch']
+            ];
+        }
+
+        usort($moves, fn ($a, $b) => strcmp($b['sort'], $a['sort']));
+
+        return array_map(function ($m) {
+            unset($m['sort']);
+            return $m;
+        }, array_slice($moves, 0, self::SHEET_MOVES));
     }
 
     // La forma de orderBundle (lo que pinta OrderDetail) mas el ticket.

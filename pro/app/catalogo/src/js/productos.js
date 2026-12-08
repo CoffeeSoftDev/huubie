@@ -361,11 +361,6 @@ class Products extends Templates {
             const on = modal.find('#is_inventoriable').is(':checked');
 
             modal.find(fields).prop('disabled', !on).closest('.flex-wrap > div').toggleClass('cp-off', !on);
-
-            // Con inventario la unidad es obligatoria: su asterisco aparece y desaparece.
-            const unitLabel = modal.find('label[for="unit_id"]');
-            unitLabel.find('.cp-req').remove();
-            if (on) unitLabel.append('<span class="text-red-500 cp-req"> *</span>');
         };
 
         modal.on('change', '#kind, #is_inventoriable', sync);
@@ -441,8 +436,8 @@ class Products extends Templates {
         if (price === '' || !(Number(price) >= 0)) return warn('Escribe el precio de venta: un número mayor o igual a 0.', 'sale');
         if (this.badAmount(values.cost)) return warn('El costo debe ser un número mayor o igual a 0.', 'sale');
 
+        // La unidad es opcional aunque lleve inventario: sin ella se cuenta por pieza.
         if (Number(values.is_inventoriable) === 1) {
-            if (!values.unit_id) return warn('Elige la unidad: si lleva inventario es obligatoria.', 'stock');
             if (this.badAmount(values.stock_min) || this.badAmount(max)) return warn('El mínimo y el máximo deben ser números mayores o iguales a 0.', 'stock');
             if (max !== '' && Number(max) > 0 && Number(max) < Number(values.stock_min || 0)) return warn('El máximo debe ser mayor que el mínimo (o 0 para no tener máximo).', 'stock');
         }

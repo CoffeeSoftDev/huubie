@@ -587,9 +587,9 @@ class SaleHistory extends Templates {
                 striped: true,
                 hover:   true,
                 f_size:  13,
-                // Folio 1 · Creación 2 · Cliente 3 · Total 4 · Hora (Antigüedad en Por cobrar) 5 · Métodos 6 · Estado 7 · Turno 8 · Atendió 9 · acciones 10
+                // Folio 1 · Creación 2 · Cliente 3 · Total 4 · Hora (Antigüedad en Por cobrar) 5 · Métodos 6 · Estado 7 · Turno 8 · Atendió 9 · Tipo 10 · acciones 11
                 right:   [4],
-                center:  [1, 2, 5, 7, 8, 10],
+                center:  [1, 2, 5, 7, 8, 10, 11],
                 ...ORD_TABLE,
                 ...this.emptyState()
             },
@@ -690,6 +690,7 @@ class SaleDetail extends OrderDetail {
         this.last         = null;   // la última venta abierta (SalePayments la lee)
         this.kind         = 'sale'; // 'sale' (V) u 'order' (P, solo ver)
         this.all          = true;   // el pedido cobrado aquí puede ser de otra sucursal
+        this.sheetLoading = false;  // la ficha del producto va en camino (productInfo)
     }
 
     get isOrder() {
@@ -1032,6 +1033,180 @@ class SaleDetail extends OrderDetail {
         return super.listProducts(lines)
             .replace('Productos del pedido', 'Productos de la venta')
             .replace('Este pedido no contiene productos.', 'Esta venta no contiene productos.');
+    }
+
+    // -- Ficha del producto --
+
+    /*  Venta: el renglón con producto del Catálogo se toca para ver su ficha
+        sin salir del modal (productInfo). La línea libre y el pastel
+        personalizado no tienen ficha. */
+    cardNormal(l) {
+        const html = super.cardNormal(l);
+        const id   = Number(l.product_id || 0);
+
+        if (this.isOrder || !id) return html;
+
+        const name = l.name || l.product_name || 'el producto';
+        const hint = '<span class="ord-line-hint">Ver producto<i data-lucide="chevron-right" class="w-3.5 h-3.5"></i></span>';
+
+        return `
+            <div class="ord-line-link" role="button" tabindex="0" aria-label="Ver la ficha de ${esc(name)}"
+                 onclick="orderDetail.productInfo(${id})" onkeydown="if (event.key === 'Enter') orderDetail.productInfo(${id})">
+                ${html.replace('c/u</p>', `c/u</p>${hint}`)}
+            </div>`;
+    }
+
+    /*  Pide la ficha (ctrl › getProductInfo) y la pinta en lugar del detalle,
+        dentro del mismo modal. «Volver a la venta» (closeProduct) regresa lo
+        que había sin volver a pedirlo. */
+    async productInfo(id) {
+        if (this.sheetLoading) return;
+
+        this.sheetLoading = true;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'getProductInfo', id } });
+
+        this.sheetLoading = false;
+
+        if (!data || data.status != 200) {
+            alert({ icon: 'error', text: (data && data.message) || 'No se pudo abrir el producto.', btn1: true });
+            return;
+        }
+
+        const box = $('#orderDetailsContainer');
+
+        box.find('#saleProductView').remove();
+        box.children().hide();
+        box.append(this.productView(data)).scrollTop(0);
+
+        if (window.lucide) lucide.createIcons();
+    }
+
+    closeProduct() {
+        const box = $('#orderDetailsContainer');
+
+        box.find('#saleProductView').remove();
+        box.children().show();
+        box.scrollTop(0);
+    }
+
+    /*  Como el «Detalle del Producto» de Pulpos: datos y foto, existencias por
+        sucursal, lista de precios y los últimos 5 movimientos. Sin costo
+        (la Cajera), no salen Costo, Margen ni Ganancia. */
+    productView(data) {
+        const p     = data.product || {};
+        const costs = p.cost !== null && p.cost !== undefined;
+        const codes = [p.barcode ? `Cód. de barras: ${esc(p.barcode)}` : '', p.sku ? `SKU: ${esc(p.sku)}` : ''].filter(Boolean).join(' · ');
+        const photo = p.image
+            ? orderImg(p.image, 'w-full h-full object-cover', p.name)
+            : '<div class="w-full h-full flex items-center justify-center text-gray-300"><i data-lucide="image" class="w-1/3 h-1/3"></i></div>';
+
+        const stat = (label, value, sub) => `
+            <div class="min-w-0">
+                <span class="block text-[12px] text-gray-500">${label}</span>
+                <span class="block text-lg font-bold text-gray-900">${value}</span>
+                ${sub ? `<span class="block text-[11.5px] text-gray-400">${sub}</span>` : ''}
+            </div>`;
+
+        const head = `
+            <section class="ord-panel bg-gray-50 border-[1px] border-gray-200 rounded-xl p-[16px] flex flex-col-reverse sm:flex-row gap-[16px]">
+                <div class="flex-1 min-w-0 flex flex-col gap-[14px]">
+                    <div>
+                        <p class="text-[12px] text-gray-500 mb-0">${p.category ? `Categoría ${esc(p.category)}` : 'Sin categoría'}</p>
+                        <h4 class="text-base font-bold uppercase text-gray-900 mb-0 break-words">${esc(p.name)}</h4>
+                        ${codes ? `<p class="text-[12px] text-gray-500 mb-0">${codes}</p>` : ''}
+                    </div>
+                    <div class="flex flex-wrap gap-x-[32px] gap-y-[10px]">
+                        ${stat('Precio', money(p.price))}
+                        ${costs ? stat('Costo', Number(p.cost) > 0 ? money(p.cost) : '—', Number(p.cost) > 0 ? '' : 'Sin capturar') : ''}
+                        ${p.tracked ? stat('Existencias', this.qtyText(p.stock), this.unitName(p.unit)) : stat('Existencias', '—', 'No lleva inventario')}
+                    </div>
+                </div>
+                <div class="w-28 h-28 sm:w-36 sm:h-36 rounded-lg overflow-hidden bg-gray-100 shrink-0">${photo}</div>
+            </section>`;
+
+        const stock = p.tracked
+            ? this.sheetTable(
+                [['Ubicación'], ['Existencias', 'is-num'], ['Cantidad mínima', 'is-num']],
+                (data.branches || []).map((b) => `
+                    <tr>
+                        <td>${esc(b.name)}</td>
+                        <td class="is-num${Number(b.stock) < 0 ? ' is-neg' : ''}">${this.qtyText(b.stock)}</td>
+                        <td class="is-num">${this.qtyText(b.min)}</td>
+                    </tr>`),
+                'Sin existencias registradas.')
+            : '<p class="text-[12.5px] text-gray-400 mb-0">No lleva inventario: no se cuentan sus existencias.</p>';
+
+        const prices = this.sheetTable(
+            [['Lista de precios'], ['Precio de venta', 'is-num'], ...(costs ? [['Margen', 'is-num'], ['Ganancia', 'is-num']] : [])],
+            (data.prices || []).map((r) => `
+                <tr>
+                    <td>${esc(r.list)}</td>
+                    <td class="is-num">${money(r.price)}</td>
+                    ${costs ? `<td class="is-num">${r.margin === null ? '—' : `${r.margin}%`}</td><td class="is-num">${r.profit === null ? '—' : money(r.profit)}</td>` : ''}
+                </tr>`),
+            'Sin precio.');
+
+        const moves = this.sheetTable(
+            [['Fecha'], ['Movimiento'], ['Stock anterior', 'is-num'], ['Tipo'], ['Cantidad', 'is-num'], ['Nuevo stock', 'is-num'], ['Ubicación']],
+            (data.moves || []).map((m) => `
+                <tr>
+                    <td class="whitespace-nowrap">${ordDate(m.at, true)}</td>
+                    <td>${esc(m.what)}</td>
+                    <td class="is-num">${m.prev === null ? '—' : this.qtyText(m.prev)}</td>
+                    <td>${this.moveChip(m.type, Number(m.qty))}</td>
+                    <td class="is-num ${Number(m.qty) < 0 ? 'is-neg' : 'is-pos'}">${Number(m.qty) > 0 ? '+' : ''}${this.qtyText(m.qty)}</td>
+                    <td class="is-num">${m.post === null ? '—' : this.qtyText(m.post)}</td>
+                    <td>${esc(m.place)}</td>
+                </tr>`),
+            'Todavía no tiene movimientos.');
+
+        return `
+            <div id="saleProductView" class="w-full min-w-0 flex flex-col gap-[16px]">
+                <div class="flex items-center gap-[12px]">
+                    <button type="button" class="ord-act" onclick="orderDetail.closeProduct()">
+                        <i data-lucide="arrow-left" class="w-4 h-4"></i>Volver a la venta
+                    </button>
+                    <h4 class="text-sm font-semibold text-gray-800 mb-0">Detalle del producto</h4>
+                </div>
+                ${head}
+                ${this.card('warehouse', 'Existencias por sucursal', stock)}
+                ${this.card('tag', 'Precios', prices)}
+                ${this.card('history', 'Últimos movimientos', moves)}
+            </div>`;
+    }
+
+    // cols: [texto, clase]. rows: los <tr> ya armados.
+    sheetTable(cols, rows, empty) {
+        if (!rows.length) return `<p class="text-[12.5px] text-gray-400 mb-0">${empty}</p>`;
+
+        return `
+            <div class="overflow-x-auto">
+                <table class="ord-sheet-table">
+                    <thead><tr>${cols.map(([text, cls]) => `<th${cls ? ` class="${cls}"` : ''}>${text}</th>`).join('')}</tr></thead>
+                    <tbody>${rows.join('')}</tbody>
+                </table>
+            </div>`;
+    }
+
+    // Entrada en verde, salida (venta incluida) en rojo; traspaso, ajuste y cancelación por su signo.
+    moveChip(type, qty) {
+        const tone = qty < 0 ? 'is-out' : 'is-in';
+        const icon = qty < 0 ? 'arrow-down' : 'arrow-up';
+
+        return `<span class="ord-sheet-chip ${tone}"><i data-lucide="${icon}" class="w-3 h-3"></i>${esc(type)}</span>`;
+    }
+
+    qtyText(n) {
+        return Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 3 });
+    }
+
+    // Sin unidad en su ficha se cuenta por pieza.
+    unitName(code) {
+        const names = { KG: 'Kilogramos', LT: 'Litros', ML: 'Mililitros', PZA: 'Piezas', PAQ: 'Paquetes', BOLSA: 'Bolsas', CAJA: 'Cajas' };
+        const key   = String(code || '').trim().toUpperCase();
+
+        return key === '' ? 'Piezas' : (names[key] || key);
     }
 
     // -- Impresion --

@@ -282,10 +282,14 @@ class mdl extends CRUD {
     }
 
     // -- Productos (kind product | service) --
+    /*  De la empresa = branch_id NULL (compartido: lo ven, editan y dan de baja
+        todas las sucursales). De la sucursal = branch_id de esa sucursal: solo
+        sale en ella. Migra 2026-12-08_productos-de-empresa.sql. Los pasteles
+        personalizados también traen branch_id NULL: is_custom = 0 los deja fuera. */
 
     /*  Uno ACTIVO con el mismo nombre en la sucursal del ? (no el mismo registro).
         Es la regla de Pedidos (qCatalogProducts): si la sucursal tiene el suyo
-        activo, el de la Matriz no se le ofrece. */
+        activo, el de la empresa no se le ofrece. */
     private function qTwinIn($alias) {
         return "
             SELECT 1
@@ -300,13 +304,37 @@ class mdl extends CRUD {
         ";
     }
 
-    /*  Los de la sucursal. La categoria se filtra por NOMBRE: en una sucursal la
-        misma categoria puede ser suya o de la Matriz (Pedidos tambien agrupa por nombre).
-        twin_main: la Matriz tiene uno activo con ese nombre (este lo reemplaza).
-        own_elsewhere: cuantas otras sucursales venden el suyo (se lee en la Matriz). */
-    public function qListProducts($companyId, $branchId, $active, $categoryName = null, $mainId = 0) {
+    // Las columnas de la tabla de Productos (la de la sucursal y la de la empresa).
+    private function qProductColumns() {
+        return "
+            p.id,
+            p.name,
+            p.description,
+            p.image,
+            p.sku,
+            p.barcode,
+            p.kind,
+            p.price,
+            p.cost,
+            p.sell_pos,
+            p.in_catalog,
+            p.is_inventoriable,
+            p.category_id,
+            p.subcategory_id,
+            IFNULL(p.active, 1) AS active,
+            c.name AS category,
+            IFNULL(c.icon, '') AS category_icon,
+            IFNULL(c.color, '') AS category_color,
+            s.name AS subcategory
+        ";
+    }
+
+    /*  Los de la sucursal. La categoria se filtra por NOMBRE: el mismo nombre
+        puede ser de esta sucursal o de otra (Pedidos tambien agrupa por nombre).
+        twin_shared: la empresa tiene uno activo con ese nombre (este lo reemplaza aquí). */
+    public function qListProducts($companyId, $branchId, $active, $categoryName = null) {
         $where = '';
-        $data  = [$mainId, $companyId, $branchId, $active];
+        $data  = [$companyId, $branchId, $active];
 
         if ($categoryName !== null) {
             $where  = 'AND TRIM(c.name) = ?';
@@ -315,34 +343,17 @@ class mdl extends CRUD {
 
         return $this->qRows("
             SELECT
-                p.id,
-                p.name,
-                p.description,
-                p.image,
-                p.sku,
-                p.barcode,
-                p.kind,
-                p.price,
-                p.cost,
-                p.sell_pos,
-                p.in_catalog,
-                p.is_inventoriable,
-                p.category_id,
-                p.subcategory_id,
-                IFNULL(p.active, 1) AS active,
-                c.name AS category,
-                IFNULL(c.icon, '') AS category_icon,
-                IFNULL(c.color, '') AS category_color,
-                s.name AS subcategory,
-                EXISTS ({$this->qTwinIn('p')}) AS twin_main,
-                (SELECT COUNT(DISTINCT o.branch_id)
-                   FROM {$this->pos}product o
-                  WHERE o.company_id = p.company_id
-                    AND o.branch_id <> p.branch_id
-                    AND LOWER(TRIM(o.name)) = LOWER(TRIM(p.name))
-                    AND IFNULL(o.is_custom, 0) = 0
-                    AND o.kind IN ('product', 'service')
-                    AND IFNULL(o.active, 1) = 1) AS own_elsewhere
+                {$this->qProductColumns()},
+                EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}product t
+                    WHERE t.company_id = p.company_id
+                        AND t.branch_id IS NULL
+                        AND LOWER(TRIM(t.name)) = LOWER(TRIM(p.name))
+                        AND IFNULL(t.is_custom, 0) = 0
+                        AND t.kind IN ('product', 'service')
+                        AND IFNULL(t.active, 1) = 1
+                ) AS twin_shared
             FROM {$this->pos}product p
             LEFT JOIN {$this->pos}category c    ON c.id = p.category_id
             LEFT JOIN {$this->pos}subcategory s ON s.id = p.subcategory_id
@@ -356,27 +367,11 @@ class mdl extends CRUD {
         ", $data);
     }
 
-    public function qGetProduct($id, $companyId, $branchId) {
-        return $this->qRow("
-            SELECT
-                id, name, description, image, sku, barcode, kind, unit_id, price, cost, shelf_life_days,
-                sell_pos, in_catalog, is_inventoriable,
-                category_id, subcategory_id,
-                IFNULL(active, 1) AS active
-            FROM {$this->pos}product
-            WHERE id = ?
-                AND company_id = ?
-                AND branch_id = ?
-                AND IFNULL(is_custom, 0) = 0
-                AND kind IN ('product', 'service')
-            LIMIT 1
-        ", [$id, $companyId, $branchId]);
-    }
-
-    // Lo que la sucursal vende de la Matriz: activo y sin uno propio activo con el mismo nombre.
-    public function qListMainProducts($companyId, $branchId, $mainId, $categoryName = null) {
+    /*  Los de la empresa que ve la sucursal: los que no reemplaza con uno suyo
+        activo del mismo nombre. own_elsewhere: cuántas sucursales venden el suyo. */
+    public function qListSharedProducts($companyId, $branchId, $active, $categoryName = null) {
         $where = '';
-        $data  = [$companyId, $mainId, $branchId];
+        $data  = [$companyId, $active, $branchId];
 
         if ($categoryName !== null) {
             $where  = 'AND TRIM(c.name) = ?';
@@ -385,37 +380,49 @@ class mdl extends CRUD {
 
         return $this->qRows("
             SELECT
-                p.id,
-                p.name,
-                p.image,
-                p.sku,
-                p.kind,
-                p.price,
-                p.cost,
-                p.sell_pos,
-                p.in_catalog,
-                p.is_inventoriable,
-                IFNULL(p.active, 1) AS active,
-                c.name AS category,
-                IFNULL(c.icon, '') AS category_icon,
-                IFNULL(c.color, '') AS category_color,
-                s.name AS subcategory
+                {$this->qProductColumns()},
+                (SELECT COUNT(DISTINCT o.branch_id)
+                   FROM {$this->pos}product o
+                  WHERE o.company_id = p.company_id
+                    AND o.branch_id IS NOT NULL
+                    AND LOWER(TRIM(o.name)) = LOWER(TRIM(p.name))
+                    AND IFNULL(o.is_custom, 0) = 0
+                    AND o.kind IN ('product', 'service')
+                    AND IFNULL(o.active, 1) = 1) AS own_elsewhere
             FROM {$this->pos}product p
             LEFT JOIN {$this->pos}category c    ON c.id = p.category_id
             LEFT JOIN {$this->pos}subcategory s ON s.id = p.subcategory_id
             WHERE p.company_id = ?
-                AND p.branch_id = ?
+                AND p.branch_id IS NULL
                 AND IFNULL(p.is_custom, 0) = 0
                 AND p.kind IN ('product', 'service')
-                AND IFNULL(p.active, 1) = 1
+                AND IFNULL(p.active, 1) = ?
                 AND NOT EXISTS ({$this->qTwinIn('p')})
                 {$where}
             ORDER BY p.name
         ", $data);
     }
 
-    // El de la Matriz que se va a copiar, con todo lo que la copia hereda.
-    public function qGetMainProduct($id, $companyId, $mainId) {
+    // Uno de la sucursal o de la empresa: los dos se editan desde aquí. branch_id NULL = de la empresa.
+    public function qGetProduct($id, $companyId, $branchId) {
+        return $this->qRow("
+            SELECT
+                id, name, description, image, sku, barcode, kind, unit_id, price, cost, shelf_life_days,
+                sell_pos, in_catalog, is_inventoriable,
+                category_id, subcategory_id, branch_id,
+                IFNULL(active, 1) AS active
+            FROM {$this->pos}product
+            WHERE id = ?
+                AND company_id = ?
+                AND (branch_id = ? OR branch_id IS NULL)
+                AND IFNULL(is_custom, 0) = 0
+                AND kind IN ('product', 'service')
+            LIMIT 1
+        ", [$id, $companyId, $branchId]);
+    }
+
+    // El de la empresa que se va a copiar («Hacer propio»), con todo lo que la copia hereda.
+    public function qGetSharedProduct($id, $companyId) {
         return $this->qRow("
             SELECT
                 p.id, p.name, p.description, p.image, p.sku, p.barcode, p.kind, p.unit_id,
@@ -432,46 +439,70 @@ class mdl extends CRUD {
             LEFT JOIN {$this->pos}subcategory s ON s.id = p.subcategory_id
             WHERE p.id = ?
                 AND p.company_id = ?
-                AND p.branch_id = ?
+                AND p.branch_id IS NULL
                 AND IFNULL(p.is_custom, 0) = 0
                 AND p.kind IN ('product', 'service')
                 AND IFNULL(p.active, 1) = 1
             LIMIT 1
-        ", [$id, $companyId, $mainId]);
+        ", [$id, $companyId]);
     }
 
-    // Filtro de Productos: las categorias activas de la sucursal y de la Matriz, una por nombre.
-    public function qFilterCategories($branchId, $mainId) {
+    // Categorías del filtro de Productos: las de la sucursal y las que usan los productos de la empresa.
+    private function qSeenCategories() {
+        return "(
+            branch_id = ?
+            OR id IN (
+                SELECT p.category_id
+                FROM {$this->pos}product p
+                WHERE p.company_id = ?
+                    AND p.branch_id IS NULL
+                    AND p.category_id IS NOT NULL
+                    AND IFNULL(p.is_custom, 0) = 0
+                    AND p.kind IN ('product', 'service')
+            )
+        )";
+    }
+
+    // Una por nombre (el mismo nombre puede venir de dos sucursales).
+    public function qFilterCategories($branchId, $companyId) {
         return $this->qRows("
             SELECT MIN(id) AS id, TRIM(name) AS valor
             FROM {$this->pos}category
-            WHERE branch_id IN (?, ?)
+            WHERE {$this->qSeenCategories()}
                 AND IFNULL(active, 1) = 1
             GROUP BY TRIM(name)
             ORDER BY valor
-        ", [$branchId, $mainId]);
+        ", [$branchId, $companyId]);
     }
 
-    public function qCategoryName($id, $branchId, $mainId) {
+    public function qCategoryName($id, $branchId, $companyId) {
         $row = $this->qRow("
             SELECT TRIM(name) AS name
             FROM {$this->pos}category
             WHERE id = ?
-                AND branch_id IN (?, ?)
+                AND {$this->qSeenCategories()}
             LIMIT 1
-        ", [$id, $branchId, $mainId]);
+        ", [$id, $branchId, $companyId]);
 
         return $row ? $row['name'] : null;
     }
 
+    /*  Dónde se busca el repetido: $shared = false, en la sucursal; true (el
+        producto es o será de la empresa), en la sucursal y en la empresa. Uno
+        de la sucursal sí puede llamarse como uno de la empresa: lo reemplaza
+        en ella («Hacer propio»). */
+    private function qDupScope($shared) {
+        return $shared ? '(branch_id = ? OR branch_id IS NULL)' : 'branch_id = ?';
+    }
+
     // Unico entre productos, servicios y paquetes de la sucursal: en el POS se
     // buscan por nombre y dos iguales confunden. Devuelve kind para el mensaje.
-    public function qFindProductByName($companyId, $branchId, $name, $exceptId = 0) {
+    public function qFindProductByName($companyId, $branchId, $name, $exceptId = 0, $shared = false) {
         return $this->qRow("
             SELECT id, kind, IFNULL(active, 1) AS active
             FROM {$this->pos}product
             WHERE company_id = ?
-                AND branch_id = ?
+                AND {$this->qDupScope($shared)}
                 AND IFNULL(is_custom, 0) = 0
                 AND TRIM(name) = ?
                 AND id <> ?
@@ -479,12 +510,12 @@ class mdl extends CRUD {
         ", [$companyId, $branchId, $name, $exceptId]);
     }
 
-    public function qFindProductBySku($companyId, $branchId, $sku, $exceptId = 0) {
+    public function qFindProductBySku($companyId, $branchId, $sku, $exceptId = 0, $shared = false) {
         return $this->qRow("
             SELECT id, name, IFNULL(active, 1) AS active
             FROM {$this->pos}product
             WHERE company_id = ?
-                AND branch_id = ?
+                AND {$this->qDupScope($shared)}
                 AND IFNULL(is_custom, 0) = 0
                 AND TRIM(sku) = ?
                 AND id <> ?
@@ -493,12 +524,12 @@ class mdl extends CRUD {
     }
 
     // El lector de codigo de barras tiene que caer en un solo producto.
-    public function qFindProductByBarcode($companyId, $branchId, $barcode, $exceptId = 0) {
+    public function qFindProductByBarcode($companyId, $branchId, $barcode, $exceptId = 0, $shared = false) {
         return $this->qRow("
             SELECT id, name, IFNULL(active, 1) AS active
             FROM {$this->pos}product
             WHERE company_id = ?
-                AND branch_id = ?
+                AND {$this->qDupScope($shared)}
                 AND IFNULL(is_custom, 0) = 0
                 AND TRIM(barcode) = ?
                 AND id <> ?
@@ -506,30 +537,20 @@ class mdl extends CRUD {
         ", [$companyId, $branchId, $barcode, $exceptId]);
     }
 
-    // Lo que se vende en la sucursal: lo suyo activo y, fuera de la Matriz, lo que hereda de ella.
-    public function qCountProducts($companyId, $branchId, $mainId = 0) {
-        $own = $this->qCount("
-            SELECT COUNT(*)
-            FROM {$this->pos}product
-            WHERE company_id = ?
-                AND branch_id = ?
-                AND IFNULL(is_custom, 0) = 0
-                AND kind IN ('product', 'service')
-                AND IFNULL(active, 1) = 1
-        ", [$companyId, $branchId]);
-
-        if ($mainId <= 0 || $mainId === $branchId) return $own;
-
-        return $own + $this->qCount("
+    // Lo que se vende en la sucursal: lo suyo activo y lo de la empresa que no reemplaza con uno suyo.
+    public function qCountProducts($companyId, $branchId) {
+        return $this->qCount("
             SELECT COUNT(*)
             FROM {$this->pos}product p
             WHERE p.company_id = ?
-                AND p.branch_id = ?
                 AND IFNULL(p.is_custom, 0) = 0
                 AND p.kind IN ('product', 'service')
                 AND IFNULL(p.active, 1) = 1
-                AND NOT EXISTS ({$this->qTwinIn('p')})
-        ", [$companyId, $mainId, $branchId]);
+                AND (
+                    p.branch_id = ?
+                    OR (p.branch_id IS NULL AND NOT EXISTS ({$this->qTwinIn('p')}))
+                )
+        ", [$companyId, $branchId, $branchId]);
     }
 
     // -- Unidades (fayxzvov_inventarios.unit): las de la empresa --
@@ -684,18 +705,29 @@ class mdl extends CRUD {
         ", array_values($ids));
     }
 
-    // Lo que se puede meter a un paquete: productos y servicios activos de la sucursal.
+    /*  Lo que se puede meter a un paquete: productos y servicios activos que
+        vende la sucursal (los suyos y los de la empresa que no reemplaza).
+        Params: [empresa, sucursal, sucursal]. */
+    private function qComponentWhere() {
+        return "
+            p.company_id = ?
+            AND IFNULL(p.is_custom, 0) = 0
+            AND p.kind IN ('product', 'service')
+            AND IFNULL(p.active, 1) = 1
+            AND (
+                p.branch_id = ?
+                OR (p.branch_id IS NULL AND NOT EXISTS ({$this->qTwinIn('p')}))
+            )
+        ";
+    }
+
     public function qComponentOptions($companyId, $branchId) {
         return $this->qRows("
-            SELECT id, name AS valor, sku, kind, price, cost
-            FROM {$this->pos}product
-            WHERE company_id = ?
-                AND branch_id = ?
-                AND IFNULL(is_custom, 0) = 0
-                AND kind IN ('product', 'service')
-                AND IFNULL(active, 1) = 1
-            ORDER BY name
-        ", [$companyId, $branchId]);
+            SELECT p.id, p.name AS valor, p.sku, p.kind, p.price, p.cost
+            FROM {$this->pos}product p
+            WHERE {$this->qComponentWhere()}
+            ORDER BY p.name
+        ", [$companyId, $branchId, $branchId]);
     }
 
     // Los mismos filtros que qComponentOptions: lo que no vuelve no es valido.
@@ -703,15 +735,11 @@ class mdl extends CRUD {
         if (empty($ids)) return [];
 
         return $this->qRows("
-            SELECT id, name, kind, price, cost
-            FROM {$this->pos}product
-            WHERE company_id = ?
-                AND branch_id = ?
-                AND IFNULL(is_custom, 0) = 0
-                AND kind IN ('product', 'service')
-                AND IFNULL(active, 1) = 1
-                AND id IN (" . $this->qIn($ids) . ")
-        ", array_merge([$companyId, $branchId], array_values($ids)));
+            SELECT p.id, p.name, p.kind, p.price, p.cost
+            FROM {$this->pos}product p
+            WHERE {$this->qComponentWhere()}
+                AND p.id IN (" . $this->qIn($ids) . ")
+        ", array_merge([$companyId, $branchId, $branchId], array_values($ids)));
     }
 
     public function qCountBundles($companyId, $branchId) {

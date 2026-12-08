@@ -20,7 +20,6 @@ class core extends mdl {
     use FichaInventario;
 
     private $scopeCache = null;
-    private $mainCache  = null;
 
     // -- Empresa y sucursal --
 
@@ -61,26 +60,6 @@ class core extends mdl {
 
     protected function branchId() {
         return $this->scope()['branch_id'];
-    }
-
-    /*  Matriz = la primera sucursal activa de la empresa (decision F, 13/11/2026).
-        Es convencion, la base no la marca. Igual que mainBranchId() de Pedidos:
-        sus productos los venden todas las sucursales que no tengan uno propio
-        con el mismo nombre. */
-    protected function mainBranch() {
-        if ($this->mainCache === null) {
-            $this->mainCache = $this->companyId() > 0 ? ($this->qFirstBranch($this->companyId()) ?: []) : [];
-        }
-
-        return $this->mainCache;
-    }
-
-    protected function mainBranchId() {
-        return isset($this->mainBranch()['id']) ? (int) $this->mainBranch()['id'] : 0;
-    }
-
-    protected function isMainBranch() {
-        return $this->branchId() > 0 && $this->branchId() === $this->mainBranchId();
     }
 
     // Llevan 'row' para que una tabla pinte vacio en vez de quedarse cargando.
@@ -261,7 +240,7 @@ class core extends mdl {
     protected function categoryProblem($categoryId, $keepId = 0) {
         if ($categoryId === null) return null;
 
-        // La que ya tenía se queda aunque sea de la Matriz (la sucursal no la puede elegir de nuevo).
+        // La que ya tenía se queda aunque sea de otra sucursal (un producto de la empresa): esta no la puede elegir de nuevo.
         if ((int) $keepId > 0 && $categoryId === (int) $keepId) return null;
 
         $category = $this->qGetCategory($categoryId, $this->branchId());
@@ -351,7 +330,7 @@ class core extends mdl {
 
     /*  Borra del disco la foto que dejó de usar. Solo las de pro: las de alpha no
         se tocan. Y solo si ningún otro producto la usa: la copia de «Hacer propio»
-        comparte la de la Matriz. */
+        comparte la del producto de la empresa. */
     protected function dropPhoto($path, $id) {
         $path = trim((string) $path);
 

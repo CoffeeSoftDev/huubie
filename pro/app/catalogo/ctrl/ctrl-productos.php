@@ -8,9 +8,13 @@ require_once __DIR__ . '/core-catalogo.php';
     sucursal. Los paquetes tienen su propia pestaña y los insumos viven en
     Inventarios › Catálogo de insumos (propuesta B, 28/11/2026).
 
-    Compartido / Propio (decision F, 13/11/2026): lo de la Matriz lo venden todas
-    las sucursales. Una sucursal lo «hace propio» copiandolo; mientras su copia
-    este activa vende la suya. Desactivarla = volver al de la Matriz.
+    Pertenece a (08/12/2026, reemplaza la regla «la Matriz comparte»):
+      Todas las sucursales  branch_id NULL: producto de la EMPRESA. Lo ven,
+                            editan y dan de baja todas las sucursales.
+      Solo esta sucursal    branch_id de la sucursal: solo sale en ella.
+    Se elige al darlo de alta y se puede cambiar al editarlo. Una sucursal
+    puede «hacer propio» uno de la empresa (lo copia); mientras su copia este
+    activa vende la suya. Desactivarla = volver al de la empresa.
 
     Inventario: el producto que lo lleva sale del almacén al venderse. Su
     ficha trae todo (unidad, vida útil, área, mínimo, máximo y lotes). La
@@ -18,19 +22,16 @@ require_once __DIR__ . '/core-catalogo.php';
     Inventarios › Catálogo de insumos (28/11/2026). */
 class ctrl extends core {
 
-    // Opciones del filtro. Fuera de la Matriz las categorías también incluyen las de ella.
+    // Opciones del filtro: las categorías de la sucursal más las de los productos de la empresa, y «Pertenece a».
     public function init() {
         $fail = $this->needBranch();
-        if ($fail) return array_merge($fail, ['categories' => [], 'origins' => [], 'isMain' => true, 'main' => '']);
-
-        $main = $this->mainBranch();
+        if ($fail) return array_merge($fail, ['categories' => [], 'origins' => [], 'branch' => '']);
 
         return [
             'status'     => 200,
-            'categories' => $this->qFilterCategories($this->branchId(), $this->mainBranchId()),
+            'categories' => $this->qFilterCategories($this->branchId(), $this->companyId()),
             'origins'    => $this->originOptions(),
-            'isMain'     => $this->isMainBranch(),
-            'main'       => isset($main['name']) ? $main['name'] : ''
+            'branch'     => $this->scope()['branch']
         ];
     }
 
@@ -65,64 +66,61 @@ class ctrl extends core {
         ];
     }
 
-    /*  En la Matriz: lo suyo. En otra sucursal: lo suyo y lo que hereda de la Matriz;
-        lo heredado solo sale con «Activos» (uno inactivo de la Matriz no se le ofrece).
-        origin: '' todos, 'own' propios, 'main' de la Matriz. */
+    /*  Los de la sucursal y los de la empresa (menos los que la sucursal
+        reemplaza con uno suyo activo del mismo nombre).
+        origin: '' todos, 'shared' de todas las sucursales, 'own' solo de esta. */
     public function lsProducts() {
         $fail = $this->needBranch();
         if ($fail) return $fail;
 
         $company    = $this->companyId();
         $branch     = $this->branchId();
-        $main       = $this->mainBranchId();
-        $isMain     = $this->isMainBranch();
         $active     = $this->activeFilter();
-        $origin     = $isMain ? '' : $this->post('origin');
-        $count     = $this->qCountProducts($company, $branch, $main);
+        $origin     = $this->post('origin');
+        $count      = $this->qCountProducts($company, $branch);
         $categoryId = $this->selectOrNull('category_id');
-        $category   = $categoryId === null ? null : $this->qCategoryName($categoryId, $branch, $main);
+        $category   = $categoryId === null ? null : $this->qCategoryName($categoryId, $branch, $company);
         $items      = [];
 
         if ($categoryId !== null && $category === null) return ['status' => 200, 'row' => [], 'count' => $count];
 
-        if ($origin !== 'main') {
-            foreach ($this->qListProducts($company, $branch, $active, $category, $main) as $item) {
-                $items[] = $item + ['from_main' => 0];
+        if ($origin !== 'shared') {
+            foreach ($this->qListProducts($company, $branch, $active, $category) as $item) {
+                $items[] = $item + ['shared' => 0, 'own_elsewhere' => 0];
             }
         }
 
-        if (!$isMain && $origin !== 'own' && $active === 1) {
-            foreach ($this->qListMainProducts($company, $branch, $main, $category) as $item) {
-                $items[] = $item + ['from_main' => 1, 'twin_main' => 0, 'own_elsewhere' => 0];
+        if ($origin !== 'own') {
+            foreach ($this->qListSharedProducts($company, $branch, $active, $category) as $item) {
+                $items[] = $item + ['shared' => 1, 'twin_shared' => 0];
             }
         }
 
-        // El último creado arriba: el id crece con cada alta (propios y de la Matriz viven en la misma tabla).
+        // El último creado arriba: el id crece con cada alta (de la sucursal y de la empresa viven en la misma tabla).
         usort($items, fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
 
-        $row = array_map(fn ($item) => $this->productRow($item, $isMain), $items);
+        $row = array_map(fn ($item) => $this->productRow($item), $items);
 
         return ['status' => 200, 'row' => $row, 'count' => $count];
     }
 
-    /*  «Hacer propio»: copia a esta sucursal uno de la Matriz. Desde ahí la sucursal
-        vende su copia y la cambia sin tocar la Matriz. La categoría y la subcategoría
-        se buscan por nombre en la sucursal y, si no existen, se crean (Pedidos las
-        agrupa por nombre). Se guarda todo o nada. */
+    /*  «Hacer propio»: copia a esta sucursal uno de la empresa. Desde ahí la
+        sucursal vende su copia y la cambia sin tocar a las demás. La categoría y
+        la subcategoría se buscan por nombre en la sucursal y, si no existen, se
+        crean (Pedidos las agrupa por nombre). Se guarda todo o nada. */
     public function copyProduct() {
         $fail = $this->needBranch();
         if ($fail) return $fail;
 
-        if ($this->isMainBranch()) return $this->fail(409, 'Estás en la Matriz: sus productos ya son suyos.');
+        $source = $this->qGetSharedProduct($this->postId(), $this->companyId());
 
-        $source = $this->qGetMainProduct($this->postId(), $this->companyId(), $this->mainBranchId());
-
-        if (!$source) return $this->fail(404, 'El producto ya no está activo en la Matriz.');
+        if (!$source) return $this->fail(404, 'El producto ya no está activo para todas las sucursales.');
 
         $dup = $this->duplicateError([
             'name'    => trim($source['name']),
             'sku'     => $this->nullIfBlank($source['sku']),
-            'barcode' => $this->nullIfBlank($source['barcode'])
+            'barcode' => $this->nullIfBlank($source['barcode']),
+            'shared'  => 0
         ]);
         if ($dup) return $dup;
 
@@ -150,15 +148,17 @@ class ctrl extends core {
                 return $this->newId('copyProduct');
             });
 
-            return $this->ok('Ahora es propio de esta sucursal. Lo que cambies no toca la Matriz.', ['id' => $id]);
+            return $this->ok('Ahora es solo de esta sucursal. Lo que le cambies no toca a las demás.', ['id' => $id]);
         }, 'No se pudo copiar el producto.');
     }
 
-    // El producto con lo de su sección Inventario (área, mínimo, máximo y lotes).
+    // El producto con lo de su sección Inventario (área, mínimo, máximo y lotes). scope: a quién pertenece.
     public function getProduct() {
         $data = $this->qGetProduct($this->postId(), $this->companyId(), $this->branchId());
 
         if (!$data) return $this->fail(404, 'El producto no existe.');
+
+        $data['scope'] = $data['branch_id'] === null ? 'company' : 'branch';
 
         return ['status' => 200, 'data' => $data + $this->fichaRead((int) $data['id'], $data['shelf_life_days'])];
     }
@@ -191,7 +191,7 @@ class ctrl extends core {
                     'data' => [
                         $in['name'], $in['description'], $in['sku'], $in['barcode'], $in['kind'], $in['unit_id'], $in['price'], $in['cost'],
                         $in['shelf_life_days'], 0, $in['is_inventoriable'], $in['sell_pos'], $in['in_catalog'],
-                        $this->companyId(), $this->branchId(), $in['category_id'], $in['subcategory_id'], 1
+                        $this->companyId(), $in['branch_id'], $in['category_id'], $in['subcategory_id'], 1
                     ]
                 ]), 'addProduct');
 
@@ -244,15 +244,17 @@ class ctrl extends core {
             $image = $this->transaction(function () use ($in, $id, $ficha, $photo, $current) {
                 $image = $this->nextPhoto($id, $photo, $current['image']);
 
+                // branch_id: «Pertenece a» se puede cambiar (NULL = todas las sucursales).
                 $this->must($this->qUpdateProduct([
                     'values' => [
                         'name', 'description', 'image', 'sku', 'barcode', 'kind', 'unit_id', 'price', 'cost', 'shelf_life_days',
-                        'is_inventoriable', 'sell_pos', 'in_catalog', 'category_id', 'subcategory_id', 'updated_at = NOW()'
+                        'is_inventoriable', 'sell_pos', 'in_catalog', 'category_id', 'subcategory_id', 'branch_id', 'updated_at = NOW()'
                     ],
                     'where' => ['id'],
                     'data'  => [
                         $in['name'], $in['description'], $image, $in['sku'], $in['barcode'], $in['kind'], $in['unit_id'], $in['price'], $in['cost'],
-                        $in['shelf_life_days'], $in['is_inventoriable'], $in['sell_pos'], $in['in_catalog'], $in['category_id'], $in['subcategory_id'], $id
+                        $in['shelf_life_days'], $in['is_inventoriable'], $in['sell_pos'], $in['in_catalog'], $in['category_id'], $in['subcategory_id'],
+                        $in['branch_id'], $id
                     ]
                 ]), 'editProduct');
 
@@ -307,11 +309,12 @@ class ctrl extends core {
         ];
     }
 
+    // Filtro «Pertenece a» de la tabla.
     private function originOptions() {
         return [
-            ['id' => '',     'valor' => 'Todos'],
-            ['id' => 'own',  'valor' => 'Propios'],
-            ['id' => 'main', 'valor' => 'De la Matriz']
+            ['id' => '',       'valor' => 'Todos'],
+            ['id' => 'shared', 'valor' => 'Todas las sucursales'],
+            ['id' => 'own',    'valor' => 'Solo esta sucursal']
         ];
     }
 
@@ -385,8 +388,14 @@ class ctrl extends core {
         $subcategoryId = $this->selectOrNull('subcategory_id');
         $unitId        = $this->selectOrNull('unit_id');
         $shelfLife     = $this->intOrNull('shelf_life_days');
+        // «Pertenece a»: company = todas las sucursales (branch_id NULL), branch = solo esta.
+        $scope         = $this->post('scope');
 
         if ($kind === '') $kind = 'product';
+
+        if (!in_array($scope, ['company', 'branch'], true)) {
+            return $this->fail(400, 'Elige a quién pertenece el producto: a todas las sucursales o solo a esta.');
+        }
 
         if (!in_array($kind, array_column($this->productKinds(), 'id'), true)) {
             return $this->fail(400, 'El tipo de producto no es válido.');
@@ -404,10 +413,7 @@ class ctrl extends core {
         if ($cost === null)                     return $this->fail(400, 'El costo debe ser un número mayor o igual a 0.');
         if ($categoryId === null)               return $this->fail(400, 'Elige la categoría del producto.');
 
-        // Con inventario la unidad es obligatoria (un servicio nunca lleva inventario).
-        if ($kind !== 'service' && $this->flag('is_inventoriable') === 1 && $unitId === null) {
-            return $this->fail(400, 'Elige la unidad: si lleva inventario es obligatoria.');
-        }
+        // La unidad es opcional aunque lleve inventario (08/12/2026): «Sin unidad» se cuenta por pieza, como en la ficha de Inventarios.
 
         $problem = $this->categoryProblem($categoryId, $current ? (int) $current['category_id'] : 0);
         if ($problem) return $problem;
@@ -427,6 +433,8 @@ class ctrl extends core {
             'shelf_life_days'  => $shelfLife,
             'category_id'      => $categoryId,
             'subcategory_id'   => $subcategoryId,
+            'shared'           => $scope === 'company' ? 1 : 0,
+            'branch_id'        => $scope === 'company' ? null : $this->branchId(),
             'sell_pos'         => $this->flag('sell_pos'),
             'in_catalog'       => $this->flag('in_catalog'),
             // Un servicio no se cuenta en el almacén.
@@ -457,21 +465,23 @@ class ctrl extends core {
         return null;
     }
 
-    // Respuesta 409 si el nombre, el SKU o el código de barras ya están ocupados; null si están libres.
+    /*  Respuesta 409 si el nombre, el SKU o el código de barras ya están ocupados; null si están libres.
+        Uno de todas las sucursales ($in['shared']) no se repite ni en esta sucursal ni en la empresa. */
     private function duplicateError($in, $exceptId = 0) {
         $company = $this->companyId();
         $branch  = $this->branchId();
+        $shared  = (int) $in['shared'] === 1;
 
-        $dup = $this->qFindProductByName($company, $branch, $in['name'], $exceptId);
+        $dup = $this->qFindProductByName($company, $branch, $in['name'], $exceptId, $shared);
         if ($dup) return $this->nameTaken($dup, 'products');
 
         if ($in['sku'] !== null) {
-            $dup = $this->qFindProductBySku($company, $branch, $in['sku'], $exceptId);
+            $dup = $this->qFindProductBySku($company, $branch, $in['sku'], $exceptId, $shared);
             if ($dup) return $this->takenBy($dup, 'El SKU');
         }
 
         if ($in['barcode'] !== null) {
-            $dup = $this->qFindProductByBarcode($company, $branch, $in['barcode'], $exceptId);
+            $dup = $this->qFindProductByBarcode($company, $branch, $in['barcode'], $exceptId, $shared);
             if ($dup) return $this->takenBy($dup, 'El código de barras');
         }
 
@@ -508,13 +518,13 @@ class ctrl extends core {
 
     // -- Filas --
 
-    private function productRow($item, $isMain) {
+    private function productRow($item) {
         $id = (int) $item['id'];
 
         return [
             'id'         => $id,
             'Producto'   => $this->productCell($item),
-            'Origen'     => $this->originCell($item, $isMain),
+            'Pertenece a' => $this->originCell($item),
             'Categoría'  => $this->categoryCell($item),
             'Tipo'       => $item['kind'] === 'service' ? chip('Servicio', 'sky') : chip('Producto', 'slate'),
             'Precio'     => moneyCell($item['price']),
@@ -560,51 +570,56 @@ class ctrl extends core {
              . '</div>';
     }
 
-    /*  Matriz: «Compartido» y cuántas sucursales venden el suyo.
-        Sucursal: «De la Matriz», o «Propio» y si reemplaza al de la Matriz. */
-    private function originCell($item, $isMain) {
-        if ($isMain) {
-            if ((int) $item['active'] === 0) return '<span class="cp-celda-sub">No se comparte</span>';
-
+    /*  De la empresa: «Todas las sucursales» y cuántas venden el suyo en su lugar.
+        De la sucursal: «Solo esta sucursal» y, si hay uno de la empresa con su
+        nombre, si lo reemplaza aquí. */
+    private function originCell($item) {
+        if ((int) $item['shared'] === 1) {
             $others = (int) $item['own_elsewhere'];
             $note   = $others === 0 ? '' : ($others === 1 ? '1 sucursal vende el suyo' : "{$others} sucursales venden el suyo");
 
-            return chip('Compartido', 'emerald') . $this->originNote($note);
+            return chip('Todas las sucursales', 'emerald') . $this->originNote($note);
         }
 
-        if ((int) $item['from_main'] === 1) return chip('De la Matriz', 'violet');
-        if ((int) $item['twin_main'] === 0) return chip('Propio', 'slate');
+        if ((int) $item['twin_shared'] === 0) return chip('Solo esta sucursal', 'slate');
 
-        $note = (int) $item['active'] === 1 ? 'Reemplaza al de la Matriz' : 'Se vende el de la Matriz';
+        $note = (int) $item['active'] === 1 ? 'Reemplaza al de todas las sucursales' : 'Se vende el de todas las sucursales';
 
-        return chip('Propio', 'amber') . $this->originNote($note);
+        return chip('Solo esta sucursal', 'amber') . $this->originNote($note);
     }
 
     private function originNote($text) {
         return $text === '' ? '' : '<div class="cp-celda-sub">' . h($text) . '</div>';
     }
 
-    /*  De la Matriz: solo «Hacer propio» (se edita en la Matriz).
-        Propio activo que reemplaza al de la Matriz: el apagador pasa a «Volver a la
-        Matriz» (lo desactiva, no lo borra). */
+    /*  De la empresa: editar y activar/desactivar (para todas las sucursales,
+        products.status avisa) y, si está activo, «Hacer propio».
+        De la sucursal que reemplaza a uno de la empresa: el apagador pasa a
+        «Volver al de todas las sucursales» (lo desactiva, no lo borra). */
     private function productActions($item, $id) {
-        if ((int) $item['from_main'] === 1) {
-            return [[
-                'class'      => $this->actionBtnClass('text'),
-                'html'       => $this->lucideSvg('copy') . ' Hacer propio',
-                'aria-label' => 'Copiarlo a esta sucursal para cambiarlo',
-                'onclick'    => "products.copy({$id})"
-            ]];
-        }
-
         $actions = $this->rowActions('products', $id, $item['active']);
 
-        if ((int) $item['twin_main'] === 1 && (int) $item['active'] === 1) {
+        if ((int) $item['shared'] === 1) {
+            $actions[1]['onclick'] = "products.status({$id}, " . ((int) $item['active'] === 1 ? 0 : 1) . ', true)';
+
+            if ((int) $item['active'] === 1) {
+                $actions[] = [
+                    'class'      => $this->actionBtnClass(),
+                    'html'       => $this->lucideSvg('copy'),
+                    'aria-label' => 'Hacer propio: copiarlo solo para esta sucursal',
+                    'onclick'    => "products.copy({$id})"
+                ];
+            }
+
+            return $actions;
+        }
+
+        if ((int) $item['twin_shared'] === 1 && (int) $item['active'] === 1) {
             $actions[1] = [
                 'class'      => $this->actionBtnClass('warn'),
                 'html'       => $this->lucideSvg('undo-2'),
-                'aria-label' => 'Volver al de la Matriz',
-                'onclick'    => "products.backToMain({$id})"
+                'aria-label' => 'Volver al de todas las sucursales',
+                'onclick'    => "products.backToShared({$id})"
             ];
         }
 

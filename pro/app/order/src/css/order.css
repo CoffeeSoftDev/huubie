@@ -2480,8 +2480,73 @@ body.dark-mode button.ord-sale-cancel { border-color: #7F1D1D; background: rgb(1
     vertical-align: middle;
 }
 
+/* Vendido: «Venta» o «Pedido» en su propia columna «Tipo», al final (ctrl-historial › cellKind). */
+#tbSaleHistory td .ord-kind { margin-left: 0; }
+.ord-kind.ord-kind-sale { background: #F1F5F9; color: #475569; }
+
 body.dark-mode .his-readonly { border-color: var(--dk-line, #374151); background: var(--dk-row, #283341); color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-kind { background: rgba(42, 85, 163, .22); color: #93B4E8; }
+body.dark-mode .ord-kind.ord-kind-sale { background: var(--dk-row, #283341); color: var(--dk-muted, #9CA3AF); }
+
+/* -- Vendido: ficha del producto dentro del detalle de la venta (historial.js › productInfo) -- */
+.ord-line-link { border-radius: 12px; cursor: pointer; }
+.ord-line-link > article { transition: border-color .15s, box-shadow .15s; }
+.ord-line-link:hover > article,
+.ord-line-link:focus-visible > article { border-color: rgb(var(--brand-600, 192 90 64) / .55); box-shadow: 0 1px 6px rgb(15 23 42 / .06); }
+.ord-line-link:focus-visible { outline: none; }
+
+.ord-line-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgb(var(--brand-600, 192 90 64));
+}
+
+.ord-sheet-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ord-sheet-table th {
+    padding: 0 10px 8px;
+    border-bottom: 1px solid rgb(var(--gray-200, 231 229 228));
+    color: rgb(var(--gray-500, 120 113 108));
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+}
+.ord-sheet-table td {
+    padding: 9px 10px;
+    border-bottom: 1px solid rgb(var(--gray-100, 245 245 244));
+    color: rgb(var(--gray-700, 68 64 60));
+    vertical-align: middle;
+}
+.ord-sheet-table tr:last-child td { border-bottom: 0; }
+.ord-sheet-table th:first-child,
+.ord-sheet-table td:first-child { padding-left: 0; }
+.ord-sheet-table .is-num { text-align: right; white-space: nowrap; }
+.ord-sheet-table td.is-pos { color: #047857; font-weight: 600; }
+.ord-sheet-table td.is-neg { color: #B91C1C; font-weight: 600; }
+
+.ord-sheet-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.ord-sheet-chip.is-in  { background: #ECFDF5; color: #047857; }
+.ord-sheet-chip.is-out { background: #FEF2F2; color: #B91C1C; }
+
+body.dark-mode .ord-sheet-table th { border-color: var(--dk-line, #374151); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-sheet-table td { border-color: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode .ord-sheet-table td.is-pos { color: #6EE7B7; }
+body.dark-mode .ord-sheet-table td.is-neg { color: #FCA5A5; }
+body.dark-mode .ord-sheet-chip.is-in  { background: rgb(16 185 129 / .14); color: #6EE7B7; }
+body.dark-mode .ord-sheet-chip.is-out { background: rgb(239 68 68 / .14); color: #FCA5A5; }
 
 /* -- Calendario (Etapa 4) -- */
 /*  FullCalendar lee estas variables: asi toma el tema sin pisar sus reglas. */
