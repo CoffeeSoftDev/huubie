@@ -177,7 +177,7 @@ class mdl extends CRUD {
 
     // Activas, mas $keepId aunque este inactiva: al editar no se pierde la que ya tenia.
     /*  Las activas de la sucursal y la que ya tenía ($keepId), aunque esté
-        inactiva o sea de la Matriz: sin ella el select quedaba en «Sin
+        inactiva o sea de otra sucursal (producto de la empresa): sin ella el select quedaba en «Sin
         categoría» y al guardar se borraba (28/11/2026). */
     public function qCategoryOptions($branchId, $keepId = 0) {
         return $this->qRows("
@@ -262,7 +262,7 @@ class mdl extends CRUD {
     }
 
     // Con category_id: el modal de producto las filtra en el cliente.
-    // Igual que qCategoryOptions: la que ya tenía sale aunque sea de la Matriz.
+    // Igual que qCategoryOptions: la que ya tenía sale aunque sea de otra sucursal.
     public function qSubcategoryOptions($branchId, $keepId = 0) {
         return $this->qRows("
             SELECT id, name AS valor, category_id
@@ -1104,9 +1104,9 @@ class mdl extends CRUD {
     }
 
     // -- Promociones (por empresa; propuesta-promociones.html) --
-    /*  Productos y categorías son por sucursal y la Matriz se comparte por
-        nombre: la promo guarda TODOS los ids de la empresa con ese nombre (A7).
-        Así entra el producto de la Matriz y el «propio» de cada sucursal. Las
+    /*  Un producto es de la empresa o de una sucursal y las categorías son por
+        sucursal: la promo guarda TODOS los ids de la empresa con ese nombre (A7).
+        Así entra el de todas las sucursales y el «propio» de cada una. Las
         sucursales donde vale van aparte (all_branches o promotion_branch). */
 
     public function qListPromotions($companyId) {

@@ -3,6 +3,8 @@
 // Inventario (propuesta B, 28/11/2026): la ficha trae toda su sección (unidad,
 // vida útil, área, mínimo, máximo y lotes). La tabla solo dice si lo lleva:
 // se marca en la ficha o en Inventarios › Catálogo de insumos.
+// Pertenece a (08/12/2026): «Todas las sucursales» (de la empresa: todas lo
+// editan y lo dan de baja) o «Solo <sucursal>». Ver ctrl-productos.php.
 
 class Products extends Templates {
 
@@ -12,8 +14,7 @@ class Products extends Templates {
         this.tab = 'products';
         this.categories = [];
         this.origins = [];
-        this.isMain = true;
-        this.mainName = '';
+        this.branchName = '';
     }
 
     // La página completa se recarga al cambiar de sucursal (App.onBranchChange).
@@ -74,17 +75,14 @@ class Products extends Templates {
 
         this.categories = response.categories || [];
         this.origins    = response.origins || [];
-        this.isMain     = response.isMain !== false;
-        this.mainName   = response.main || '';
+        this.branchName = response.branch || '';
     }
 
     originFilter() {
-        if (this.isMain) return [];
-
         return [{
             opc: 'select',
             id: 'origin',
-            lbl: 'Origen',
+            lbl: 'Pertenece a',
             required: false,
             class: 'col-12 col-lg-2',
             data: this.origins,
@@ -136,7 +134,7 @@ class Products extends Templates {
         });
     }
 
-    // Columnas: Producto, Origen, Categoría, Tipo, Precio, Costo, Canales, Inventario, Estado.
+    // Columnas: Producto, Pertenece a, Categoría, Tipo, Precio, Costo, Canales, Inventario, Estado.
     ls() {
         this.createTable({
             parent: 'containerProducts',
@@ -198,19 +196,25 @@ class Products extends Templates {
         dos pestañas (layoutTabs): Venta, de secPrice a la descripción, e
         Inventario, de «Lleva inventario» al final. El orden del json manda. */
     jsonForm(options, row = {}) {
+        // Uno nuevo arranca en «Todas las sucursales», como venían los de la Matriz.
         const data = {
-            name: '', kind: 'product', sku: '', barcode: '', category_id: '', subcategory_id: '',
+            name: '', scope: 'company', kind: 'product', sku: '', barcode: '', category_id: '', subcategory_id: '',
             price: '', cost: '', description: '', sell_pos: 1, in_catalog: 0, is_inventoriable: 0,
             unit_id: '', shelf_life_days: '', warehouse_area_id: '', stock_min: '', stock_max: '', track_lots: 0,
             ...row
         };
         const third = 'w-full sm:w-1/3';
         const half  = 'w-full sm:w-1/2';
+        const scopes = [
+            { id: 'company', valor: 'Todas las sucursales' },
+            { id: 'branch', valor: this.branchName ? `Solo ${this.branchName}` : 'Solo esta sucursal' }
+        ];
 
         return [
             // -- Siempre a la vista --
-            // La foto a la izquierda y estos seis campos a su lado (layoutIdentity).
-            { id: 'name', lbl: 'Nombre', tipo: 'text', icon: 'package', required: true, maxlength: 255, class: 'w-full', value: data.name },
+            // La foto a la izquierda y estos siete campos a su lado (layoutIdentity).
+            { id: 'name', lbl: 'Nombre', tipo: 'text', icon: 'package', required: true, maxlength: 255, class: 'w-full sm:w-2/3', value: data.name },
+            { id: 'scope', lbl: 'Pertenece a', tipo: 'select', required: true, empty: false, class: 'w-full sm:w-1/3', data: scopes, value: data.scope },
             { id: 'category_id', lbl: 'Categoría', tipo: 'select', required: true, empty: 'Elige la categoría', class: half, data: options.categories, value: data.category_id },
             {
                 id: 'subcategory_id', lbl: 'Subcategoría', tipo: 'select', empty: 'Sin subcategoría', class: half,
@@ -253,7 +257,7 @@ class Products extends Templates {
 
     // Foto a la izquierda y a su lado lo que identifica al producto (photoBeside, foto-producto.js).
     layoutIdentity() {
-        photoBeside('modalProduct', ['name', 'category_id', 'subcategory_id', 'kind', 'sku', 'barcode']);
+        photoBeside('modalProduct', ['name', 'scope', 'category_id', 'subcategory_id', 'kind', 'sku', 'barcode']);
     }
 
     /*  Debajo de la identificación, dos pestañas: Venta (de secPrice a la
@@ -401,8 +405,8 @@ class Products extends Templates {
         this.csModal({
             id: 'modalProduct',
             title: 'Editar producto',
-            subtitle: this.isMain
-                ? 'Lo que cambies aquí lo ven las sucursales que no tienen el suyo'
+            subtitle: response.data.scope === 'company'
+                ? 'Es de todas las sucursales: lo que cambies aquí lo ven las que no tienen el suyo'
                 : 'Cambia sus datos, su precio, dónde se vende o su inventario',
             lucideIcon: 'package-plus',
             width: 'max-w-4xl',
@@ -454,26 +458,28 @@ class Products extends Templates {
         });
     }
 
-    status(id, active) {
-        const off = this.isMain
-            ? 'Dejará de venderse aquí y en las sucursales que no tienen el suyo. No se borra.'
+    // shared: es de todas las sucursales (lo manda el botón de la fila, ctrl › productActions).
+    status(id, active, shared = false) {
+        const off = shared
+            ? 'Dejará de venderse en todas las sucursales que no tienen el suyo. No se borra.'
             : 'Dejará de venderse. No se borra.';
+        const on = shared ? 'Volverá a venderse en todas las sucursales.' : 'Volverá a venderse.';
 
         confirmSend(this, {
             title: active ? '¿Activar el producto?' : '¿Desactivar el producto?',
-            text: active ? 'Volverá a venderse.' : off,
+            text: active ? on : off,
             danger: !active,
             data: { opc: 'statusProduct', id, active },
             done: (response) => afterSave(response, () => this.ls())
         });
     }
 
-    // -- Compartido / Propio --
+    // -- Todas las sucursales / Solo esta --
 
     copy(id) {
         confirmSend(this, {
             title: '¿Hacerlo propio de esta sucursal?',
-            text: 'Se copia con su precio y su categoría. Lo que le cambies aquí no toca la Matriz.',
+            text: 'Se copia con su precio y su categoría. Lo que le cambies aquí no toca a las demás sucursales.',
             data: { opc: 'copyProduct', id },
             done: (response) => afterSave(response, () => {
                 this.ls();
@@ -482,12 +488,10 @@ class Products extends Templates {
         });
     }
 
-    backToMain(id) {
-        const main = this.mainName ? `la Matriz (${this.mainName})` : 'la Matriz';
-
+    backToShared(id) {
         confirmSend(this, {
-            title: '¿Volver al de la Matriz?',
-            text: `Tu versión se desactiva (no se borra) y se vende la de ${main}, con su precio.`,
+            title: '¿Volver al de todas las sucursales?',
+            text: 'Tu versión se desactiva (no se borra) y se vende la de todas las sucursales, con su precio.',
             data: { opc: 'statusProduct', id, active: 0 },
             done: (response) => afterSave(response, () => this.ls())
         });

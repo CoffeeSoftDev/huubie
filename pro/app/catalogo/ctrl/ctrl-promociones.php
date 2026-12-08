@@ -10,8 +10,8 @@ require_once __DIR__ . '/core-catalogo.php';
 
     Reglas que no se ven en el código de un vistazo:
       - Productos y categorías se eligen por NOMBRE y se guardan todos los ids
-        de la empresa con ese nombre (decisión A7): así entra el producto de
-        la Matriz y el «propio» de cada sucursal. Uno que se dé de alta después
+        de la empresa con ese nombre (decisión A7): así entra el de todas las
+        sucursales y el «propio» de cada una. Uno que se dé de alta después
         con el mismo nombre no entra solo: hay que volver a guardar la promo.
       - Una promoción nunca se borra: se apaga (active = 0).
       - Duplicar crea una copia APAGADA: se cambian fechas y se enciende.

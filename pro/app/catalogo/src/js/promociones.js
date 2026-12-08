@@ -100,7 +100,7 @@ class Promotions extends Templates {
     steps() {
         return [
             { id: 'type',   title: 'Tipo',           head: '¿Qué promoción es?',        text: 'Ponle un nombre que la cajera reconozca y elige cómo baja el precio.' },
-            { id: 'target', title: 'A qué aplica',   head: '¿A qué productos se aplica?', text: 'Se guarda por nombre: entra el producto de la Matriz y el propio de cada sucursal.' },
+            { id: 'target', title: 'A qué aplica',   head: '¿A qué productos se aplica?', text: 'Se guarda por nombre: entra el de todas las sucursales y el propio de cada una.' },
             { id: 'when',   title: 'Cuándo y dónde', head: '¿Cuándo y dónde vale?',      text: 'Lo que dejes como está no limita: todos los días, todo el día, sin fecha de fin y en todas las sucursales.' },
             { id: 'rules',  title: 'Reglas',         head: 'Reglas extra (opcional)',    text: 'Si no llenas nada, la promoción se aplica sola y sin límites.' }
         ];
