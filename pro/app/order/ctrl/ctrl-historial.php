@@ -17,9 +17,12 @@ require_once __DIR__ . '/../mdl/mdl-producto-venta.php';
       - Pedidos (P: tipo 1) por LO COBRADO: sus pagos que entraron en los turnos
         de la sucursal abiertos en el periodo (la regla del Corte Z), o en el
         turno elegido. El renglon trae solo eso cobrado; su saldo, el de siempre.
-      - Todos ven lo mismo. Cobrar el saldo, quitar pagos, cancelar y
-        descargar: solo quien cancela en pos-ventas (Dueño o Supervisor:
-        canAll). Cambiar el cliente: quien edita en pos-ventas (update), como
+      - Todos ven lo mismo. Cobrar el saldo, quitar pagos y descargar: solo
+        quien cancela en pos-ventas (Dueño o Supervisor: canAll). Cancelar una
+        venta: la casilla «Cancelar venta» de pos-ventas (CANCEL_SALE, al
+        inicio solo el Dueño; migración 2026-12-08) y su contraseña, antes de
+        abrir la ventana (cancelKey) y otra vez al cancelar (cancelSale).
+        Cambiar el cliente: quien edita en pos-ventas (update), como
         «Editar pedido» en Pedidos. La Cajera solo ve, imprime y manda el ticket.
       - Un pedido aqui es solo para ver (getPedido): se trabaja en Pedidos.
       - Lo cancelado sale en la lista, pero no suma.
@@ -90,6 +93,9 @@ class ctrl extends core {
     const MAX_ROWS     = 2000;
     const SHEET_MOVES  = 5;     // «Últimos movimientos» de la ficha del producto
 
+    // Casilla «Cancelar venta» de pos-ventas (Configuración › Roles; migración 2026-12-08_permiso-cancelar-venta).
+    const CANCEL_SALE  = 'cancelar-venta';
+
     // Lo que dice la etiqueta de un apartado vivo (SaleBalance::layawayState).
     const LAYAWAY_STATES = ['open' => 'Apartado', 'expired' => 'Vencido', 'ready' => 'Listo para entregar'];
 
@@ -146,7 +152,7 @@ class ctrl extends core {
             $items   = $this->listItems($filters);
             $many    = count($filters['branches']) > 1;
             $print   = Permission::can(self::HISTORY, 'print');
-            $all     = $this->canAll();
+            $cancel  = $this->canCancel();
             $sell    = Permission::can(self::SALES, 'create');
             $due     = $filters['kind'] === 'due';
             $rows    = [];
@@ -154,7 +160,7 @@ class ctrl extends core {
             foreach ($items as $item) {
                 $rows[] = $item['kind'] === 'P'
                         ? $this->orderRow($item['data'], $print)
-                        : $this->saleRow($item['data'], $print, $all, $sell, $due);
+                        : $this->saleRow($item['data'], $print, $cancel, $sell, $due);
             }
 
             $turns = [];
@@ -379,11 +385,12 @@ class ctrl extends core {
         return $row;
     }
 
-    /*  Una fila de la tabla. Las claves son los encabezados. $sell: el rol vende
-        (abona y entrega apartados). $due: «Por cobrar», donde la Antigüedad va
-        bajo la Fecha. La venta de otra sucursal («Todas las sucursales») solo
-        se ve e imprime (se cambia eligiendo su sucursal en la barra). */
-    private function saleRow($s, $print, $all, $sell = false, $due = false) {
+    /*  Una fila de la tabla. Las claves son los encabezados. $cancel: el rol
+        tiene «Cancelar venta». $sell: el rol vende (abona y entrega apartados).
+        $due: «Por cobrar», donde la Antigüedad va bajo la Fecha. La venta de
+        otra sucursal («Todas las sucursales») solo se ve e imprime (se cambia
+        eligiendo su sucursal en la barra). */
+    private function saleRow($s, $print, $cancel, $sell = false, $due = false) {
         $id        = (int) $s['id'];
         $statusId  = (int) $s['sale_status_id'];
         $cancelled = $statusId === self::CANCELLED;
@@ -399,7 +406,7 @@ class ctrl extends core {
 
         if ($print)                                    $menu[] = ['icon' => 'icon-print', 'text' => 'Imprimir', 'onclick' => "orderDetail.print({$id})"];
         if ($own && $layaway && $sell && $balance <= 0.005) $menu[] = ['icon' => 'icon-ok', 'text' => 'Entregar', 'onclick' => "orderDetail.deliver({$id})"];
-        if ($own && $all && !$cancelled)                    $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
+        if ($own && $cancel && !$cancelled)                 $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
 
         // Orden de columnas pedido por el usuario (08/12/2026): folio, sucursal, fecha, cliente, pago, total, deuda, atendió, tipo, estado.
         return [
@@ -461,14 +468,15 @@ class ctrl extends core {
 
     /*  El folio es el enlace al detalle (Ver detalles): order.css › #tbSaleHistory
         lo pinta como enlace. La sucursal va en su propia columna (cellBranch).
-        Sin el punto verde del turno abierto (lista del 08/12/2026). */
+        Sin el punto verde del turno abierto (lista del 08/12/2026).
+        Se ve «#123», sin V ni P (lista del 08/12/2026): la columna Tipo dice si es venta o pedido. */
     private function cellFolio($id, $folio, $cancelled, $kind = 'V') {
         $mark   = $cancelled ? ' data-cancelled="1"' : '';
         $number = $folio !== null && $folio !== '' ? $folio : $id;
         $open   = $kind === 'P' ? 'orderDetail.showOrder(' . (int) $id . ')' : 'orderDetail.show(' . (int) $id . ')';
 
         return '<button type="button" class="ord-folio" onclick="' . $open . '" title="Ver detalles"' . $mark . '>'
-             .   $kind . h($number)
+             .   '#' . h($number)
              . '</button>';
     }
 
@@ -792,7 +800,7 @@ class ctrl extends core {
             'pay'            => $alive && $owes && $sell && ($layaway || $charge || $this->canAll()),
             'pay_reason'     => '',
             'delete_payment' => $alive && $this->canAll(),
-            'cancel'         => $alive && $this->canAll(),
+            'cancel'         => $alive && $this->canCancel(),
             'cancel_reason'  => $alive ? '' : 'La venta ya está cancelada.',
             'customer'       => $alive && !$tied && Permission::can(self::SALES, 'update'),
             'edit'           => false,
@@ -822,7 +830,7 @@ class ctrl extends core {
             'actions'  => $actions,
             /*  La regla de cada boton es la de Pedidos: Enviar ticket = imprimir,
                 Cambiar cliente = editar (update, como «Editar pedido») y
-                Cancelar = cancel. Con los roles de hoy, la Cajera solo ve, imprime y manda el ticket,
+                Cancelar = «Cancelar venta» (CANCEL_SALE). Con los roles de hoy, la Cajera solo ve, imprime y manda el ticket,
                 salvo en un apartado (lo abona y lo entrega) o una venta a
                 credito (la abona): eso lo hace quien vende (create). */
             'can'      => $can,
@@ -1289,8 +1297,21 @@ class ctrl extends core {
 
     // -- Cancelar --
 
+    /*  Antes de abrir la ventana de Cancelar: la casilla «Cancelar venta» y la
+        contraseña de quien cancela (needKey: la misma con la que entra, con su
+        freno de intentos). El rol se revisa antes: un intento que no podía
+        pasar no gasta intentos. cancelSale la vuelve a pedir al cancelar. */
+    public function cancelKey() {
+        $fail = $this->needCancel() ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        if ($this->postId() <= 0) return $this->fail(422, 'Falta la venta.');
+
+        return $this->needKey('cancelar ventas') ?: $this->ok('Contraseña correcta.');
+    }
+
     public function cancelSale() {
-        $fail = $this->needAll('cancelar ventas') ?: $this->needBranch();
+        $fail = $this->needCancel() ?: $this->needBranch();
         if ($fail) return $fail;
 
         $id      = $this->postId();
@@ -1302,6 +1323,10 @@ class ctrl extends core {
         if ($reason === '')                           return $this->fail(422, 'Escribe el motivo de la cancelación.');
         if ($this->tooLong($reason, self::MAX_REASON)) return $this->fail(422, 'El motivo admite hasta ' . self::MAX_REASON . ' caracteres.');
         if ($deposit !== '' && !in_array($deposit, ['return', 'keep'], true)) return $this->fail(422, 'Elige si el anticipo se devuelve o se queda en la tienda.');
+
+        // La contraseña que se escribió antes de abrir la ventana (cancelKey), otra vez: aquí se escribe.
+        $fail = $this->needKey('cancelar ventas');
+        if ($fail) return $fail;
 
         return $this->attempt(function () use ($id, $reason, $deposit) {
             return $this->transaction(function () use ($id, $reason, $deposit) {
@@ -1684,6 +1709,17 @@ class ctrl extends core {
         if ($this->canAll()) return null;
 
         return ['status' => 403, 'message' => "Tu rol no tiene permiso para {$text}: lo autoriza Dueño o Supervisor.", 'row' => []];
+    }
+
+    // Casilla «Cancelar venta» (al inicio solo el Dueño; se da a otro rol en Configuración › Roles).
+    private function canCancel() {
+        return Permission::can(self::SALES, self::CANCEL_SALE);
+    }
+
+    private function needCancel() {
+        if ($this->canCancel()) return null;
+
+        return ['status' => 403, 'message' => 'Tu rol no tiene permiso para cancelar ventas: lo autoriza el Dueño.', 'row' => []];
     }
 
     private function needSales($action) {

@@ -4267,43 +4267,40 @@ body.sale-full { padding-top: 0 !important; padding-left: 0 !important; }
 body.sale-full #menu-navbar,
 body.sale-full #menu-sidebar { display: none !important; }
 
-/* -- Ventas · descuento del producto (ventas.js › discountLine) --
-   El tope del motivo bajo el select, % | $ en botones (ord-seg) junto al campo,
-   porcentajes rápidos (ord-goal) y la cuenta: importe, descuento y lo que queda.
-   08/12/2026 anchos parejos: % | $ toma el alto del campo (discountLine) y los
-   rápidos van en rejilla de casillas iguales a todo el ancho; el del tope ocupa dos. */
-#modalSaleLineDiscount .ld-seg { display: flex; height: 38px; }
-#modalSaleLineDiscount .ld-seg button.ord-seg { height: 100%; white-space: nowrap; font-size: 15px; }
-#modalSaleLineDiscount .ld-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
-#modalSaleLineDiscount button.ord-goal { justify-content: center; min-height: 30px; padding: 0 6px; font-size: 12.5px; }
-#modalSaleLineDiscount button.ord-goal.is-max { grid-column: span 2; }
+/* -- Ventas · Aplicar descuento (ventas.js › discountWindow) --
+   Base: «Aplicar Descuento» de la maqueta app/inventarios/templates/pos-main.html.
+   Tres tarjetas de tipo (Porcentaje y Monto a la venta, Producto a una partida)
+   en el morado claro del tema (--accent-2-*, como la categoría activa de Ventas),
+   el % o MXN dentro del campo, la pista debajo y lo que falta en rojo.
+   button.X y no .X: el preflight de Tailwind CDN pisa el fondo de [type=button]. */
+#modalSaleDiscount .sd-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#modalSaleDiscount button.sd-type { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-50, 250 250 249)); color: rgb(var(--gray-800, 41 37 36)); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+#modalSaleDiscount button.sd-type svg { width: 20px; height: 20px; margin-bottom: 2px; color: rgb(var(--accent-2-500, 139 92 246)); }
+#modalSaleDiscount button.sd-type b { font-size: 12.5px; font-weight: 600; }
+#modalSaleDiscount button.sd-type span { font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+#modalSaleDiscount button.sd-type:hover:not(:disabled) { border-color: rgb(var(--accent-2-300, 196 181 253)); }
+#modalSaleDiscount button.sd-type.is-active { border-color: rgb(var(--accent-2-400, 167 139 250)); background: rgb(var(--accent-2-400, 167 139 250) / .1); box-shadow: inset 0 0 0 1px rgb(var(--accent-2-400, 167 139 250)); }
+#modalSaleDiscount button.sd-type:disabled { opacity: .45; cursor: not-allowed; }
 
-.ld-cap { display: flex; align-items: flex-start; gap: 6px; margin: -4px 0 0; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
-.ld-cap svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1px; color: #059669; }
-.ld-cap.is-lock svg { color: #B45309; }
-.ld-cap b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
+#modalSaleDiscount .sd-value { position: relative; }
+#modalSaleDiscount .sd-value input { padding-right: 52px; font-size: 15px; font-weight: 700; }
+#modalSaleDiscount .sd-suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 700; color: rgb(var(--gray-500, 120 113 108)); pointer-events: none; }
 
-.ld-sum { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-50, 250 250 249)); }
-.ld-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; color: rgb(var(--gray-600, 87 83 78)); }
-.ld-row b { font-weight: 600; font-variant-numeric: tabular-nums; color: rgb(var(--gray-800, 41 37 36)); }
-.ld-row.is-off b { color: #B45309; }
-.ld-row.is-net { margin-top: 2px; padding-top: 6px; border-top: 1px dashed rgb(var(--gray-300, 214 211 209)); font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
-.ld-row.is-net b { font-size: 16px; font-weight: 700; }
-.ld-note { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
-.ld-note.is-ok { color: #047857; }
-.ld-note.is-bad { color: #B91C1C; }
+#modalSaleDiscount #sd_hint { margin-top: 4px; }
+#modalSaleDiscount #sd_alert:empty { display: none; }
+#modalSaleDiscount .sd-hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: rgb(var(--gray-500, 120 113 108)); }
+#modalSaleDiscount .sd-hint b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
+#modalSaleDiscount .sd-alert { margin: 0; padding: 8px 12px; border: 1px solid rgb(220 38 38 / .3); border-radius: 10px; background: rgb(220 38 38 / .06); font-size: 12px; line-height: 1.4; color: #B91C1C; }
 
-body.dark-mode .ld-cap,
-body.dark-mode .ld-note { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode .ld-cap b,
-body.dark-mode .ld-row b,
-body.dark-mode .ld-row.is-net { color: var(--dk-text, #F3F4F6); }
-body.dark-mode .ld-sum { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); }
-body.dark-mode .ld-row { color: var(--dk-text-soft, #D1D5DB); }
-body.dark-mode .ld-row.is-off b { color: #FBBF24; }
-body.dark-mode .ld-row.is-net { border-top-color: var(--dk-line, #374151); }
-body.dark-mode .ld-note.is-ok { color: #6EE7B7; }
-body.dark-mode .ld-note.is-bad { color: #FCA5A5; }
+body.dark-mode #modalSaleDiscount button.sd-type { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text, #F3F4F6); }
+body.dark-mode #modalSaleDiscount button.sd-type svg { color: rgb(var(--accent-2-300, 196 181 253)); }
+body.dark-mode #modalSaleDiscount button.sd-type span,
+body.dark-mode #modalSaleDiscount .sd-suffix,
+body.dark-mode #modalSaleDiscount .sd-hint { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode #modalSaleDiscount button.sd-type:hover:not(:disabled) { border-color: rgb(var(--accent-2-400, 167 139 250)); }
+body.dark-mode #modalSaleDiscount button.sd-type.is-active { border-color: rgb(var(--accent-2-300, 196 181 253)); background: rgb(var(--accent-2-400, 167 139 250) / .14); box-shadow: inset 0 0 0 1px rgb(var(--accent-2-300, 196 181 253)); }
+body.dark-mode #modalSaleDiscount .sd-hint b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode #modalSaleDiscount .sd-alert { border-color: rgb(234 2 52 / .3); background: rgb(234 2 52 / .08); color: #FCA5A5; }
 
 /* -- Ventas · promociones (ventas.js › refreshPromo, paintPromoPill, showPromos) --
    Chip ámbar con la etiqueta («2x1») en el renglón; el aviso «Promoción aplicada»

@@ -156,10 +156,14 @@
             + 'body.dark-mode #menu-sidebar { background-color:var(--dk-chrome, #141d2b) !important; border-right:1px solid var(--dk-line, #374151); }'
 
             /*  El item: icono arriba, nombre abajo. El de la pagina abierta va
-                con el tinte del acento; al pasar, el acento muy diluido. */
-            + '.menu-rail-item { position:relative; flex-shrink:0; width:48px; min-height:46px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; margin:0; padding:7px 1px; border:1px solid transparent; border-radius:14px; background:transparent; color:var(--ink-dim, #6B7280); font-family:inherit; text-align:center; text-decoration:none !important; cursor:pointer; transition:color .15s ease, background .15s ease, border-color .15s ease; }'
+                con el tinte del acento; al pasar, el acento muy diluido.
+                Todos miden lo justo para un nombre en dos renglones (49px): el
+                nombre que se parte no empuja a los de abajo. Icono y nombre van
+                centrados, para que el de un renglon no deje hueco abajo al
+                pasar el mouse (09/12/2026). */
+            + '.menu-rail-item { position:relative; flex-shrink:0; width:48px; height:49px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; margin:0; padding:4px 1px; border:1px solid transparent; border-radius:14px; background:transparent; color:var(--ink-dim, #6B7280); font-family:inherit; text-align:center; text-decoration:none !important; cursor:pointer; transition:color .15s ease, background .15s ease, border-color .15s ease; }'
             + '.menu-rail-item i, .menu-rail-item svg { width:19px; height:19px; flex-shrink:0; }'
-            + '.menu-rail-label { font-size:8.5px; letter-spacing:.01em; line-height:1; white-space:nowrap; }'
+            + '.menu-rail-label { font-size:8.5px; letter-spacing:.01em; line-height:1.05; }'
             // Bootstrap pinta los <a> de azul al pasar: el color lo decide el tema.
             + 'a.menu-rail-item:hover { text-decoration:none; }'
             + '.menu-rail-item:hover { color:' + acento + '; background:var(--tint, rgb(var(--brand-600, 80 48 165) / .06)); border-color:transparent; }'
@@ -184,10 +188,11 @@
             + 'html[data-sidebar="dark"] body .menu-rail-item { color:rgb(255 255 255 / .68); }'
             + 'html[data-sidebar="dark"] body .menu-rail-item:hover { color:#FFFFFF; background:rgb(255 255 255 / .08); border-color:rgb(255 255 255 / .10); }'
             + 'html[data-sidebar="dark"] body .menu-rail-item.is-active { color:#FFFFFF; background:rgb(255 255 255 / .16); border-color:rgb(255 255 255 / .20); }'
-            /*  Etiqueta de UNA linea con puntos suspensivos. En 48px no cabe un
-                nombre real; el completo va en el title del item. Si algun dia
-                se quieren leer enteros, el camino es ensanchar el rail. */
-            + '.menu-rail-label { max-width:100%; overflow:hidden; text-overflow:ellipsis; }'
+            /*  Etiqueta de hasta DOS renglones, sin cortarse: las palabras
+                largas se parten por silaba con guion («Organi-grama», ver
+                partir()). Un nombre de tres renglones termina en «…» y el
+                completo va en el title del item. */
+            + '.menu-rail-label { max-width:100%; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere; }'
             // La pagina donde estas y no es enlace: no invita a pulsar.
             + '.menu-rail-item[aria-current="page"] { cursor:default; }'
 
@@ -234,10 +239,17 @@
                 del rail contraido, salvo la tinta de los items sin elegir en
                 claro: #75728A. */
             + '@media not all and (max-width:' + MOVIL + 'px) {'
+            /*  Contraido, los botones van a 2px uno de otro (expandido siguen a 4px). */
+            +   'html:not(.rail-open) #menu-sidebar:not([data-rail="static"]), html:not(.rail-open) #menu-sidebar:not([data-rail="static"]) .menu-rail-foot { gap:2px !important; }'
+            /*  La linea bajo Inicio: Inicio es de un renglon y va centrado, asi
+                que le sobran unos 4px bajo el nombre. Sube 5px (6 -> 1) para
+                quedar a 13px del nombre y del icono de abajo (09/12/2026). */
+            +   '#menu-sidebar .menu-rail-sep.is-home { margin-top:1px; }'
             +   expandido + ' { align-items:stretch; padding:12px 10px !important; }'
-            +   expandido + ' .menu-rail-item { width:100%; min-height:44px; flex-direction:row; justify-content:flex-start; gap:12px; padding:10px 12px; border-radius:10px; text-align:left; }'
+            +   expandido + ' .menu-rail-item { width:100%; height:auto; min-height:44px; flex-direction:row; justify-content:flex-start; gap:12px; padding:10px 12px; border-radius:10px; text-align:left; }'
             +   expandido + ' .menu-rail-item > svg:not(.menu-rail-lock), ' + expandido + ' .menu-rail-item > i:not(.menu-rail-lock) { width:20px; height:20px; }'
-            +   expandido + ' .menu-rail-label { flex:1; min-width:0; font-size:14px; font-weight:300; letter-spacing:0; line-height:1.25; }'
+            // Expandido el nombre cabe al lado del icono: un renglon, con «…» si no cabe.
+            +   expandido + ' .menu-rail-label { flex:1; min-width:0; display:block; white-space:nowrap; text-overflow:ellipsis; font-size:14px; font-weight:300; letter-spacing:0; line-height:1.25; }'
             +   expandido + ' .menu-rail-item.is-active { border-color:transparent; }'
             +   expandido + ' .menu-rail-item.is-active .menu-rail-label { font-weight:600; }'
             +   expandido + ' .menu-rail-item.is-active::before { content:""; position:absolute; left:-1px; top:-1px; bottom:-1px; width:4px; border-radius:4px; background:currentColor; }'
@@ -268,6 +280,9 @@
             +   'body:not(:has(#menu-sidebar[data-rail="static"])) { padding-left:0 !important; padding-bottom:calc(' + ALTO_MOVIL + 'px + env(safe-area-inset-bottom)) !important; }'
             +   '#menu-sidebar:not([data-rail="static"]) { top:auto; left:0; right:0; bottom:0; width:auto; box-sizing:border-box; height:calc(' + ALTO_MOVIL + 'px + env(safe-area-inset-bottom)); flex-direction:row; gap:2px !important; padding:6px 8px calc(6px + env(safe-area-inset-bottom)) !important; border-right:0; border-top:1px solid var(--line, #E5E7EB); box-shadow:0 -4px 12px rgba(15,23,42,.06); overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; }'
             +   'body.dark-mode #menu-sidebar:not([data-rail="static"]) { border-top-color:var(--dk-line, #374151); }'
+            // La barra al pie no tiene alto para dos renglones: un renglon con «…».
+            +   '.menu-rail-item { height:auto; min-height:46px; justify-content:center; }'
+            +   '.menu-rail-label { display:block; white-space:nowrap; text-overflow:ellipsis; line-height:1; }'
             +   '.menu-rail-sep { width:1px; height:28px; margin:0 6px; }'
             // Al pie ya va ultimo en la fila: empujarlo al extremo abriria un hueco.
             +   '.menu-rail-foot { margin-top:0; margin-left:auto; flex-direction:row; gap:2px; }'
@@ -287,8 +302,53 @@
     }
 
     /* ============ RENDER ============ */
+
+    // -- Silabas --
+
+    var VOCAL  = /[aeiouáéíóúü]/i;
+    var JUNTAS = /^(bl|br|cl|cr|dr|fl|fr|gl|gr|pl|pr|tr|ch|ll|rr)$/i;   // no se separan: «gra», «bre»
+
+    /*  Guiones suaves (U+00AD) entre las silabas de una palabra larga: el
+        navegador solo la parte ahi y pone el «-» al final del renglon
+        («Organi-grama»). Regla del español entre dos vocales: una consonante
+        va con la siguiente (ga-ni); dos se separan (Or-ga) salvo las JUNTAS
+        (ni-gra); de tres, las dos ultimas van juntas si son JUNTAS. */
+    function silabear(palabra) {
+        if (palabra.length < 8) return palabra;
+
+        var cortes = [];
+        var i      = 0;
+
+        while (i < palabra.length) {
+            if (!VOCAL.test(palabra[i])) { i++; continue; }
+
+            var j = i + 1;
+            while (j < palabra.length && !VOCAL.test(palabra[j])) j++;
+            if (j >= palabra.length) break;
+
+            var n = j - i - 1;   // consonantes entre las dos vocales
+
+            if (n === 1)      cortes.push(i + 1);
+            else if (n === 2) cortes.push(JUNTAS.test(palabra.substr(i + 1, 2)) ? i + 1 : i + 2);
+            else if (n === 3) cortes.push(JUNTAS.test(palabra.substr(i + 2, 2)) ? i + 2 : i + 3);
+            else if (n >= 4)  cortes.push(i + 3);
+
+            i = j;
+        }
+
+        // Al menos dos letras de cada lado del guion.
+        return cortes.filter(function (k) { return k >= 2 && k <= palabra.length - 2; }).reverse().reduce(function (p, k) {
+            return p.slice(0, k) + '­' + p.slice(k);
+        }, palabra);
+    }
+
+    // El nombre del rail listo para partirse: silabas y, tras «/», un espacio de ancho cero («Tickets/» | «Cierre»).
+    function partir(nombre) {
+        return String(nombre == null ? '' : nombre).split(' ').map(silabear).join(' ').replace(/\//g, '/​');
+    }
+
     function etiqueta(icon, nombre) {
-        return '<i data-lucide="' + esc(icon) + '"></i><span class="menu-rail-label">' + esc(nombre) + '</span>';
+        return '<i data-lucide="' + esc(icon) + '"></i><span class="menu-rail-label">' + esc(partir(nombre)) + '</span>';
     }
 
     /*  Un item del rail. Sin ruta no se pinta un enlace roto, y con candado
@@ -364,7 +424,7 @@
             + '<a class="menu-rail-item' + (enInicio ? ' is-active' : '') + '" href="' + esc(href('app/home/')) + '" title="Inicio">'
             +   etiqueta('house', 'Inicio')
             + '</a>'
-            + (items || subs ? '<span class="menu-rail-sep"></span>' : '')
+            + (items || subs ? '<span class="menu-rail-sep is-home"></span>' : '')
             + items
             + (items && subs ? '<span class="menu-rail-sep"></span>' : '')
             + subs

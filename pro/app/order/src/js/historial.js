@@ -8,8 +8,9 @@
     OrderPay → SalePayments. Un pedido abre el detalle de Pedidos, solo para ver.
 
     Manda el ctrl (ctrl-historial.php): todos ven lo mismo; solo Dueño o
-    Supervisor (dataInit.can_all) cobran, cancelan, cambian el cliente y
-    descargan. `orders` apunta a esta pantalla porque el turno, el cierre y el
+    Supervisor (dataInit.can_all) cobran, cambian el cliente y descargan.
+    Cancelar: quien tiene «Cancelar venta» (al inicio solo el Dueño), con su
+    contraseña antes de abrir la ventana (askKey). `orders` apunta a esta pantalla porque el turno, el cierre y el
     cobro llaman orders.can(), orders.paintTurn() y orders.lsOrders().
 
     Apartados (plan-ventas-saldo.html, F4): Tipo «Apartados» lista los vivos
@@ -295,7 +296,7 @@ class SaleHistory extends Templates {
                         type:  'div',
                         class: 'flex items-center gap-[10px] flex-wrap',
                         children: [
-                            { type: 'h1', class: 'cp-pagina-titulo', text: 'Vendido' },
+                            { type: 'h1', class: 'cp-pagina-titulo', text: 'Ventas' },
                             // La Cajera ve todo, pero no cambia nada ni descarga.
                             ...(dataInit.status == 200 && this.readOnly ? [{ type: 'span', class: 'his-readonly', html: '<i data-lucide="eye" class="w-3.5 h-3.5"></i>Solo ver' }] : [])
                         ]
@@ -322,13 +323,10 @@ class SaleHistory extends Templates {
         ].filter(Boolean).join(' · ');
     }
 
-    // «Descargar» (solo Dueño o Supervisor) y «Cierre del día» del encabezado. Vendido no lleva
-    // la franja de caja. orderTurn.sync() lo repinta: el botón abre el día pendiente si lo hay.
+    // «Descargar» del encabezado (solo Dueño o Supervisor). Sin franja de caja ni «Cierre del día» (lista del 08/12/2026).
+    // orderTurn.sync() lo repinta.
     paintTurn() {
-        if (!$(`#headerActions${this.PROJECT_NAME}`).length) return;
-
-        const day     = dataInit.day || {};
-        const pending = day.pending && day.pending.length ? day.pending[0] : '';
+        if (!$(`#headerActions${this.PROJECT_NAME}`).length || !dataInit.can_export) return;
 
         this.createLayout({
             parent: `headerActions${this.PROJECT_NAME}`,
@@ -348,7 +346,7 @@ class SaleHistory extends Templates {
             class:        'flex gap-[8px]',
             showRequired: false,
             json: [
-                ...(dataInit.can_export ? [{
+                {
                     opc:       'button',
                     id:        'btnSoldExport',
                     class:     'col-auto',
@@ -356,21 +354,9 @@ class SaleHistory extends Templates {
                     icon:      'icon-download',
                     color_btn: 'outline',
                     onClick:   () => this.download()
-                }] : []),
-                {
-                    opc:       'button',
-                    id:        'btnDayHistory',
-                    class:     'col-auto',
-                    text:      'Cierre del día',
-                    icon:      'icon-calendar-check-o',
-                    color_btn: 'success',
-                    onClick:   () => orderClosure.open(pending)
                 }
             ]
         });
-
-        // Sin un turno cerrado no se cierra el día: la regla de todas las pantallas (orderTurn.dayReady).
-        ordLock('btnDayHistory', !orderTurn.dayReady(), orderTurn.dayWhy());
     }
 
     blocked(message) {
@@ -589,7 +575,7 @@ class SaleHistory extends Templates {
                 f_size:  13,
                 // Folio 1 · Sucursal 2 · Fecha 3 · Cliente 4 · Pago 5 · Total 6 · Deuda 7 · Atendió 8 · Tipo 9 · Estado 10 · acciones 11
                 right:   [6, 7],
-                center:  [1, 3, 9, 10, 11],
+                center:  [1, 3, 5, 9, 10, 11],
                 ...ORD_TABLE,
                 ...this.emptyState()
             },
@@ -908,10 +894,12 @@ class SaleDetail extends OrderDetail {
                       </button>`);
         }
 
-        // V7: el enlace solo llega con el permiso de imprimir.
+        /*  V7: el enlace solo llega con el permiso de imprimir. El botón verde de
+            WhatsApp del detalle de alpha («Reenviar»), igual que en Pedidos
+            (order.css › .ord-wa): el logo es de fontello, Lucide no trae marcas. */
         if (data.share && data.share.link) {
-            out.push(`<button type="button" class="ord-act" onclick="orderDetail.shareTicket()">
-                          <i data-lucide="message-circle" class="w-4 h-4"></i>Enviar ticket
+            out.push(`<button type="button" class="ord-act ord-wa" title="Mandar el ticket al WhatsApp del cliente" onclick="orderDetail.shareTicket()">
+                          <i class="icon-whatsapp ord-wa-ico" aria-hidden="true"></i>Enviar por WhatsApp
                       </button>`);
         }
 
@@ -944,6 +932,13 @@ class SaleDetail extends OrderDetail {
         if (this.isOrder) return super.cancelBox(o);
 
         return super.cancelBox(o).replace('Pedido cancelado', 'Venta cancelada');
+    }
+
+    // En una venta la tarjeta se llama «Historial» (lista del 08/12/2026); el pedido conserva «Bitácora».
+    historyCard(history) {
+        const html = super.historyCard(history);
+
+        return this.isOrder ? html : html.replace('Bitácora', 'Historial');
     }
 
     // -- Resumen de pago --
@@ -994,7 +989,7 @@ class SaleDetail extends OrderDetail {
                 ? owes
                 : balance < -0.005
                     ? line('Saldo a favor', money(Math.abs(balance)), 'text-base font-bold text-sky-700')
-                    : line('Saldo', '$0.00', 'text-base font-bold text-gray-400');
+                    : line('Saldo', '-', 'text-base font-bold text-gray-400');
 
         // La papelera solo en pagos de un turno abierto: el corte cerrado no se mueve.
         const rows = payments.map((p) => this.paymentRow(p, o.id, can.delete_payment && p.turn_status !== 'closed')).join('');
@@ -1244,7 +1239,7 @@ class SaleDetail extends OrderDetail {
         const can = data.can || {};
 
         if (!can.cancel) {
-            alert({ icon: 'info', title: 'No se puede cancelar', text: can.cancel_reason || 'Tu rol no puede cancelar ventas: lo autoriza Dueño o Supervisor.', btn1: true, btn1Text: 'Entendido' });
+            alert({ icon: 'info', title: 'No se puede cancelar', text: can.cancel_reason || 'Tu rol no puede cancelar ventas: lo autoriza el Dueño.', btn1: true, btn1Text: 'Entendido' });
             return;
         }
 
@@ -1292,25 +1287,98 @@ class SaleDetail extends OrderDetail {
 
         if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
 
+        // Primero la contraseña (askKey); con ella buena se abre la ventana.
+        this.askKey(o, back, (key) => {
+            this.csModal({
+                id:         'modalSaleCancel',
+                title:      'Cancelar venta',
+                subtitle:   `Venta V${folio} · ${money(o.due)}`,
+                lucideIcon: 'circle-x',
+                width:      'max-w-lg',
+                saveText:   'Cancelar venta',
+                cancelText: 'Volver',
+                info:       'La cancelación queda en el historial con tu nombre.',
+                json: [
+                    { id: 'sc_money', tipo: 'html', class: 'w-full', html: html },
+                    { id: 'sc_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. El cliente se arrepintió', class: 'w-full' }
+                ],
+                onSave: (values, close) => this.saveCancel(id, values, close, back, { key })
+            });
+
+            orderPay.onDismiss('modalSaleCancel', back);
+
+            $('#sc_reason').trigger('focus');
+        });
+    }
+
+    // -- Contraseña para cancelar --
+
+    /*  Cancelar lo hace quien tiene «Cancelar venta» (al inicio solo el Dueño;
+        se da a otro rol en Configuración › Roles) y antes de abrir la ventana
+        pide su contraseña. El ctrl la revisa (cancelKey) y otra vez al cancelar
+        (cancelSale): next(key) abre la ventana con la clave para mandarla. */
+    askKey(o, back, next) {
         this.csModal({
-            id:         'modalSaleCancel',
-            title:      'Cancelar venta',
-            subtitle:   `Venta V${folio} · ${money(o.due)}`,
-            lucideIcon: 'circle-x',
-            width:      'max-w-lg',
-            saveText:   'Cancelar venta',
+            id:         'modalSaleKey',
+            title:      Number(o.layaway) === 1 ? 'Cancelar apartado' : 'Cancelar venta',
+            subtitle:   `Venta V${o.folio || o.id} · ${money(o.due)}`,
+            lucideIcon: 'lock',
+            width:      'max-w-md',
+            saveText:   'Continuar',
             cancelText: 'Volver',
-            info:       'La cancelación queda en la bitácora con tu nombre.',
+            info:       'Para cancelar escribe tu contraseña.',
             json: [
-                { id: 'sc_money', tipo: 'html', class: 'w-full', html: html },
-                { id: 'sc_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. El cliente se arrepintió', class: 'w-full' }
+                { id: 'sk_key', lbl: 'Tu contraseña', tipo: 'text', required: true, class: 'w-full', help: 'La misma con la que entras a Huubie.' }
             ],
-            onSave: (values, close) => this.saveCancel(id, values, close, back)
+            onSave: (values, close) => this.checkKey(Number(o.id), values, close, next)
         });
 
-        orderPay.onDismiss('modalSaleCancel', back);
+        orderPay.onDismiss('modalSaleKey', back);
 
-        $('#sc_reason').trigger('focus');
+        // csModal no tiene campo de contraseña: se pinta de texto y aquí se oculta lo escrito.
+        // one-time-code: el navegador no la rellena sola (si no, la clave no pediría nada).
+        $('#sk_key')
+            .attr({ type: 'password', autocomplete: 'one-time-code', spellcheck: 'false' })
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalSaleKey .cs-modal-save').trigger('click');
+            })
+            .trigger('focus');
+    }
+
+    // Si la contraseña falla (data.key) la ventana sigue abierta y lo dice bajo el campo.
+    async checkKey(id, values, close, next) {
+        if (this.busy) return;
+
+        const key   = String(values.sk_key || '');
+        const field = $('#sk_key');
+        const wrong = (text) => {
+            field.next('p').removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
+            field.val('').trigger('focus');
+        };
+
+        if (!key) return wrong('Escribe tu contraseña para cancelar.');
+
+        this.busy = true;
+
+        const button = $('#modalSaleKey .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: this._link, data: { opc: 'cancelKey', id: id, key: key } });
+
+        this.busy = false;
+        button.prop('disabled', false);
+
+        if (data && data.key) return wrong(data.message || 'Contraseña incorrecta.');
+
+        if (!data || data.status != 200) {
+            alert({ icon: 'error', title: 'No se pudo cancelar', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        orderPay.closeQuiet('modalSaleKey', close);
+
+        next(key);
     }
 
     /*  Cancelar un apartado (D7): el Dueño elige en cada caso qué pasa con el
@@ -1354,26 +1422,29 @@ class SaleDetail extends OrderDetail {
 
         if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
 
-        this.csModal({
-            id:         'modalSaleCancel',
-            title:      'Cancelar apartado',
-            subtitle:   `Venta V${folio} · ${money(o.due)}`,
-            lucideIcon: 'circle-x',
-            width:      'max-w-lg',
-            saveText:   'Cancelar apartado',
-            cancelText: 'Volver',
-            info:       'El almacén no se mueve: lo apartado nunca salió. La cancelación queda en la bitácora con tu nombre.',
-            json: [
-                { id: 'sc_money', tipo: 'html', class: 'w-full', html: html },
-                { id: 'sc_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. El cliente ya no regresó', class: 'w-full' }
-            ],
-            onSave: (values, close) => this.saveCancel(id, values, close, back, { layaway: true, deposit: paid > 0.005 })
-        });
+        // Primero la contraseña (askKey); con ella buena se abre la ventana.
+        this.askKey(o, back, (key) => {
+            this.csModal({
+                id:         'modalSaleCancel',
+                title:      'Cancelar apartado',
+                subtitle:   `Venta V${folio} · ${money(o.due)}`,
+                lucideIcon: 'circle-x',
+                width:      'max-w-lg',
+                saveText:   'Cancelar apartado',
+                cancelText: 'Volver',
+                info:       'El almacén no se mueve: lo apartado nunca salió. La cancelación queda en el historial con tu nombre.',
+                json: [
+                    { id: 'sc_money', tipo: 'html', class: 'w-full', html: html },
+                    { id: 'sc_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. El cliente ya no regresó', class: 'w-full' }
+                ],
+                onSave: (values, close) => this.saveCancel(id, values, close, back, { layaway: true, deposit: paid > 0.005, key })
+            });
 
-        orderPay.onDismiss('modalSaleCancel', back);
+            orderPay.onDismiss('modalSaleCancel', back);
+        });
     }
 
-    // mode.layaway: es un apartado · mode.deposit: tiene anticipo y hay que elegir devolverlo o retenerlo.
+    // mode.layaway: es un apartado · mode.deposit: tiene anticipo y hay que elegir devolverlo o retenerlo · mode.key: la contraseña de askKey.
     async saveCancel(id, values, close, back, mode = {}) {
         if (this.busy) return;
 
@@ -1394,7 +1465,7 @@ class SaleDetail extends OrderDetail {
         this.busy = true;
 
         const button = $('#modalSaleCancel .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: this._link, data: { opc: 'cancelSale', id: id, reason: reason, deposit: deposit } });
+        const data   = await useFetch({ url: this._link, data: { opc: 'cancelSale', id: id, reason: reason, deposit: deposit, key: mode.key || '' } });
 
         this.busy = false;
         button.prop('disabled', false);
@@ -1489,7 +1560,7 @@ class SaleDetail extends OrderDetail {
             width:      'max-w-md',
             saveText:   'Guardar',
             cancelText: 'Volver',
-            info:       'El cambio queda en la bitácora.',
+            info:       'El cambio queda en el historial.',
             json: [
                 {
                     id:       'sp_date',
@@ -1576,7 +1647,7 @@ class SaleDetail extends OrderDetail {
             width:      'max-w-lg',
             saveText:   'Guardar',
             cancelText: 'Volver',
-            info:       'El cambio queda en la bitácora. Los pagos no se mueven.',
+            info:       'El cambio queda en el historial. Los pagos no se mueven.',
             json: [
                 {
                     id:    'sc_customer',
