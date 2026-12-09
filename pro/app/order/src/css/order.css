@@ -6716,6 +6716,75 @@ body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
 #modalOrderPay button.pa-bal-chip:hover { border-color: var(--pa-muted); }
 #modalOrderPay button.pa-bal-chip.is-on { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); color: var(--pa-brand-ink); }
 
+/* -- Cobro de Ventas: ¿A dónde entra el dinero? y Tip de caja (maqueta D:\desktop\server\index.html) --
+   Debajo de las formas de pago, lo de la fila activa: la caja (efectivo) o las
+   cuentas de la empresa en tarjetas que se tocan (tarjeta y transferencia).
+   «Nueva cuenta» abre su forma encima del cobro, como la confirmación
+   (.pa-confirm). Usa las variables --pa-* de pedido-cobro.css, que ya cambian
+   en oscuro. is-sale: la ventana es más alta que la de Pedidos. */
+#modalOrderPay.is-sale { --pa-h: 720px; }
+#modalOrderPay.is-sale.is-touch { --pa-h: 780px; }
+
+#modalOrderPay .pa-dest .pa-label { align-items: center; }
+#modalOrderPay .pa-dest .pa-label > span { display: inline-flex; align-items: center; gap: 5px; }
+#modalOrderPay .pa-dest .pa-label svg { width: 13px; height: 13px; }
+#modalOrderPay button.pa-dest-add { display: inline-flex; align-items: center; gap: 3px; padding: 0; background: transparent; color: var(--pa-brand-ink); font-size: 11.5px; font-weight: 700; letter-spacing: 0; text-transform: none; cursor: pointer; }
+#modalOrderPay button.pa-dest-add:hover { text-decoration: underline; }
+#modalOrderPay .pa-dest-lead { margin: 0 0 6px; color: var(--pa-ink-2); font-size: 12px; }
+#modalOrderPay .pa-dest-lead b { color: var(--pa-ink); }
+#modalOrderPay .pa-dest-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+#modalOrderPay .pa-dest-card { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 6px 8px; border: 1px solid var(--pa-line-hi); border-radius: 9px; background: var(--pa-surface); color: var(--pa-ink); text-align: left; }
+#modalOrderPay .pa-dest-card.is-info { background: var(--pa-sunken); }
+#modalOrderPay button.pa-dest-card { background: var(--pa-surface); cursor: pointer; }
+#modalOrderPay button.pa-dest-card:hover { border-color: var(--pa-muted); }
+#modalOrderPay button.pa-dest-card.is-selected { border-color: var(--pa-brand); background: var(--pa-brand-bg); box-shadow: inset 0 0 0 1px var(--pa-brand); }
+#modalOrderPay button.pa-dest-card.is-new { justify-content: center; gap: 5px; border-style: dashed; background: transparent; color: var(--pa-muted); font-size: 12px; font-weight: 600; }
+#modalOrderPay button.pa-dest-card.is-new:hover { border-color: var(--pa-brand-line); color: var(--pa-brand-ink); }
+#modalOrderPay .pa-dest-card.is-new svg { width: 14px; height: 14px; }
+#modalOrderPay .pa-dest-logo { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: 7px; background: var(--b, var(--pa-muted)); color: #FFFFFF; font-size: 10.5px; font-weight: 800; }
+#modalOrderPay .pa-dest-logo svg { width: 15px; height: 15px; }
+#modalOrderPay .pa-dest-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+#modalOrderPay .pa-dest-text b { overflow: hidden; font-size: 12.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+#modalOrderPay .pa-dest-text small { overflow: hidden; color: var(--pa-muted); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+#modalOrderPay .pa-dest-check { display: none; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; background: var(--pa-brand); color: #FFFFFF; }
+#modalOrderPay .pa-dest-check svg { width: 11px; height: 11px; }
+#modalOrderPay .pa-dest-card.is-selected .pa-dest-check { display: flex; }
+
+#modalOrderPay .pa-tip { padding: 9px 10px; border: 1px solid var(--pa-brand-line); border-radius: 9px; background: var(--pa-brand-bg); }
+#modalOrderPay .pa-tip > b { display: block; margin-bottom: 2px; color: var(--pa-brand-ink); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+#modalOrderPay .pa-tip p { margin: 0; color: var(--pa-ink-2); font-size: 11.5px; line-height: 1.45; }
+
+#modalOrderPay .pa-acct-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+#modalOrderPay .pa-win .pa-input.pa-acct-digits { font-weight: 600; letter-spacing: .35em; }
+#modalOrderPay .pa-acct .pa-hint { margin-top: 4px; }
+
+/* Nueva cuenta: banco y dígitos en un renglón; las formas de pago en dos columnas de casillas. */
+#modalOrderPay .pa-acct-pair { display: grid; grid-template-columns: 1fr 140px; gap: 10px; }
+#modalOrderPay .pa-acct-methods { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#modalOrderPay .pa-acct-method {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid var(--pa-line);
+    border-radius: 8px;
+    color: var(--pa-ink);
+    font-size: 13px;
+    cursor: pointer;
+}
+#modalOrderPay .pa-acct-method input { width: 16px; height: 16px; accent-color: var(--pa-brand); }
+#modalOrderPay .pa-acct-method:has(input:checked) { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); }
+
+/* Cajero sin cuentas para la forma elegida: no puede dar de alta una. */
+#modalOrderPay .pa-dest .pa-hint.is-bad {
+    padding: 8px 10px;
+    border: 1px solid var(--pa-bad-line);
+    border-radius: 10px;
+    background: var(--pa-bad-bg);
+    color: var(--pa-bad);
+}
+
 /* -- Vendido: apartados (plan-ventas-saldo.html, F4) --
    .his-off: en el Tipo «Apartados» el periodo no filtra (historial.js › paintKind).
    .his-dep: devolver o retener el anticipo al cancelar (D7); ninguna opción

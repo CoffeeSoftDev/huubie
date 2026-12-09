@@ -822,11 +822,17 @@ class OrderPay extends Templates {
             +     `<fieldset class="pa-col pa-col-pay${cls}"${off}>`
             +       this.label('Importe', 'Toca una forma para que cubra lo que falta')
             +       `<div class="pa-rows" id="paRows" role="group" aria-label="Formas de pago">${this.rowsHtml()}</div>`
+            +       this.rowsAfterHtml()
             +       this.padHtml()
             +     '</fieldset>'
             +     `<div class="pa-col pa-col-info">${this.infoHtml(lock)}</div>`
             +   '</div>'
             + '</div>';
+    }
+
+    // Lo que va debajo de las formas de pago. Pedidos nada; Ventas: a dónde entra el dinero.
+    rowsAfterHtml() {
+        return '';
     }
 
     // La columna derecha: de dónde es, quién cobra, la observación y el descuento. Ventas la cambia.

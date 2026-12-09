@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/../../../core/database/_CRUD.php';
 require_once __DIR__ . '/../../../core/helpers/_Utileria.php';
+// Cuentas bancarias: las mismas consultas y bancos que el cobro de Ventas.
+require_once __DIR__ . '/../../order/mdl/trait-cuentas-bancarias.php';
 
 /*  Modelo del Catalogo.
 
@@ -20,11 +22,16 @@ require_once __DIR__ . '/../../../core/helpers/_Utileria.php';
                                  los suyos, Monedero incluido. company_id NULL
                                  = metodo del sistema (hoy ninguno): lo verian
                                  todas y nadie lo editaria.
+      bank_account               por empresa. Consultas en el trait
+                                 BankAccounts (order/mdl), compartido con Ventas.
 
     "Activo" se lee con IFNULL(active, 1): un NULL cuenta como activo.
     Los nombres se comparan con TRIM(name) = ?: la collation
     utf8mb4_general_ci ya ignora mayusculas y acentos. */
 class mdl extends CRUD {
+
+    use BankAccounts;
+
     public $util;
     public $bd;
     public $pos;

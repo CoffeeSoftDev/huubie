@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../../core/database/_CRUD.php';
 require_once __DIR__ . '/../../../core/helpers/_Utileria.php';
+require_once __DIR__ . '/trait-cuentas-bancarias.php';
 
 /*  Modelo de Pedidos. Lee la lista y el detalle; escribe la captura (Etapa 2).
     Las escrituras (qCreate*, qUpdate*) solo se llaman dentro de transaction().
@@ -23,6 +24,10 @@ require_once __DIR__ . '/../../../core/helpers/_Utileria.php';
 
     "Activo" se lee con IFNULL(active, 1): un NULL cuenta como activo. */
 class mdl extends CRUD {
+
+    // Cuentas bancarias a donde entra lo cobrado con tarjeta o transferencia (las comparte con Catálogo).
+    use BankAccounts;
+
     public $util;
     public $bd;
     public $pos;
@@ -1322,6 +1327,8 @@ class mdl extends CRUD {
             ORDER BY pm.branch_id IS NOT NULL, pm.sort, pm.name, pm.id
         ", [$branchId]);
     }
+
+    // Las cuentas bancarias (qBankAccounts y demás) vienen del trait BankAccounts.
 
     public function qDiscountReasons($companyId) {
         return $this->qRows("

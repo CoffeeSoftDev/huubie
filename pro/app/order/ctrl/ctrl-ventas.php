@@ -80,6 +80,15 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
         y no se junta con el descuento manual, la tarjeta que descuenta ni el
         premio. Si la pantalla mandó otras promos (llega `promos`), responde
         409 con las de hoy. Los límites de uso se revisan con las promos apartadas.
+      - Cuenta destino (maqueta D:\desktop\server\index.html): cada pago con una
+        forma de kind 'tarjeta' o 'transferencia' (accountKinds del trait) dice
+        a qué cuenta bancaria entra (payment.bank_account_id); sin ella no se
+        cobra. La cuenta tiene que ser de esa forma (bank_account_method) y
+        verse en la sucursal (de toda la empresa o de esta). El efectivo y el
+        monedero van sin cuenta (NULL = caja). Las cuentas se dan de alta desde
+        el cobro (addBankAccount) o en Catálogo › Cuentas bancarias; las dos
+        piden la casilla core::BANK_ACCOUNT (hoy Dueño y Supervisor). Bancos y
+        consultas: trait BankAccounts del modelo.
       - Se valida todo ANTES de la primera escritura: transaction() solo deshace
         si algo lanza una excepcion. */
 class ctrl extends core {
@@ -204,9 +213,83 @@ class ctrl extends core {
                 'promotions'    => $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d')),
                 'clock'         => $this->promoClock(),
                 'turn'          => $this->turnBrief(),
-                'day'           => $this->dayBrief()
+                'day'           => $this->dayBrief(),
+                // ¿A dónde entra el dinero? (cobro): los bancos para «Nueva cuenta» y las cuentas de la empresa.
+                'banks'         => $this->bankList(),
+                'bank_accounts' => array_map(fn ($a) => $this->bankAccountView($a), $this->qBankAccounts($this->companyId(), $this->branchId())),
+                // «Nueva cuenta» solo para quien tiene la casilla (Dueño y Supervisor); el Cajero elige de las que hay.
+                'can_add_account' => $this->needSales(self::BANK_ACCOUNT) === null
             ];
         }, 'No se pudo abrir la venta.');
+    }
+
+    // -- Cuentas destino --
+
+    /*  Nueva cuenta bancaria desde el cobro: banco, últimos 4 dígitos, alias
+        opcional, sus formas de pago (methods: ids de las formas con cuenta del
+        cobro, al menos una) y su alcance (scope: 'company' toda la empresa,
+        'branch' solo esta sucursal). Solo con la casilla BANK_ACCOUNT (Dueño
+        y Supervisor). Dentro de transaction(): fuera, _CUD cierra la conexión
+        y qLastInsertId da 0 (la cuenta se guardaba y el cobro decía que no). */
+    public function addBankAccount() {
+        $fail = $this->needSales('create') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        if ($this->needSales(self::BANK_ACCOUNT) !== null) {
+            return $this->fail(403, 'Solo el Dueño o el Supervisor dan de alta cuentas bancarias.');
+        }
+
+        $bank   = strtolower(trim($this->post('bank')));
+        $last4  = trim($this->post('last4'));
+        $alias  = trim((string) preg_replace('/\s+/u', ' ', $this->post('alias')));
+        $branch = $this->bankAccountScopeInput($this->post('scope'), $this->branchId());
+
+        $problem = $this->bankAccountProblem($bank, $last4, $alias);
+        if ($problem !== '') return $this->fail(422, $problem);
+
+        $scope   = $this->accountMethodIds();
+        $methods = $this->bankAccountMethodsInput($this->post('methods'), $scope);
+
+        if ($methods === null) return $this->fail(422, 'Una de las formas de pago ya no está disponible. Cierra el cobro y vuelve a abrirlo.');
+        if (!$methods)         return $this->fail(422, 'Marca al menos una forma de pago de la cuenta.');
+
+        return $this->attempt(function () use ($bank, $last4, $alias, $branch, $scope, $methods) {
+            return $this->transaction(function () use ($bank, $last4, $alias, $branch, $scope, $methods) {
+                $twin = $this->qBankAccountTwin($this->companyId(), $bank, $last4);
+
+                if ($twin) return $this->fail(409, $this->bankAccountTwinText($twin, $this->branchId()));
+
+                $this->must($this->qCreateBankAccount([
+                    'values' => ['company_id', 'branch_id', 'bank', 'last4', 'alias', 'user_id', 'active'],
+                    'data'   => [$this->companyId(), $branch, $bank, $last4, $alias === '' ? null : $alias, $this->userId() ?: null, 1]
+                ]), 'addBankAccount');
+
+                $id = $this->qLastInsertId();
+
+                if ($id <= 0) throw new RuntimeException('addBankAccount: sin id');
+
+                $this->must($this->qSetBankAccountMethods($id, $scope, $methods), 'addBankAccount formas');
+
+                return [
+                    'status'  => 200,
+                    'message' => 'Cuenta guardada.',
+                    'account' => $this->bankAccountView([
+                        'id' => $id, 'branch_id' => $branch, 'bank' => $bank, 'last4' => $last4, 'alias' => $alias, 'methods' => $methods
+                    ])
+                ];
+            });
+        }, 'No se pudo guardar la cuenta.');
+    }
+
+    // Ids de las formas de pago del cobro que entran a una cuenta (tarjeta y transferencia).
+    private function accountMethodIds() {
+        $ids = [];
+
+        foreach ($this->qPaymentMethods($this->branchId()) as $method) {
+            if ($this->needsAccount($method)) $ids[] = (int) $method['id'];
+        }
+
+        return $ids;
     }
 
     // -- Cupón --
@@ -720,13 +803,13 @@ class ctrl extends core {
 
         foreach ($rows as $row) {
             $data[] = [
-                $saleId, $this->branchId(), $this->userId() ?: null, $turnId, $row['method_id'],
+                $saleId, $this->branchId(), $this->userId() ?: null, $turnId, $row['method_id'], $row['account_id'],
                 $row['amount'], $row['tendered'], $row['change'], 'Venta', $now, 1
             ];
         }
 
         $this->must($this->qCreatePayment([
-            'values' => ['sale_id', 'branch_id', 'user_id', 'turn_id', 'payment_method_id', 'amount', 'tendered_amount', 'change_amount', 'description', 'paid_at', 'active'],
+            'values' => ['sale_id', 'branch_id', 'user_id', 'turn_id', 'payment_method_id', 'bank_account_id', 'amount', 'tendered_amount', 'change_amount', 'description', 'paid_at', 'active'],
             'data'   => $data
         ]), 'addSale payment');
     }
@@ -918,7 +1001,7 @@ class ctrl extends core {
         ];
     }
 
-    // [{method_id, amount, tendered}] limpio, o la respuesta 422. Sin pagos = [].
+    // [{method_id, amount, tendered, account_id}] limpio, o la respuesta 422. Sin pagos = []. account_id null = sin cuenta.
     private function paymentsInput() {
         $raw = $this->post('payments');
 
@@ -936,6 +1019,7 @@ class ctrl extends core {
             $methodId = is_array($item) && isset($item['method_id']) ? $this->intOf($item['method_id']) : null;
             $amount   = is_array($item) && isset($item['amount']) ? $this->amountOf($item['amount'], null) : null;
             $tendered = is_array($item) && isset($item['tendered']) ? $this->amountOf($item['tendered'], $amount) : $amount;
+            $account  = is_array($item) && isset($item['account_id']) ? $this->intOf($item['account_id']) : null;
 
             if ($methodId === null || $methodId <= 0) return $this->fail(422, 'Elige el método de cada pago.');
             if ($amount === null || $amount <= 0)     return $this->fail(422, 'Cada pago necesita un monto mayor a $0.');
@@ -947,7 +1031,7 @@ class ctrl extends core {
             if (isset($seen[$methodId])) return $this->fail(422, 'Usa cada método una sola vez por cobro.');
 
             $seen[$methodId] = true;
-            $clean[]         = ['method_id' => $methodId, 'amount' => $amount, 'tendered' => $tendered];
+            $clean[]         = ['method_id' => $methodId, 'amount' => $amount, 'tendered' => $tendered, 'account_id' => $account > 0 ? $account : null];
         }
 
         return $clean;
@@ -1351,14 +1435,28 @@ class ctrl extends core {
 
         if ($purse) $methods[(int) $purse['id']] = $purse;
 
+        // Las cuentas que ve la sucursal (de la empresa y suyas), con sus formas: tarjeta y transferencia entran a una de ellas.
+        $accounts = [];
+
+        foreach ($this->qBankAccounts($this->companyId(), $this->branchId()) as $a) {
+            $accounts[(int) $a['id']] = $a + ['method_ids' => $this->bankAccountView($a)['methods']];
+        }
+
         $rows = [];
         $sum  = 0;
 
         foreach ($payments as $payment) {
             if (!isset($methods[$payment['method_id']])) return $this->fail(422, 'Uno de los métodos de pago ya no está disponible.');
 
-            $method = $methods[$payment['method_id']];
-            $cash   = (int) $method['is_cash'] === 1;
+            $method  = $methods[$payment['method_id']];
+            $cash    = (int) $method['is_cash'] === 1;
+            $needs   = $this->needsAccount($method);
+            $account = $needs && isset($accounts[$payment['account_id']]) ? $accounts[$payment['account_id']] : null;
+
+            // La cuenta tiene que ser de esa forma de pago (Catálogo › Cuentas bancarias).
+            if ($account && !in_array((int) $payment['method_id'], $account['method_ids'], true)) $account = null;
+
+            if ($needs && !$account) return $this->fail(422, "Elige a qué cuenta entra el pago con {$method['name']}.");
 
             if ($cash && $payment['tendered'] + 0.005 < $payment['amount']) {
                 return $this->fail(422, 'Lo recibido en efectivo (' . money($payment['tendered']) . ') no alcanza para ' . money($payment['amount']) . '.');
@@ -1368,13 +1466,15 @@ class ctrl extends core {
             $sum     += $payment['amount'];
 
             $rows[] = [
-                'method_id' => $payment['method_id'],
-                'method'    => $method['name'],
-                'cash'      => $cash,
-                'wallet'    => $this->isWalletCode($method['code']),
-                'amount'    => $payment['amount'],
-                'tendered'  => $tendered,
-                'change'    => round($tendered - $payment['amount'], 2)
+                'method_id'  => $payment['method_id'],
+                'method'     => $method['name'],
+                'cash'       => $cash,
+                'wallet'     => $this->isWalletCode($method['code']),
+                'amount'     => $payment['amount'],
+                'tendered'   => $tendered,
+                'change'     => round($tendered - $payment['amount'], 2),
+                'account_id' => $account ? (int) $account['id'] : null,
+                'account'    => $account ? $this->bankAccountLabel($account) : ''
             ];
         }
 
@@ -1574,6 +1674,8 @@ class ctrl extends core {
 
         foreach ($rows as $row) {
             $text = $row['method'] . ' ' . money($row['amount']);
+
+            if ($row['account'] !== '') $text .= ' → ' . $row['account'];
 
             if ($row['cash'] && $row['change'] > 0) {
                 $text .= ' (recibió ' . money($row['tendered']) . ', cambio ' . money($row['change']) . ')';

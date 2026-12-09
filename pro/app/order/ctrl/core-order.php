@@ -52,6 +52,10 @@ class core extends mdl {
     // Casilla «Vender a crédito» de pos-ventas (al inicio solo el Dueño). La clave es de cuando se llamaba «Dejar cuenta pendiente» (migraciones 2026-11-29_ventas-saldo y 2026-12-06_vender-a-credito).
     const SELL_CREDIT = 'dejar-pendiente';
 
+    // Casilla «Dar de alta cuentas bancarias» de pos-ventas (Dueño y Supervisor; migración 2026-12-09_permiso-cuentas-bancarias).
+    // La misma clave revisa Catálogo › Cuentas bancarias (catalogo/ctrl/ctrl-cuentas-bancarias.php).
+    const BANK_ACCOUNT = 'alta-cuenta-bancaria';
+
     // Estados de sale_status (plantillas de Huubie, iguales en todas las bases).
     const QUOTE     = 1;
     const PENDING   = 2;

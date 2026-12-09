@@ -107,6 +107,13 @@ a.cp-btn-icon--ok:hover {
     color: #3F5C0F;
 }
 
+/* Borrar (Cuentas bancarias). */
+a.cp-btn-icon--danger:hover {
+    border-color: rgba(185, 28, 28, .3);
+    background: #FEF2F2;
+    color: #B91C1C;
+}
+
 /* -- Orden manual (primera columna de Métodos de pago) --
    La agarradera (seis puntos) va antes del distintivo del método. Se
    arrastra la fila tomándola de ahí (PaymentMethods.bindSort, SortableJS).
@@ -519,6 +526,13 @@ body:not(.dark-mode) #tabbarCatalogo .cs-tabs-panels table .cp-foto {
 .cp-pm-badge--lg svg {
     width: 24px;
     height: 24px;
+}
+
+/* Cuentas bancarias: las iniciales del banco en lugar del ícono. */
+.cp-pm-badge--text {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .02em;
 }
 
 .cp-pm-muestra {
@@ -1300,6 +1314,11 @@ body.dark-mode a.cp-btn-icon--warn:hover {
 body.dark-mode a.cp-btn-icon--ok:hover {
     background: rgb(122 171 32 / .18);
     color: #A3E635;
+}
+
+body.dark-mode a.cp-btn-icon--danger:hover {
+    background: rgb(185 28 28 / .18);
+    color: #FCA5A5;
 }
 
 body.dark-mode .cp-celda-titulo {

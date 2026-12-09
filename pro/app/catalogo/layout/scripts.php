@@ -37,7 +37,7 @@
     };
 
     // foto-producto: el campo y la vista previa de la foto (los usa también el Catálogo de insumos).
-    $tabs = ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'descuentos', 'promociones', $script];
+    $tabs = ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'cuentas-bancarias', 'descuentos', 'promociones', $script];
 
     foreach ($tabs as $name):
         $src = $local($name);
