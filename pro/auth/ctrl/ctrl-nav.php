@@ -70,25 +70,25 @@ class ctrl extends mdl {
         ];
     }
 
-    /*  EL RAIL. Dos formas, segun desde donde se pregunte:
+    /*  EL RAIL: el menu de toda la empresa, el mismo en todas las paginas,
+        como un sidebar de acordeon. Cada modulo que contrato y le toca a
+        quien pregunta, con sus secciones agrupadas por submodulo (ver
+        railMenu). La pagina que pregunta solo decide que va abierto: su
+        modulo y su submodulo (current / sub).
 
-        Dentro de un modulo (module resuelve contra modules.route): sus
-        secciones, las que el usuario puede ver, cada una con su boton (ver
-        railModule).
-
-        En cualquier otra pagina (inicio, perfil): los modulos que la empresa
-        contrato. Uno sin ruta todavia se manda igual, sin a donde ir: el rail
-        lo pinta apagado, que es mejor que esconder algo por lo que se paga.
+        Un modulo sin ruta todavia se manda igual, sin a donde ir: el rail lo
+        pinta apagado, que es mejor que esconder algo por lo que se paga.
 
         extras son las salidas fijas del pie: el perfil y, para root, Developer
         y Empresas. */
     function rail() {
         $module = $this->resolveModule($_POST['module']);
 
-        $data = $module ? $this->railModule($module) : $this->railHome();
-        $data['extras'] = $this->extras($module);
-
-        return ['status' => 200, 'data' => $data];
+        return ['status' => 200, 'data' => [
+            'mode'   => $module ? 'module' : 'home',
+            'menu'   => $this->railMenu($module),
+            'extras' => $this->extras($module),
+        ]];
     }
 
     function theme() {
@@ -167,95 +167,75 @@ class ctrl extends mdl {
 
     // -- Rail --
 
-    /*  Dentro de un modulo el rail no agrupa: cada seccion es su propio boton.
-        Primero las sueltas y despues las de cada submodulo, en su orden. El
-        submodulo solo sobrevive como `group`: el rail pinta una linea donde
-        cambia de grupo.
+    /*  Modulo -> grupos -> secciones. Un grupo es un submodulo (con nombre)
+        o las secciones sueltas del modulo (sin nombre, van primero). Solo las
+        secciones que el rol deja ver, en su orden; un submodulo sin ninguna
+        no sale. Un modulo sin secciones sale solo con su entrada (route).
 
-        La excepcion es el modulo que solo tiene submodulos: ahi el rail es
-        el de un submodulo a la vez (ver abajo). */
-    private function railModule($module) {
-        $loose  = [];
-        $bySub  = [];
+        current marca el modulo de la pagina que pregunta y sub su submodulo:
+        el rail los abre al cargar. */
+    private function railMenu($here) {
+        $state   = Plan::state();
+        $hereMod = $here ? (int) $here['id'] : 0;
+        $hereSub = $here ? (int) ($here['submodule_id'] ?? 0) : 0;
 
-        foreach (Permission::sections((int) $module['id']) as $section) {
+        $byModule = [];
+
+        foreach (Permission::sections(0) as $section) {
             $into = self::MERGED[$section['code']] ?? '';
 
             // La misma regla que calendario.php: con 'show' en la de destino, se entra por ella.
             if ($into !== '' && Permission::can($into, 'show')) continue;
 
-            $item = [
-                'id'    => (int) $section['id'],
-                'name'  => $section['name'],
-                'icon'  => $section['icon'] ?: 'square',
-                'route' => trim((string) $section['route']),
-                'group' => (int) $section['submodule_id'],
-            ];
-
-            if ($section['submodule_id'] === null) $loose[] = $item;
-            else $bySub[(int) $section['submodule_id']][] = $item;
+            $byModule[(int) $section['module_id']][] = $section;
         }
 
-        $subs = $bySub ? $this->listSubmodulesByModule([$module['id']]) : [];
-
-        /*  Modulo que solo tiene submodulos (se entra por sus tarjetas en el
-            inicio, Permission::submodules): el rail es el del submodulo de la
-            pagina abierta, y nada mas. scoped le avisa al rail que este menu
-            no sirve para las paginas de los otros submodulos. */
-        $current = (int) ($module['submodule_id'] ?? 0);
-
-        if (!$loose && isset($bySub[$current])) {
-            $title = $module['name'];
-
-            foreach ($subs as $sub) {
-                if ((int) $sub['id'] === $current) $title = $sub['name'];
-            }
-
-            return [
-                'mode'       => 'module',
-                'title'      => $title,
-                'items'      => $bySub[$current],
-                'submodules' => [],
-                'scoped'     => 1,
-            ];
-        }
-
-        $items = $loose;
-
-        foreach ($subs as $sub) {
-            foreach ($bySub[(int) $sub['id']] ?? [] as $item) $items[] = $item;
-        }
-
-        return [
-            'mode'       => 'module',
-            'title'      => $module['name'],
-            'items'      => $items,
-            'submodules' => [],
-        ];
-    }
-
-    private function railHome() {
-        $state = Plan::state();
-        $items = [];
+        $menu = [];
 
         foreach (Permission::modules() as $module) {
-            $items[] = [
-                'id'     => (int) $module['id'],
-                'name'   => $module['name'],
-                'icon'   => $module['icon'] ?: 'layout-grid',
-                // Con varios submodulos, a sus tarjetas en el inicio.
-                'route'  => Permission::entry($module),
+            $id     = (int) $module['id'];
+            $loose  = [];
+            $bySub  = [];
+            $groups = [];
+
+            foreach ($byModule[$id] ?? [] as $section) {
+                $item = [
+                    'name'  => $section['name'],
+                    'icon'  => $section['icon'] ?: 'square',
+                    'route' => trim((string) $section['route']),
+                ];
+
+                if ($section['submodule_id'] === null) $loose[] = $item;
+                else $bySub[(int) $section['submodule_id']][] = $item;
+            }
+
+            if ($loose) $groups[] = ['id' => 0, 'name' => '', 'icon' => '', 'sections' => $loose];
+
+            foreach ($bySub ? $this->listSubmodulesByModule([$id]) : [] as $sub) {
+                if (empty($bySub[(int) $sub['id']])) continue;
+
+                $groups[] = [
+                    'id'       => (int) $sub['id'],
+                    'name'     => $sub['name'],
+                    'icon'     => $sub['icon'] ?: 'layout-grid',
+                    'sections' => $bySub[(int) $sub['id']],
+                ];
+            }
+
+            $menu[] = [
+                'id'      => $id,
+                'name'    => $module['name'],
+                'icon'    => $module['icon'] ?: 'layout-grid',
+                'route'   => Permission::entry($module),
                 // Empresa sin pago al corriente: el modulo se ve y no abre.
-                'locked' => $state['ok'] ? 0 : 1,
+                'locked'  => $state['ok'] ? 0 : 1,
+                'current' => $id === $hereMod ? 1 : 0,
+                'sub'     => $id === $hereMod ? $hereSub : 0,
+                'groups'  => $groups,
             ];
         }
 
-        return [
-            'mode'       => 'home',
-            'title'      => 'Inicio',
-            'items'      => $items,
-            'submodules' => [],
-        ];
+        return $menu;
     }
 
     private function extras($module) {
