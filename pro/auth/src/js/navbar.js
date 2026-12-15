@@ -880,6 +880,11 @@ class Navbar {
             .navbar-main.nav-dark .nav-logo-dark { display:block; }
             .nav-company { padding-left:12px; border-left:1px solid #E8E3F0; font-size:13px; font-weight:500; color:#6D6977; line-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; }
             .nav-company:empty { display:none; }
+            /* Barra oscura sobre pagina clara (tema Barra oscura; data-chrome lo
+               pone InventoryPalette): sin logo. La empresa queda sola, sin la
+               raya que la separaba del logo. */
+            html[data-chrome="dark"] .navbar-main .nav-logo { display:none; }
+            html[data-chrome="dark"] .navbar-main .nav-company { padding-left:0; border-left:none; }
 
             /* root dentro de una empresa: que no se le olvide que no es la suya. */
             .nav-viewing { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:9999px; font-size:11px; font-weight:500; color:#92400E; background:#FEF3C7; border:1px solid #FDE68A; white-space:nowrap; }
@@ -1027,7 +1032,7 @@ class Navbar {
             .nav-menu-row svg { width:16px; height:16px; color:var(--nav-pop-dim); }
             .nav-menu-row:hover { background:var(--nav-pop-hover); }
             .nav-only-compact { display:none; }
-            .nav-logout { padding:0 12px 12px; }
+            .nav-logout { padding:12px; }
             .nav-logout-btn { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; padding:11px; border:1px solid var(--nav-pop-line); color:#DC2626; border-radius:12px; font-weight:500; font-size:14px; background:transparent; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
             .nav-logout-btn svg { width:16px; height:16px; }
             .nav-logout-btn:hover { background:rgba(220,38,38,.08); border-color:rgba(220,38,38,.35); }

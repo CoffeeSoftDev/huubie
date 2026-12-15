@@ -189,7 +189,7 @@ trait InventarioVenta {
         $items[$id] = ['product_id' => $id, 'quantity' => round($qty, 4), 'cost' => round((float) $p['cost'], 4)];
     }
 
-    // El motivo «Venta POS» de la empresa; si nunca entró a Inventarios, se le copia la plantilla.
+    // El motivo «Salida por venta» de la empresa; si nunca entró a Inventarios, se le copia la plantilla.
     private function invSaleReason($companyId) {
         $inv  = $this->invDb();
         $find = function () use ($inv, $companyId) {

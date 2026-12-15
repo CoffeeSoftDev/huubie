@@ -689,10 +689,15 @@ class Pedidos extends MPedidos{
         return $this->canWriteOrder($orderId);
     }
 
-    private function deliveryEditDenial($requiereClave, $password) {
-        if (!$requiereClave) return null;
+    // Liquidado (status 3): solo admin y supervisores (1, 6, 7), con su contraseña.
+    // Entregado (is_delivered 1): quien ya podia editarlo, pero tambien con contraseña.
+    private function deliveryEditDenial($order, $password) {
+        $liquidado = ($order['status'] ?? null) == 3;
+        $entregado = intval($order['is_delivered'] ?? 0) === 1;
 
-        if (!in_array($_SESSION['ROLID'] ?? 0, [1, 6, 7])) {
+        if (!$liquidado && !$entregado) return null;
+
+        if ($liquidado && !in_array($_SESSION['ROLID'] ?? 0, [1, 6, 7])) {
             return [
                 'status'  => 403,
                 'message' => 'No tienes permiso para editar un pedido liquidado.'
@@ -704,7 +709,9 @@ class Pedidos extends MPedidos{
         if ($password === '' || empty($user) || $user['key'] !== md5($password)) {
             return [
                 'status'  => 401,
-                'message' => 'Contraseña incorrecta. El pedido está liquidado y editarlo requiere autorización.'
+                'message' => $liquidado
+                    ? 'Contraseña incorrecta. El pedido está liquidado y editarlo requiere autorización.'
+                    : 'Contraseña incorrecta. El pedido ya se entregó y editarlo requiere autorización.'
             ];
         }
 
@@ -712,8 +719,9 @@ class Pedidos extends MPedidos{
     }
 
     function verifyOrderDeliveryKey() {
+        $order    = $this->getOrderID([$_POST['id']]);
         $denegado = $this->deliveryEditDenial(
-            $this->isOrderPaid($_POST['id']),
+            is_array($order) && isset($order[0]) ? $order[0] : [],
             $_POST['password'] ?? ''
         );
 
@@ -775,10 +783,15 @@ class Pedidos extends MPedidos{
             ];
         }
 
-        $requiereClave = $prevOrder['status'] == 3;
-        $denegado      = $this->deliveryEditDenial($requiereClave, $_POST['password'] ?? '');
+        $denegado = $this->deliveryEditDenial($prevOrder, $_POST['password'] ?? '');
 
         if ($denegado) return $denegado;
+
+        // Para la bitacora: por que se pidio contraseña.
+        $autorizado = array_filter([
+            $prevOrder['status'] == 3 ? 'liquidado' : '',
+            intval($prevOrder['is_delivered'] ?? 0) === 1 ? 'entregado' : ''
+        ]);
 
         // La fecha de entrega no puede quedar antes de hoy. getOrderID devuelve la
         // previa en d/m/Y (formato de pantalla), por eso se normaliza antes de
@@ -822,8 +835,8 @@ class Pedidos extends MPedidos{
             $cambios = $this->orderEditionChanges($prevOrder, false);
 
             if ($cambios) {
-                $nota = $requiereClave
-                    ? ' (editado desde el calendario; pedido liquidado, autorizado con contraseña)'
+                $nota = $autorizado
+                    ? ' (editado desde el calendario; pedido ' . implode(' y ', $autorizado) . ', autorizado con contraseña)'
                     : ' (editado desde el calendario)';
 
                 $this->logHistory(implode(' · ', $cambios) . $nota, 'edition', 'Pedido editado');

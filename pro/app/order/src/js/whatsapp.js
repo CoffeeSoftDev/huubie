@@ -1,15 +1,17 @@
 /*  Ventas › WhatsApp: las conversaciones con los clientes y los avisos que
     salen solos por WhatsApp.
 
-    Ocho pestañas:
+    Ocho pestañas, primero las de alpha › WhatsApp en su orden (Conexión,
+    Destinatarios, Avisos, Historial) y detrás las del agente:
       - «Conversaciones» y «Agente»: la bandeja del agente y su horario. Viven
         en whatsapp-bandeja.js (wap.inbox); su envío es el de Meta
         (core/helpers/_WhatsAppMeta.php), no el de los avisos.
       - «Recordatorios» (whatsapp-recordatorios.js, wap.reminders) y
         «Métricas» (whatsapp-metricas.js, wap.metrics, F6).
-      - «Avisos»: pedido nuevo, cierre de turno y cierre del día. Cada uno con
-        su texto (editable, con variables) y cómo le llega a WhatsApp. El del
-        pedido lleva sus fotos: su editor tiene «Solo texto | Con foto».
+      - «Avisos»: el editor de «Plantillas» de alpha. Una subpestaña por aviso
+        (cierre del día, cierre de turno, pedido nuevo); a la izquierda los
+        botones de formato, el texto y sus variables, a la derecha cómo le
+        llega a WhatsApp. El del pedido lleva sus fotos: «Solo texto | Con foto».
       - «Destinatarios»: a quién le llegan. Sin sucursal = de todas. «Le
         pregunta al agente» (F6) deja a ese número preguntarle al agente del
         dueño ventas, turno, pedidos y cartera.
@@ -30,6 +32,26 @@ let dataInit = {};
 
 const WSP_MAX = 2000;
 
+// Las subpestañas de «Avisos», en el orden de alpha › WhatsApp › Plantillas (Cierre Diario, Cierre Turno, Pedidos, Pedido editado).
+const WSP_NOTICE_TABS = [
+    { key: 'day',   icon: 'calendar' },
+    { key: 'turn',  icon: 'clock' },
+    { key: 'order', icon: 'cake' },
+    { key: 'edit',  icon: 'pencil' }
+];
+
+// Los botones de formato de alpha: wrap envuelve lo seleccionado; line marca el renglón del cursor.
+const WSP_FORMATS = [
+    { label: 'B',        cls: 'font-bold',    tip: 'Negrita · *texto*',               mark: '*',   kind: 'wrap' },
+    { label: 'I',        cls: 'italic',       tip: 'Cursiva · _texto_',               mark: '_',   kind: 'wrap' },
+    { label: 'S',        cls: 'line-through', tip: 'Tachado · ~texto~',               mark: '~',   kind: 'wrap' },
+    { label: '</>',      cls: 'font-mono',    tip: 'Monoespaciado · ```texto```',     mark: '```', kind: 'wrap' },
+    { label: '`x`',      cls: 'font-mono',    tip: 'Código en línea · `texto`',       mark: '`',   kind: 'wrap' },
+    { label: '• Lista',  cls: '',             tip: 'Lista · * al inicio del renglón', prefix: '* ',  kind: 'line' },
+    { label: '1. Lista', cls: '',             tip: 'Lista numerada · 1. al inicio',   prefix: '1. ', kind: 'line' },
+    { label: '❝ Cita',   cls: '',             tip: 'Cita · > al inicio del renglón',  prefix: '> ',  kind: 'line' }
+];
+
 $(async () => {
     dataInit = (await useFetch({ url: api, data: { opc: 'init' } })) || {};
 
@@ -39,23 +61,40 @@ $(async () => {
 
 // -- Formato de WhatsApp --
 
-/*  El texto como lo pinta WhatsApp: *negrita*, _cursiva_, ~tachado~ y «> » al
-    inicio del renglón = cita. Primero se escapa; las marcas se ponen sobre el
-    texto ya escapado, así nada de la base llega como HTML. */
+/*  El texto como lo pinta WhatsApp, igual que la vista previa de alpha
+    (coffeeSoft.js › chatPreview): ```monoespaciado```, `código`, *negrita*,
+    _cursiva_, ~tachado~ y, al inicio del renglón, «* » o «- » = lista, «1. » =
+    lista numerada y «> » = cita. Los espacios del inicio se respetan (la
+    sangría «   ◦»). Primero se escapa; las marcas se ponen sobre el texto ya
+    escapado, así nada de la base llega como HTML. El código se aparta antes
+    para que no se le aplique formato. */
 function wspFormat(text) {
-    return String(text || '').split('\n').map((line) => {
-        let html    = esc(line);
-        const quote = html.indexOf('&gt; ') === 0;
+    const saved = [];
+    const keep  = (html) => { saved.push(html); return `\u0001${saved.length - 1}\u0002`; };
 
-        if (quote) html = html.slice(5);
+    let source = esc(String(text || '')).replace(/\r/g, '');
 
-        html = html
-            .replace(/\*([^*]+)\*/g, '<strong>$1</strong>')
-            .replace(/(^|[\s(])_([^_]+)_(?=$|[\s).,:;!?])/g, '$1<em>$2</em>')
-            .replace(/~([^~]+)~/g, '<s>$1</s>');
+    source = source.replace(/```([\s\S]+?)```/g, (all, code) => keep(`<span class="wsp-mono">${code.replace(/^\n|\n$/g, '')}</span>`));
+    source = source.replace(/`([^`\n]+)`/g, (all, code) => keep(`<code class="wsp-code">${code}</code>`));
 
-        return quote ? `<span class="wsp-quote">${html}</span>` : html;
-    }).join('<br>');
+    const inline = (line) => line
+        .replace(/\*(?!\s)([^*\n]+?)(?<!\s)\*/g, '<strong>$1</strong>')
+        .replace(/(^|[\s(])_(?!\s)([^_\n]+?)(?<!\s)_(?=$|[\s.,;:!?)])/g, '$1<em>$2</em>')
+        .replace(/~(?!\s)([^~\n]+?)(?<!\s)~/g, '<s>$1</s>');
+
+    const row = (mark, body) => `<span class="wsp-li"><span>${mark}</span><span>${inline(body)}</span></span>`;
+
+    const html = source.split('\n').map((line) => {
+        let found;
+
+        if ((found = line.match(/^[*-] (.*)$/)))    return row('•', found[1]);
+        if ((found = line.match(/^(\d+)\. (.*)$/))) return row(`${found[1]}.`, found[2]);
+        if ((found = line.match(/^&gt; ?(.*)$/)))   return `<span class="wsp-quote">${inline(found[1])}</span>`;
+
+        return `<span class="wsp-line">${line === '' ? '<br>' : inline(line)}</span>`;
+    }).join('');
+
+    return html.replace(/\u0001(\d+)\u0002/g, (all, index) => saved[index]);
 }
 
 /*  Una burbuja. Sin hora, la de ahora.
@@ -200,14 +239,38 @@ function wspCSS() {
 
         .wsp-chat { padding: 14px; border-radius: 12px; background-color: #EFEAE2; background-image: ${wspWallpaper('#8C7B62', .2)};
             background-size: 260px 260px; max-height: 380px; overflow-y: auto; }
-        #wnPreview .wsp-chat { max-height: 440px; }
+        #wnPreview .wsp-chat { max-height: 640px; }
+
+        /* Avisos: el editor de «Plantillas» de alpha. Texto a la izquierda, cómo le llega a la derecha. */
+        .wsp-tpl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+        .wsp-tpl-edit, .wsp-tpl-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+        @media (min-width: 1024px) {
+            .wsp-tpl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .wsp-tpl-side { padding-left: 16px; border-left: 1px solid ${line}; }
+        }
+        .wsp-tpl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+        .wsp-tpl-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+        .wsp-tpl-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+        .wsp-tpl .wsp-hint { margin-bottom: 6px; }
+        .wsp-fmts { display: flex; flex-wrap: wrap; gap: 6px; }
+        button.wsp-fmt { padding: 2px 9px; border: 1px solid ${line}; border-radius: 6px; background: #FFFFFF; font-size: 12px; color: ${body};
+            transition: background-color .15s, color .15s, border-color .15s; }
+        button.wsp-fmt:hover { border-color: ${aLine}; background: ${tint}; color: ${aFg}; }
+        #formWspNotice textarea#wn_body { min-height: 220px; resize: none; overflow: hidden; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12.5px !important; line-height: 1.5; }
         .wsp-bubble { position: relative; width: fit-content; max-width: 100%; margin-left: auto; padding: 7px 10px 20px; border-radius: 10px 0 10px 10px;
             background: #D9FDD3; box-shadow: 0 1px .5px rgba(11, 20, 26, .13); font-size: 13.5px; line-height: 1.45; color: #111B21; overflow-wrap: anywhere; }
         .wsp-bubble::after { content: ''; position: absolute; top: 0; right: -8px; border-left: 8px solid #D9FDD3; border-bottom: 8px solid transparent; }
         .wsp-bubble strong { font-weight: 700; }
         .wsp-bubble-empty { color: #667781; }
         .wsp-time { position: absolute; right: 9px; bottom: 4px; font-size: 11px; color: #667781; white-space: nowrap; }
-        .wsp-quote { display: inline-block; padding-left: 8px; border-left: 3px solid rgba(17, 27, 33, .25); color: #3B4A54; }
+        .wsp-quote { display: block; margin: 1px 0; padding: 2px 6px; border-left: 4px solid #06CF9C; border-radius: 4px; background: rgba(0, 0, 0, .05); color: #3B4A54; }
+        .wsp-line { display: block; white-space: pre-wrap; }
+        .wsp-li { display: flex; gap: 6px; padding-left: 4px; }
+        .wsp-li > span:first-child { flex: none; }
+        .wsp-li > span:last-child { min-width: 0; }
+        .wsp-mono { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+        .wsp-code { padding: 0 3px; border-radius: 3px; background: rgba(0, 0, 0, .07); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; color: inherit; }
         .wsp-bubble.is-in { margin-left: 0; margin-right: auto; border-radius: 0 10px 10px 10px; background: #FFFFFF; }
         .wsp-bubble.is-in::after { right: auto; left: -8px; border-left: 0; border-right: 8px solid #FFFFFF; }
         .wsp-bubble.no-tail { border-radius: 10px; }
@@ -286,7 +349,9 @@ function wspCSS() {
         body.dark-mode button.wsp-btn { background: var(--dk-card, #1F2A37); border-color: var(--dk-line, #374151); }
         body.dark-mode .wsp-help,
         body.dark-mode .wsp-empty,
+        body.dark-mode .wsp-tpl-side,
         body.dark-mode .wsp-section { border-color: var(--dk-line, #374151); }
+        body.dark-mode button.wsp-fmt { background: var(--dk-card, #1F2A37); border-color: var(--dk-line, #374151); color: #D1D5DB; }
         body.dark-mode .wsp-group-state { color: var(--dk-muted, #9CA3AF); }
         body.dark-mode .wsp-group-state.is-warn { color: #FCD34D; }
         body.dark-mode .wsp-card-title,
@@ -318,7 +383,8 @@ function wspCSS() {
         body.dark-mode .wsp-tick,
         body.dark-mode .wsp-media,
         body.dark-mode .wsp-bubble-empty { color: rgba(233, 237, 239, .6); }
-        body.dark-mode .wsp-quote { border-color: rgba(233, 237, 239, .35); color: #D1D7DB; }
+        body.dark-mode .wsp-quote { border-color: #06CF9C; background: rgba(255, 255, 255, .06); color: #D1D7DB; }
+        body.dark-mode .wsp-code { background: rgba(255, 255, 255, .1); }
         body.dark-mode #tbWspRecipients tbody tr.ct3-hoverable:hover td,
         body.dark-mode #tbWspLog tbody tr.ct3-hoverable:hover td { background-color: var(--dk-row-hover, #334155) !important; }
     `;
@@ -335,7 +401,7 @@ class WhatsAppNotices extends Templates {
     constructor(link, div_modulo) {
         super(link, div_modulo);
         this.PROJECT_NAME = 'WhatsAppNotices';
-        this.tab          = 'chats';
+        this.tab          = 'conn';
         this.inbox        = new WhatsAppInbox(link, div_modulo, this);
         this.reminders    = new WhatsAppReminders(link, div_modulo, this);
         this.metrics      = new WhatsAppMetrics(link, div_modulo, this);
@@ -345,6 +411,7 @@ class WhatsAppNotices extends Templates {
         this.terms        = { recipients: '', log: '', reminders: '' };
         this.saving       = false;
         this.notices      = {};
+        this.noticeType   = WSP_NOTICE_TABS[0].key;   // la subpestaña de «Avisos» a la vista
         this.conn         = dataInit.conn || {};
         this.check        = null;
         this.testPhone    = '';
@@ -387,7 +454,6 @@ class WhatsAppNotices extends Templates {
         this.inbox.init();
         this.reminders.init();
         this.metrics.init();
-        this.inbox.showChats();
     }
 
     // Los conteos y el historial son de la sucursal: se vuelve a cargar todo.
@@ -509,29 +575,51 @@ class WhatsAppNotices extends Templates {
             id:     'tabsWsp',
             theme:  'light',
             type:   'button',
+            // El orden de alpha › WhatsApp (Proveedor y Credenciales = Conexión, Plantillas = Avisos); detrás, las del agente.
             json: [
-                { id: 'wsChats', tab: 'Conversaciones', lucideIcon: 'message-circle', active: true, onClick: () => this.showTab('chats') },
-                { id: 'wsReminders', tab: 'Recordatorios', lucideIcon: 'bell-ring', onClick: () => this.showTab('reminders') },
-                { id: 'wsMetrics', tab: 'Métricas', lucideIcon: 'chart-column', onClick: () => this.showTab('metrics') },
-                { id: 'wsNotices', tab: 'Avisos', lucideIcon: 'bell', onClick: () => this.showTab('notices') },
+                { id: 'wsConn', tab: 'Conexión', lucideIcon: 'plug', active: true, onClick: () => this.showTab('conn') },
                 { id: 'wsRecipients', tab: 'Destinatarios', lucideIcon: 'users', onClick: () => this.showTab('recipients') },
+                { id: 'wsNotices', tab: 'Avisos', lucideIcon: 'bell', onClick: () => this.showTab('notices') },
                 { id: 'wsLog', tab: 'Historial', lucideIcon: 'history', onClick: () => this.showTab('log') },
+                { id: 'wsChats', tab: 'Conversaciones', lucideIcon: 'message-circle', onClick: () => this.showTab('chats') },
                 { id: 'wsAgent', tab: 'Agente', lucideIcon: 'bot', onClick: () => this.showTab('agent') },
-                { id: 'wsConn', tab: 'Conexión', lucideIcon: 'plug', onClick: () => this.showTab('conn') }
+                { id: 'wsReminders', tab: 'Recordatorios', lucideIcon: 'bell-ring', onClick: () => this.showTab('reminders') },
+                { id: 'wsMetrics', tab: 'Métricas', lucideIcon: 'chart-column', onClick: () => this.showTab('metrics') }
             ]
         });
 
+        // Avisos: el editor de «Plantillas» de alpha (renderNotice pinta el aviso elegido).
         this.createLayout({
             parent: 'container-wsNotices',
             design: false,
             data: {
-                id:    'listWspNotices',
-                class: 'w-full',
+                id:    'wspNoticeEditor',
+                class: 'wsp-tpl',
                 container: [
-                    { type: 'div', id: 'wspNotices', class: 'wsp-grid' }
+                    {
+                        type:  'div',
+                        class: 'wsp-tpl-edit',
+                        children: [
+                            { type: 'div', id: 'wspNoticeTabs', class: 'w-full' },
+                            { type: 'div', id: 'wspNoticeHead', class: 'w-full' },
+                            { type: 'div', id: 'wspNoticeFormats', class: 'w-full' },
+                            { type: 'div', id: 'wspNoticeForm', class: 'w-full' },
+                            { type: 'div', id: 'wspNoticeVars', class: 'w-full' }
+                        ]
+                    },
+                    {
+                        type:  'div',
+                        class: 'wsp-tpl-side',
+                        children: [
+                            { type: 'div', id: 'wspNoticeSide', class: 'w-full' },
+                            { type: 'div', id: 'wnPreview', class: 'w-full' }
+                        ]
+                    }
                 ]
             }
         });
+
+        this.noticeTabs();
 
         // Los filtros van fuera de la tabla: createCoffeeTable3 la reescribe y el buscador perdería el foco.
         this.createLayout({
@@ -560,16 +648,24 @@ class WhatsAppNotices extends Templates {
             }
         });
 
-        // Los botones de las tarjetas: una sola escucha para las tres.
-        $('#wspNotices').on('click', 'button[data-act]', (e) => {
-            const button = $(e.currentTarget);
-            const type   = String(button.closest('.wsp-card').attr('data-type'));
-            const act    = button.attr('data-act');
+        // El editor se repinta por aviso: una sola escucha para sus botones y su texto.
+        $('#wspNoticeEditor')
+            .on('click', 'button[data-act]', (e) => {
+                const act = $(e.currentTarget).attr('data-act');
 
-            if (act === 'edit') return this.formNotice(type);
-            if (act === 'toggle') return this.toggleNotice(type);
-            if (act === 'test') return this.formTest(type);
-        });
+                if (act === 'toggle') return this.toggleNotice(this.noticeType);
+                if (act === 'test') return this.formTest(this.noticeType);
+            })
+            .on('click', 'button[data-fmt]', (e) => this.applyFormat(WSP_FORMATS[Number($(e.currentTarget).attr('data-fmt'))]))
+            .on('click', 'button.wsp-var', (e) => this.insertVar(`{${$(e.currentTarget).attr('data-var')}}`))
+            .on('click', 'button[data-photo]', (e) => this.photoMode(this.noticeType, $(e.currentTarget).attr('data-photo') === '1'))
+            .on('input', '#wn_body', () => {
+                this.autoGrowBody();
+                this.countBody();
+                this.schedulePreview(this.noticeType);
+            });
+
+        $(window).off('resize.wspNotice').on('resize.wspNotice', () => this.autoGrowBody());
     }
 
     filterRecipients() {
@@ -647,7 +743,7 @@ class WhatsAppNotices extends Templates {
             .on('input', (e) => this.onSearchInput('log', e));
     }
 
-    // tabLayout no corre el onClick de la pestaña activa al crearla: las conversaciones se piden en render().
+    // tabLayout no corre el onClick de la pestaña activa al crearla: la Conexión la pinta connection() en render().
     showTab(tab) {
         this.tab = tab;
 
@@ -688,9 +784,10 @@ class WhatsAppNotices extends Templates {
 
     // -- Avisos --
 
+    // Se piden al entrar a la pestaña; el editor se queda en el aviso que se tenía a la vista.
     async loadNotices() {
         const request = ++this.requests.notices;
-        const box     = $('#wspNotices').addClass('opacity-50');
+        const box     = $('#wspNoticeEditor').addClass('opacity-50');
         const data    = await useFetch({ url: this._link, data: { opc: 'getNotices' } });
 
         if (request !== this.requests.notices) return;
@@ -698,108 +795,188 @@ class WhatsAppNotices extends Templates {
         box.removeClass('opacity-50');
 
         if (!data || data.status != 200) {
-            box.html(`<div class="wsp-empty"><i class="icon-attention"></i><p>${esc((data && data.message) || 'No se pudieron cargar los avisos. Recarga la página.')}</p></div>`);
+            $('#wspNoticeHead').html(`<div class="wsp-empty"><i class="icon-attention"></i><p>${esc((data && data.message) || 'No se pudieron cargar los avisos. Recarga la página.')}</p></div>`);
             return;
         }
 
         this.notices = {};
         (data.row || []).forEach((n) => { this.notices[n.type] = n; });
 
-        box.html((data.row || []).map((n) => this.noticeCard(n)).join(''));
+        this.renderNotice();
+    }
 
+    // Las subpestañas de los avisos, como las de «Plantillas» de alpha.
+    noticeTabs() {
+        const keys = (dataInit.types || []).map((t) => t.key);
+
+        this.tabLayout({
+            parent:          'wspNoticeTabs',
+            id:              'tabsWspNotice',
+            theme:           'light',
+            type:            'button',
+            renderContainer: false,
+            json: WSP_NOTICE_TABS.filter((n) => keys.includes(n.key)).map((n) => ({
+                id:         `wn-${n.key}`,
+                tab:        this.typeOf(n.key).name,
+                lucideIcon: n.icon,
+                active:     n.key === this.noticeType,
+                onClick:    () => this.showNotice(n.key)
+            }))
+        });
+    }
+
+    // Otra subpestaña: el editor pasa a ese aviso; lo que no se guardó se pierde, como en alpha.
+    showNotice(type) {
+        this.noticeType = type;
+        this.renderNotice();
+    }
+
+    // El aviso elegido: encabezado, formato, el texto y sus variables; a la derecha, cómo le llega.
+    renderNotice() {
+        const type = this.noticeType;
+        const n    = this.notices[type];
+
+        if (!n) return;
+
+        const t    = this.typeOf(type);
+        const edit = this.allow('create');
+
+        clearTimeout(this.previewTimer);
+
+        this.paintNoticeHead(type);
+
+        $('#wspNoticeFormats').html(edit ? this.formatChips() : '');
+
+        this.coffeeForm({
+            parent: 'wspNoticeForm',
+            id:     'formWspNotice',
+            class:  'grid grid-cols-12 gap-x-[10px] gap-y-[8px]',
+            json: [
+                { opc: 'textarea', id: 'wn_body', lbl: 'Mensaje del aviso', class: 'col-12', rows: 10, required: false, value: n.body },
+                ...(edit ? [
+                    { opc: 'button', id: 'btnWnRestore', class: 'col-6', text: 'Restaurar original', color_btn: 'outline', onClick: () => this.restoreNotice(type) },
+                    { opc: 'button', id: 'btnWnSave', class: 'col-6', text: 'Guardar aviso', color_btn: 'primary', onClick: () => this.saveNotice(type) }
+                ] : [])
+            ]
+        });
+
+        // Los botones no llevan etiqueta: sin el renglón vacío que les pone coffeeForm.
+        $('#btnWnRestore, #btnWnSave').addClass('w-full').prev('label').remove();
+
+        $('#wn_body')
+            .attr({ maxlength: WSP_MAX, spellcheck: 'false' })
+            .prop('readonly', !edit)
+            .after('<p id="wnCount" class="wsp-count" aria-live="polite"></p>');
+
+        $('#wspNoticeVars').html(edit ? this.varChips(t) : '');
+
+        $('#wspNoticeSide').html(''
+            + '<p class="wsp-label">Vista previa</p>'
+            + '<p class="wsp-hint">Así le llega por WhatsApp, con datos de ejemplo.</p>'
+            + (t.note ? `<p class="wsp-hint">${esc(t.note)}</p>${this.photoModes()}` : ''));
+
+        $('#wnPreview').html(wspBubble(n.preview, '', this.withPhoto(type)));
+
+        this.countBody();
+        this.autoGrowBody();
         this.icons();
     }
 
-    // Todo lo que viene de la base pasa por esc(); la burbuja, por wspFormat().
-    noticeCard(n) {
-        const type   = this.typeOf(n.type);
+    // Nombre, cuándo sale, si está encendido y a cuántos les llega; con permiso, Pausar y Probar.
+    paintNoticeHead(type) {
+        const n      = this.notices[type];
+        const t      = this.typeOf(type);
         const on     = Number(n.active) === 1;
         const count  = Number(n.recipients) || 0;
         const people = count ? `${count} ${count === 1 ? 'destinatario' : 'destinatarios'}` : 'Nadie lo recibe en esta sucursal';
         const custom = n.custom
             ? `<span class="wsp-tag is-accent">Personalizado${n.updated_at ? ' · ' + esc(n.updated_at) : ''}</span>`
             : '<span class="wsp-tag">Mensaje original</span>';
-
-        const foot = this.allow('create')
-            ? '<footer class="wsp-card-foot">'
-            +   this.cardBtn('edit', 'pencil', 'Editar', `Editar el aviso ${type.name}`)
-            +   this.cardBtn('toggle', on ? 'pause' : 'play', on ? 'Pausar' : 'Encender', `${on ? 'Pausar' : 'Encender'} el aviso ${type.name}`)
-            +   this.cardBtn('test', 'send', 'Probar', `Mandar una prueba del aviso ${type.name}`)
-            + '</footer>'
+        const tools  = this.allow('create')
+            ? '<div class="wsp-tpl-btns">'
+            +   this.cardBtn('toggle', on ? 'pause' : 'play', on ? 'Pausar' : 'Encender', `${on ? 'Pausar' : 'Encender'} el aviso ${t.name}`)
+            +   this.cardBtn('test', 'send', 'Probar', `Mandar una prueba del aviso ${t.name}`)
+            + '</div>'
             : '';
 
-        return `<article class="wsp-card${on ? '' : ' is-paused'}" data-type="${esc(n.type)}">`
-             +   '<header class="wsp-card-head">'
-             +     `<div class="min-w-0"><h3 class="wsp-card-title">${esc(type.name)}</h3><p class="wsp-card-when">${esc(type.when)}</p>${type.note ? `<p class="wsp-card-when">${esc(type.note)}</p>` : ''}</div>`
-             +     `<span class="wsp-state ${on ? 'is-on' : 'is-off'}"><span class="wsp-state-dot"></span>${on ? 'Encendido' : 'Pausado'}</span>`
-             +   '</header>'
-             +   `<div class="wsp-tags"><span class="wsp-tag${count ? '' : ' is-warn'}"><i data-lucide="users"></i>${people}</span>${custom}</div>`
-             +   wspBubble(n.preview)
-             +   foot
-             + '</article>';
+        $('#wspNoticeHead').html(''
+            + '<div class="wsp-tpl-head">'
+            +   `<div class="min-w-0"><h3 class="wsp-card-title">${esc(t.name)}</h3><p class="wsp-card-when">${esc(t.when)}</p></div>`
+            +   `<span class="wsp-state ${on ? 'is-on' : 'is-off'}"><span class="wsp-state-dot"></span>${on ? 'Encendido' : 'Pausado'}</span>`
+            + '</div>'
+            + `<div class="wsp-tpl-tools"><div class="wsp-tags"><span class="wsp-tag${count ? '' : ' is-warn'}"><i data-lucide="users"></i>${people}</span>${custom}</div>${tools}</div>`);
+
+        this.icons();
     }
 
     cardBtn(act, icon, text, label) {
         return `<button type="button" class="wsp-btn" data-act="${act}" aria-label="${esc(label)}"><i data-lucide="${icon}"></i><span>${text}</span></button>`;
     }
 
-    // Texto a la izquierda, cómo le llega a la derecha; las variables arriba.
-    formNotice(type) {
-        const n = this.notices[type];
+    formatChips() {
+        const chips = WSP_FORMATS.map((f, i) => `<button type="button" class="wsp-fmt ${f.cls}" data-fmt="${i}" title="${esc(f.tip)}" aria-label="${esc(f.tip)}">${esc(f.label)}</button>`).join('');
 
-        if (!n || this.saving) return;
+        return '<p class="wsp-hint">Formato de WhatsApp · aplica a lo seleccionado o al renglón del cursor:</p>'
+             + `<div class="wsp-fmts">${chips}</div>`;
+    }
 
-        const t    = this.typeOf(type);
+    varChips(t) {
         const vars = t.vars.map((v) => ''
             + `<button type="button" class="wsp-var" data-var="${esc(v.key)}" aria-label="Poner ${esc(v.label)} en el mensaje">`
             +   `<span class="wsp-var-key">{${esc(v.key)}}</span>${esc(v.label)}`
             + '</button>').join('');
 
-        this.csModal({
-            id:         'modalWspNotice',
-            title:      `Aviso: ${t.name}`,
-            subtitle:   t.when,
-            lucideIcon: 'message-circle',
-            width:      'max-w-5xl',
-            saveText:   'Guardar aviso',
-            cancelText: 'Cancelar',
-            action:     { text: 'Restaurar original', lucideIcon: 'rotate-ccw', onClick: () => this.restoreNotice(type) },
-            json: [
-                {
-                    id:    'wn_vars',
-                    tipo:  'html',
-                    class: 'w-full',
-                    html:  '<p class="wsp-label">Variables</p>'
-                         + '<p class="wsp-hint">Toca una para ponerla donde está el cursor. Un renglón con todas sus variables vacías no se manda.</p>'
-                         + `<div class="wsp-vars">${vars}</div>`
-                },
-                { id: 'wn_body', lbl: 'Mensaje', tipo: 'textarea', rows: 18, maxlength: WSP_MAX, value: n.body, help: '*negrita*   _cursiva_   ~tachado~   «> » al inicio del renglón = cita', class: 'w-full lg:w-1/2' },
-                {
-                    id:    'wn_side',
-                    tipo:  'html',
-                    class: 'w-full lg:w-1/2',
-                    html:  '<p class="wsp-label" style="margin-bottom:8px">Así le llega (con datos de ejemplo)</p>'
-                         + (t.note ? `<p class="wsp-hint">${esc(t.note)}</p>${this.photoModes()}` : '')
-                         + `<div id="wnPreview">${wspBubble(n.preview, '', this.withPhoto(type))}</div>`
-                },
-                { id: 'wn_active', lbl: 'Aviso encendido', tipo: 'switch', value: Number(n.active) === 1 ? 1 : 0, help: 'Pausado no le llega a nadie; el texto se queda guardado.', class: 'w-full' }
-            ],
-            onSave: (values, close) => this.saveNotice(type, values, close)
-        });
+        return '<p class="wsp-hint">Variables disponibles · toca una para ponerla donde está el cursor. Un renglón con todas sus variables vacías no se manda.</p>'
+             + `<div class="wsp-vars">${vars}</div>`;
+    }
 
-        const modal = $('#modalWspNotice');
+    // El formato de alpha: wrap envuelve lo seleccionado; line marca cada renglón tocado.
+    applyFormat(format) {
+        const area = document.getElementById('wn_body');
 
-        modal.on('click', '.wsp-var', (e) => this.insertVar(`{${$(e.currentTarget).attr('data-var')}}`));
-        modal.on('click', 'button[data-photo]', (e) => this.photoMode(type, $(e.currentTarget).attr('data-photo') === '1'));
-        modal.on('input', '#wn_body', () => {
-            this.countBody();
-            this.schedulePreview(type);
-        });
+        if (!area || !format || area.readOnly) return;
 
-        $('#wn_body').after('<p id="wnCount" class="wsp-count" aria-live="polite"></p>');
+        const start = area.selectionStart;
+        const end   = area.selectionEnd;
+        const value = area.value;
+        let result, from, to;
 
-        this.countBody();
-        this.icons();
+        if (format.kind === 'wrap') {
+            const selected = value.slice(start, end);
+
+            result = value.slice(0, start) + format.mark + selected + format.mark + value.slice(end);
+            from   = start + format.mark.length;
+            to     = from + selected.length;
+        } else {
+            const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+            const lineEnd   = value.indexOf('\n', end) === -1 ? value.length : value.indexOf('\n', end);
+            const numbered  = format.prefix === '1. ';
+            const marked    = value.slice(lineStart, lineEnd).split('\n').map((line, i) => (numbered ? `${i + 1}. ` : format.prefix) + line).join('\n');
+
+            result = value.slice(0, lineStart) + marked + value.slice(lineEnd);
+            from   = lineStart;
+            to     = lineStart + marked.length;
+        }
+
+        if (result.length > WSP_MAX) return this.warn(`El mensaje admite hasta ${WSP_MAX.toLocaleString('es-MX')} caracteres.`);
+
+        area.value = result;
+        area.focus();
+        area.setSelectionRange(from, to);
+
+        $(area).trigger('input');
+    }
+
+    /*  Como alpha: el texto crece con lo escrito, sin barra propia. compact.css
+        pone height:auto con !important: el alto va en línea, también con
+        important. Oculto (otra pestaña) no se mide. */
+    autoGrowBody() {
+        const area = document.getElementById('wn_body');
+
+        if (!area || !area.offsetParent) return;
+
+        area.style.setProperty('height', 'auto', 'important');
+        area.style.setProperty('height', `${area.scrollHeight + 2}px`, 'important');
     }
 
     // Pone la variable donde está el cursor (o sobre lo seleccionado).
@@ -835,7 +1012,7 @@ class WhatsAppNotices extends Templates {
         const request = ++this.requests.preview;
         const data    = await useFetch({ url: this._link, data: { opc: 'previewNotice', type: type, body: String($('#wn_body').val() || '') } });
 
-        if (request !== this.requests.preview || !$('#wnPreview').length) return;
+        if (request !== this.requests.preview || type !== this.noticeType || !$('#wnPreview').length) return;
 
         if (!data || data.status != 200) {
             $('#wnPreview').html(`<p class="wsp-note is-bad">${esc((data && data.message) || 'No se pudo armar la vista previa.')}</p>`);
@@ -867,7 +1044,7 @@ class WhatsAppNotices extends Templates {
     photoMode(type, on) {
         this.previewPhoto = on;
 
-        $('#modalWspNotice button[data-photo]').each((i, button) => {
+        $('#wspNoticeEditor button[data-photo]').each((i, button) => {
             const active = ($(button).attr('data-photo') === '1') === on;
 
             $(button).toggleClass('is-active', active).attr('aria-pressed', active);
@@ -891,18 +1068,21 @@ class WhatsAppNotices extends Templates {
         $('#wn_body').val(n.default).trigger('input');
     }
 
-    async saveNotice(type, values, close) {
-        if (this.saving) return;
+    // Guarda el texto; encendido o pausado se queda como está (eso lo cambia «Pausar | Encender»).
+    async saveNotice(type) {
+        const n = this.notices[type];
 
-        const body = String(values.wn_body || '').replace(/\r/g, '');
+        if (!n || this.saving) return;
+
+        const body = String($('#wn_body').val() || '').replace(/\r/g, '');
 
         if (!body.trim()) return this.warn('Escribe el mensaje del aviso.');
         if (body.length > WSP_MAX) return this.warn(`El mensaje admite hasta ${WSP_MAX.toLocaleString('es-MX')} caracteres.`);
 
         this.saving = true;
 
-        const button = $('#modalWspNotice .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: this._link, data: { opc: 'saveNotice', type: type, body: body, active: values.wn_active ? '1' : '0' } });
+        const button = $('#btnWnSave').prop('disabled', true);
+        const data   = await useFetch({ url: this._link, data: { opc: 'saveNotice', type: type, body: body, active: Number(n.active) === 1 ? '1' : '0' } });
 
         this.saving = false;
         button.prop('disabled', false);
@@ -910,7 +1090,6 @@ class WhatsAppNotices extends Templates {
         if (!data || data.status != 200) return this.fail(data, 'No se guardó el aviso');
 
         clearTimeout(this.previewTimer);
-        close();
         alert({ icon: 'success', title: data.message, timer: 1600 });
         this.loadNotices();
     }
@@ -945,8 +1124,12 @@ class WhatsAppNotices extends Templates {
 
         if (!data || data.status != 200) return this.fail(data, 'No se cambió el aviso');
 
+        // Solo el encabezado: lo que se esté escribiendo en el editor se queda.
+        n.active = on ? 1 : 0;
+
+        if (type === this.noticeType) this.paintNoticeHead(type);
+
         alert({ icon: 'success', title: data.message, timer: 1600 });
-        this.loadNotices();
     }
 
     // -- Destinatarios --
@@ -1026,7 +1209,7 @@ class WhatsAppNotices extends Templates {
                 { id: 'wr_phone', lbl: 'WhatsApp', maxlength: 40, ph: '962 123 4567', icon: 'phone', value: this.phone(row.phone), help: '10 dígitos, sin lada de país. Para un grupo usa «Agregar grupo».', class: 'w-full sm:w-1/2' },
                 { id: 'wr_branch', lbl: 'Sucursal', tipo: 'select', data: dataInit.branches || [], empty: 'Todas las sucursales', value: row.branch_id, help: 'Con una sucursal, solo le llegan los avisos de esa sucursal.', class: 'w-full' },
                 { id: 'wr_s1', tipo: 'html', class: 'w-full', html: '<p class="wsp-section">Qué avisos recibe</p>' },
-                { id: 'wr_order', lbl: 'Pedido nuevo', tipo: 'switch', value: Number(row.notify_order) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
+                { id: 'wr_order', lbl: 'Pedido nuevo y editado', tipo: 'switch', value: Number(row.notify_order) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
                 { id: 'wr_turn', lbl: 'Cierre de turno', tipo: 'switch', value: Number(row.notify_turn) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
                 { id: 'wr_day', lbl: 'Cierre del día', tipo: 'switch', value: Number(row.notify_day) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
                 { id: 'wr_s2', tipo: 'html', class: 'w-full', html: '<p class="wsp-section">Agente del dueño</p>' },
@@ -1104,7 +1287,7 @@ class WhatsAppNotices extends Templates {
                 { id: 'wg_name', lbl: 'Nombre', maxlength: 80, ph: 'Ej. Encargados de sucursal', value: row.name, class: 'w-full sm:w-1/2' },
                 { id: 'wg_branch', lbl: 'Sucursal', tipo: 'select', data: dataInit.branches || [], empty: 'Todas las sucursales', value: row.branch_id, class: 'w-full sm:w-1/2' },
                 { id: 'wg_s1', tipo: 'html', class: 'w-full', html: '<p class="wsp-section">Qué avisos recibe</p>' },
-                { id: 'wg_order', lbl: 'Pedido nuevo', tipo: 'switch', value: Number(row.notify_order) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
+                { id: 'wg_order', lbl: 'Pedido nuevo y editado', tipo: 'switch', value: Number(row.notify_order) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
                 { id: 'wg_turn', lbl: 'Cierre de turno', tipo: 'switch', value: Number(row.notify_turn) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' },
                 { id: 'wg_day', lbl: 'Cierre del día', tipo: 'switch', value: Number(row.notify_day) === 1 ? 1 : 0, class: 'w-full sm:w-1/3' }
             ],

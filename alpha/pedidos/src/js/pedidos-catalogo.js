@@ -722,6 +722,19 @@ class Pos extends Templates {
         // Pagado sin entregar (paidOpen) no bloquea lineas: la regla va por minQty.
         const isLocked = (item) => !opts.paidOpen && (opts.isPaid || (opts.isEdit && item.is_today === false));
 
+        // Baja con motivo (solo admin y supervisor): cualquier partida, mientras el
+        // pedido no quede valiendo menos de lo cobrado. Es la misma cuenta que hace
+        // removeLineDenial() en el ctrl, que es quien autoriza.
+        const toNumber   = (v) => parseFloat(v) || 0;
+        const lineAmount = (item) => toNumber(item.price) * (parseInt(item.quantity, 10) || 0);
+        const linesTotal = (opts.data || []).reduce((sum, item) => sum + lineAmount(item), 0);
+        const fitsPaid   = (item) => linesTotal - lineAmount(item) - toNumber(opts.discount) >= toNumber(opts.totalPaid) - 0.009;
+        const canForce   = (item) => opts.canForceRemove && fitsPaid(item);
+
+        // Con dinero cobrado, el armado normal solo quita la partida repetida o la
+        // agregada despues del ultimo cobro. Las demas piden motivo aunque sean de hoy.
+        const needsReason = (item) => toNumber(opts.totalPaid) > 0 && !item.is_repeated && !item.after_last_pay;
+
         // Cantidad original de una linea que ya estaba en el pedido pagado; null si es
         // nueva o si no es modo paidOpen. Las llaves del Map pueden venir como texto.
         const minQtyOf = (item) => {
@@ -831,8 +844,9 @@ class Pos extends Templates {
             )
         );
 
-        // Pedido con dinero cobrado y sin ninguna linea repetida: no hay nada que dar
-        // de baja, asi que el panel ocupa el lugar del boton explicando que sigue.
+        // Pedido con dinero cobrado y sin ninguna linea que admita la baja con motivo:
+        // no hay nada que dar de baja, asi que el panel ocupa el lugar del boton
+        // explicando que sigue.
         // Pagado sin entregar: la nota explica que se puede agregar pero no quitar.
         const paidNote = opts.paidOpen
             ? $("<div>", {
@@ -846,7 +860,7 @@ class Pos extends Templates {
                         + `no puede valer menos de los ${formatPrice(opts.totalPaid)} ya cobrados.`
                 })
             )
-            : (opts.isPaid && opts.canForceRemove && !(opts.data || []).some(item => item.is_repeated))
+            : (opts.isPaid && opts.canForceRemove && !(opts.data || []).some(canForce))
             ? $("<div>", {
                 class: "mx-3 mb-3 p-3 bg-[#1a2332] border border-[#374151] rounded-lg flex-shrink-0",
                 css: { borderLeftWidth: "2px", borderLeftColor: "#76A9FA" }
@@ -1016,7 +1030,11 @@ class Pos extends Templates {
             // pasa por confirmacion con motivo, asi que aqui no se toca la lista: el
             // panel se repinta con lo que responda el backend, que puede negarla.
             // En un pagado sin entregar, solo lo agregado ahora se quita (minQty null).
-            if (!locked && minQty === null) {
+            // Admin y supervisor llevan al bote rojo (con motivo) tambien la partida de
+            // hoy que ya estaba cuando se cobro: por el gris el ctrl la negaria.
+            const direct = !locked && minQty === null && !(opts.canForceRemove && needsReason(item));
+
+            if (direct) {
                 buttons.push(
                     $("<button>", {
                         class: "text-gray-400 hover:text-red-400 transition-colors",
@@ -1029,11 +1047,11 @@ class Pos extends Templates {
                         }
                     })
                 );
-            } else if (opts.canForceRemove && item.is_repeated) {
+            } else if (canForce(item)) {
                 buttons.push(
                     $("<button>", {
                         class: "text-red-400 hover:text-red-500 transition-colors",
-                        title: "Eliminar esta partida (requiere motivo)",
+                        attr: { title: "Eliminar esta partida (requiere motivo)" },
                         html: lucideIcon('trash-2'),
                         click: () => opts.onForceRemove(item)
                     })
@@ -1529,7 +1547,7 @@ class CatalogProduct extends Pos {
                     opc:         'text',
                     id:          'reason',
                     lbl:         'Motivo de la eliminación',
-                    placeholder: 'Ej: PASTEL CAPTURADO DOS VECES',
+                    placeholder: item.is_repeated ? 'Ej: PASTEL CAPTURADO DOS VECES' : 'Ej: EL CLIENTE CAMBIÓ EL PEDIDO',
                     required:    true
                 }
             ],

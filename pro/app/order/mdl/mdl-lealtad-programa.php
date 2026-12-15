@@ -68,8 +68,31 @@ trait LoyaltyProgram {
 
     // -- Enlace de registro --
 
+    /*  El QR de la sucursal y qué pide su registro (2026-12-13_registro-discreto.sql):
+        style full | discreet; ask_name y ask_phone 0 no / 1 opcional / 2
+        obligatorio; ask_birthday 0 / 1; card_type_id la tarjeta de esta
+        sucursal (NULL = la de bienvenida de la empresa). */
     protected function qSignupLink($branchId) {
-        return $this->qRow("SELECT id, branch_id, token, created_at FROM {$this->crm}loyalty_signup WHERE branch_id = ? LIMIT 1", [$branchId]);
+        return $this->qRow("
+            SELECT id, branch_id, token, created_at,
+                IFNULL(style, 'full') AS style,
+                IFNULL(ask_name, 2)   AS ask_name,
+                IFNULL(ask_phone, 2)  AS ask_phone,
+                IFNULL(ask_birthday, 1) AS ask_birthday,
+                card_type_id
+            FROM {$this->crm}loyalty_signup
+            WHERE branch_id = ?
+            LIMIT 1
+        ", [$branchId]);
+    }
+
+    // Qué pide el registro de la sucursal ($form: style, ask_name, ask_phone, ask_birthday, card_type_id; ya revisado por el ctrl).
+    protected function qSaveSignupForm($branchId, array $form) {
+        return $this->_CUD("
+            UPDATE {$this->crm}loyalty_signup
+            SET style = ?, ask_name = ?, ask_phone = ?, ask_birthday = ?, card_type_id = ?, updated_at = NOW()
+            WHERE branch_id = ?
+        ", [$form['style'], $form['ask_name'], $form['ask_phone'], $form['ask_birthday'], $form['card_type_id'] ?: null, $branchId]);
     }
 
     protected function qSignupTokenTaken($token) {
@@ -116,11 +139,18 @@ trait LoyaltyProgram {
     }
 
     /*  El enlace publico con su sucursal (activa), su empresa, la tienda en linea
-        (titulo y color) y el tipo de bienvenida. Null si el token no existe. */
+        (titulo y color), qué pide su registro y la tarjeta que da: la de la
+        sucursal (ls.card_type_id) o, sin ella, la de bienvenida de la empresa.
+        Null si el token no existe. Si el tipo tiene niveles, la tarjeta nueva
+        nace en el primero (fl): lo que da, su nombre (level) y su color salen de ahi. */
     protected function qSignupByToken($token) {
         return $this->qRow("
             SELECT
                 ls.branch_id,
+                IFNULL(ls.style, 'full')      AS style,
+                IFNULL(ls.ask_name, 2)        AS ask_name,
+                IFNULL(ls.ask_phone, 2)       AS ask_phone,
+                IFNULL(ls.ask_birthday, 1)    AS ask_birthday,
                 IFNULL(b.name, '')            AS branch,
                 IFNULL(b.logo, '')            AS branch_logo,
                 b.company_id,
@@ -129,19 +159,27 @@ trait LoyaltyProgram {
                 IFNULL(os.title, '')          AS title,
                 IFNULL(os.accent, '')         AS accent,
                 IFNULL(st.signup_enabled, 0)  AS signup_enabled,
-                st.signup_type_id,
+                IFNULL(ls.card_type_id, st.signup_type_id) AS signup_type_id,
                 IFNULL(t.name, '')            AS type,
-                IFNULL(t.color, '')           AS color,
-                IFNULL(t.discount_percent, 0) AS discount_percent,
-                IFNULL(t.points_percent, 0)   AS points_percent,
+                IFNULL(NULLIF(fl.color, ''), IFNULL(t.color, '')) AS color,
+                IF(fl.id IS NULL, IFNULL(t.discount_percent, 0), fl.discount_percent) AS discount_percent,
+                IF(fl.id IS NULL, IFNULL(t.points_percent, 0), fl.points_percent)     AS points_percent,
+                IFNULL(fl.name, '')           AS level,
+                IFNULL(fl.min_sales, 0)       AS level_min,
+                IFNULL(t.level_metric, 'sales') AS level_metric,
+                IFNULL(fl.gift_name, '')      AS gift_name,
                 {$this->stampColumns('t')},
+                {$this->lookColumns('t')},
                 IF(t.id IS NULL, 0, IFNULL(t.active, 1)) AS type_active
             FROM {$this->crm}loyalty_signup ls
             INNER JOIN {$this->bd}branches b       ON b.id = ls.branch_id AND IFNULL(b.is_active, 1) = 1
             INNER JOIN {$this->bd}companies co     ON co.id = b.company_id
             LEFT JOIN {$this->crm}loyalty_setting st ON st.company_id = b.company_id
-            LEFT JOIN {$this->crm}card_type t      ON t.id = st.signup_type_id
+            LEFT JOIN {$this->crm}card_type t      ON t.id = IFNULL(ls.card_type_id, st.signup_type_id)
                                                   AND t.branch_id IN (SELECT tb.id FROM {$this->bd}branches tb WHERE tb.company_id = b.company_id)
+            LEFT JOIN {$this->crm}card_level fl    ON fl.id = (SELECT l.id FROM {$this->crm}card_level l
+                                                               WHERE l.card_type_id = t.id AND l.active = 1
+                                                               ORDER BY l.min_sales, l.id LIMIT 1)
             LEFT JOIN {$this->pos}online_store os  ON os.branch_id = ls.branch_id
             WHERE ls.token = ?
             LIMIT 1
@@ -170,6 +208,33 @@ trait LoyaltyProgram {
             WHERE phone = ?
                 AND created_at >= ?
                 AND result IN ('nueva', 'reenviada')
+        ", [$phone, $since]) > 0;
+    }
+
+    // -- Mis beneficios (beneficios.php) --
+
+    /*  Consultas de una conexion desde $since (por número, encontradas o no;
+        por teléfono; y los envios por WhatsApp): el tope de la pagina, para
+        que nadie pruebe numeros ni teléfonos. */
+    protected function qLookupAttempts($ip, $since) {
+        return $this->qCount("
+            SELECT COUNT(*)
+            FROM {$this->crm}loyalty_signup_log
+            WHERE ip = ?
+                AND created_at >= ?
+                AND result IN ('consulta', 'consulta-no', 'consulta-wa', 'consulta-tel')
+        ", [$ip, $since]);
+    }
+
+    /*  Si a ese telefono ya se le mando su tarjeta (registro o Mis beneficios)
+        o ya se pidió por él desde $since: no otra vez. */
+    protected function qLookupPhoneRecent($phone, $since) {
+        return $this->qCount("
+            SELECT COUNT(*)
+            FROM {$this->crm}loyalty_signup_log
+            WHERE phone = ?
+                AND created_at >= ?
+                AND result IN ('nueva', 'reenviada', 'consulta-wa', 'consulta-tel')
         ", [$phone, $since]) > 0;
     }
 
@@ -209,6 +274,7 @@ trait LoyaltyProgram {
                 {$this->cardColumns()}
             FROM {$this->crm}card c
             INNER JOIN {$this->crm}card_type t ON t.id  = c.card_type_id AND IFNULL(t.active, 1) = 1
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             WHERE c.customer_id = ?
                 AND {$this->qSameCompany('c.branch_id')}

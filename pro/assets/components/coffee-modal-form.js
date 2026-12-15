@@ -28,7 +28,7 @@
         { opc:'display', id, lbl, value, icon },                 // caja solo lectura
         { opc:'money',   id, lbl, placeholder, min, step, ... }, // number con prefijo $
         { opc:'text'|'number', id, lbl, placeholder, prefix, required, ... },
-        { opc:'select', id, lbl, value, data:[{id,valor}], required },
+        { opc:'select', id, lbl, value, data:[{id,valor}], required, icon }, // icon a la izquierda, como el display
         { opc:'html',    html }                                  // bloque libre
       ],
       // Recibe los valores (sin los display) y el modal.
@@ -103,8 +103,11 @@
                     return `<option value="${it.id}" ${sel}>${it.valor}</option>`;
                 }).join('');
                 const chevron = `<span class="absolute inset-y-0 right-0 flex items-center pr-[10px] pointer-events-none ${labelCls}"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg></span>`;
+                // icon: el mismo ícono a la izquierda que lleva el display (p. ej. la sucursal de «Abrir turno»).
+                const iconHtml = f.icon ? `<span class="absolute inset-y-0 left-0 flex items-center pl-[12px] pointer-events-none ${labelCls}">${f.icon}</span>` : '';
+                const padLeft  = f.icon ? 'pl-[36px]' : 'pl-[12px]';
 
-                return `<div>${lbl}<div class="relative"><select id="${o.id}-${f.id}" data-field="${f.id}" class="w-full ${inputCls} border-[1px] rounded-lg pl-[12px] pr-[32px] py-[10px] text-sm focus:outline-none appearance-none cursor-pointer" ${f.required ? 'required' : ''}>${placeholderOpt}${optionsHtml}</select>${chevron}</div></div>`;
+                return `<div>${lbl}<div class="relative">${iconHtml}<select id="${o.id}-${f.id}" data-field="${f.id}" class="w-full ${inputCls} border-[1px] rounded-lg ${padLeft} pr-[32px] py-[10px] text-sm focus:outline-none appearance-none cursor-pointer" ${f.required ? 'required' : ''}>${placeholderOpt}${optionsHtml}</select>${chevron}</div></div>`;
             }
 
             const isMoney    = f.opc === 'money';

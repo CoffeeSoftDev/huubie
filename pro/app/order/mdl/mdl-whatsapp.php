@@ -48,6 +48,19 @@ trait WhatsAppNotices {
                     'restante' => 'Lo que resta', 'estatus' => 'Estado'
                 ]
             ],
+            // El 4.º aviso de alpha (wa_plantillas 'edicion'). Le llega a quien recibe «Pedido nuevo» (notify_order).
+            'edit' => [
+                'name' => 'Pedido editado',
+                'when' => 'Sale al guardar los cambios de un pedido que ya se avisó con «Pedido nuevo». Dice qué cambió y cómo quedó; si no cambió nada, no sale. Le llega a quien recibe «Pedido nuevo».',
+                'note' => 'La primera foto del pedido va arriba del mensaje.',
+                'vars' => [
+                    'folio' => 'Folio (P123)', 'sucursal' => 'Sucursal', 'edito' => 'Quién lo editó', 'cambios' => 'Qué cambió (uno por renglón)',
+                    'fecha_larga' => 'Día de entrega', 'hora' => 'Hora de entrega', 'entrega' => 'Recoge o a domicilio',
+                    'cliente' => 'Cliente', 'telefono' => 'Teléfono', 'productos' => 'Productos', 'descripcion' => 'Nota del pedido',
+                    'total' => 'Total', 'descuento' => 'Descuento', 'anticipo' => 'Pagado', 'forma_pago' => 'Forma de pago',
+                    'restante' => 'Lo que resta', 'estatus' => 'Estado'
+                ]
+            ],
             'turn' => [
                 'name' => 'Cierre de turno',
                 'when' => 'Sale al cerrar un turno (corte Z).',
@@ -84,7 +97,11 @@ trait WhatsAppNotices {
         todas sus variables vacias no sale (WhatsApp::fill). */
     protected function waDefaults() {
         return [
-            'order' => "🎂 *PEDIDO {folio}*\n📍 {sucursal}\n🖊️ Capturó: {capturo}\n\n📅 *{fecha_larga}*\n⏰ *{hora}*\n{entrega}\n👤 {cliente}\n📱 {telefono}\n\n{productos}\n\n📝 *Descripción:* {descripcion}\n\n💰 Total: {total}\n🏷️ Descuento: {descuento}\n💵 Anticipo: {anticipo} ({forma_pago})\n🧾 *Resta: {restante}*\n{estatus}",
+            // La de alpha (admin/ctrl-wa-config › defaultTemplates 'personalizado'): el descuento arriba del total, con «-».
+            'order' => "🎂 *PEDIDO {folio}*\n📍 {sucursal}\n🖊️ Capturó: {capturo}\n\n📅 *{fecha_larga}*\n⏰ *{hora}*\n{entrega}\n👤 {cliente}\n📱 {telefono}\n\n{productos}\n\n📝 *Descripción:* {descripcion}\n\n🏷️ Descuento: -{descuento}\n💰 Total: {total}\n💵 Anticipo: {anticipo} ({forma_pago})\n🧾 *Resta: {restante}*\n{estatus}",
+
+            // La de alpha (admin/ctrl-wa-config › defaultTemplates 'edicion').
+            'edit' => "✏️ *CAMBIO EN PEDIDO {folio}*\n📍 {sucursal}\n🖊️ Editó: {edito}\n\n*Qué cambió:*\n{cambios}\n\n*Así queda:*\n📅 *{fecha_larga}*\n⏰ *{hora}*\n{entrega}\n👤 {cliente}\n📱 {telefono}\n\n{productos}\n\n📝 *Descripción:* {descripcion}\n\n🏷️ Descuento: -{descuento}\n🧾 *Resta: {restante}*\n{estatus}",
 
             // La de alpha (admin/ctrl-wa-config › defaultTemplates 'turno'), renglón por renglón. {metodos}
             // pinta «💵 Efectivo: $X» como sus tres renglones fijos, más las formas que alpha no tenía (Mercado Pago).
@@ -99,14 +116,25 @@ trait WhatsAppNotices {
         $branch = $this->scope()['branch'];
         $today  = date('Y-m-d');
 
-        if ($type === 'order') {
-            return [
+        if ($type === 'order' || $type === 'edit') {
+            $order = [
                 'folio' => 'P1024', 'sucursal' => $branch, 'capturo' => 'Ana López',
                 'fecha_larga' => $this->waLongDate(date('Y-m-d', strtotime('+2 days'))), 'hora' => '4:00 PM',
                 'entrega' => '🏠 Recoge en sucursal', 'cliente' => 'María Pérez', 'telefono' => '9621234567',
                 'productos' => "🍰 *1 Pastel personalizado «Cumple Sofi»*\n- Porciones: 20\n- Pan: vainilla\n- Relleno: fresa\n> ✍️ *Feliz cumpleaños Sofi*\n\n🍰 *12 Cupcake de chocolate*",
                 'descripcion' => 'Decoración en tonos rosa.', 'total' => '$1,350.00', 'descuento' => '',
                 'anticipo' => '$500.00', 'forma_pago' => 'Efectivo', 'restante' => '$850.00', 'estatus' => '🟡 PENDIENTE'
+            ];
+
+            if ($type === 'order') return $order;
+
+            return $order + [
+                'edito'   => 'Luis Gómez',
+                'cambios' => $this->waChanges([
+                    'Hora: 3:00 PM » 4:00 PM',
+                    'Agregó Cupcake de chocolate ×12',
+                    'Total: $1,080.00 » $1,350.00'
+                ])
             ];
         }
 
@@ -254,53 +282,119 @@ trait WhatsAppNotices {
     // $resend = el «Enviar por WhatsApp» del detalle: sale otra vez con los datos de hoy.
     protected function notifyOrder($saleId, $resend = false) {
         try {
-            $order = $this->qGetOrder($saleId, $this->branchId());
-            if (!$order) return null;
+            $data = $this->waOrderData($saleId);
+            if (!$data) return null;
 
-            $lines  = $this->qOrderLines($saleId);
-            $custom = [];
+            $photos = $this->waOrderPhotos($data['lines'], $data['vars']['folio']);
 
-            foreach ($lines as $line) {
-                if ((int) $line['is_custom'] === 1 && (int) $line['product_id'] > 0) $custom[] = (int) $line['product_id'];
-            }
-
-            $modifiers = $this->groupBy($this->qProductModifiers(array_values(array_unique($custom))), 'product_id');
-            $payments  = $this->qPayments($saleId);
-
-            $total    = round((float) $order['total'], 2);
-            $paid     = round((float) $order['paid'], 2);
-            $discount = round((float) $order['discount_amount'], 2);
-            $place    = $this->waOneLine($order['location']);
-            $delivery = (int) $order['delivery_method'] === 1
-                ? '🛵 A domicilio' . ($place !== '' ? ': ' . $place : '')
-                : '🏠 Recoge en sucursal';
-
-            $vars = [
-                'folio'       => 'P' . (int) $order['id'],
-                'sucursal'    => $this->scope()['branch'],
-                'capturo'     => $this->waOneLine($order['created_by']),
-                'fecha_larga' => $this->waLongDate($order['delivery_date']),
-                'hora'        => $order['delivery_time'] ? hour12($order['delivery_time']) : '',
-                'entrega'     => $delivery,
-                'cliente'     => $this->waOneLine($order['customer']),
-                'telefono'    => $this->waOneLine($order['phone']),
-                'productos'   => $this->waProducts($lines, $modifiers),
-                'descripcion' => $this->waOneLine($order['note']),
-                'total'       => money($total),
-                'descuento'   => $discount > 0 ? money($discount) : '',
-                'anticipo'    => $paid > 0 ? money($paid) : '',
-                'forma_pago'  => $this->waPaidWith($payments),
-                'restante'    => money(max(0, $total - $paid)),
-                'estatus'     => $this->waStatusText((int) $order['sale_status_id'])
-            ];
-
-            $photos = $this->waOrderPhotos($lines, $vars['folio']);
-
-            return $this->waSend('order', $vars, 'Pedido P' . (int) $order['id'], !$resend, $photos);
+            return $this->waSend('order', $data['vars'], 'Pedido P' . (int) $saleId, !$resend, $photos);
         } catch (Throwable $e) {
             $this->writeToLog('[ WHATSAPP notifyOrder ] :: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /*  Pedido editado (alpha › 'edicion'): al guardar los cambios de un pedido
+        que ya avisó «Pedido nuevo» (wa_log sent o simulated con «Pedido P123»).
+        {cambios} = lo mismo que la bitácora de editOrder; el resto, cómo quedó.
+        La primera foto del pedido va arriba del mensaje. Sin aviso previo (una
+        cotización) o sin cambios, no sale. Nunca lanza. */
+    protected function notifyOrderEdit($saleId, array $changes) {
+        try {
+            if (!$changes) return null;
+            if ($this->qWaSentRef($this->companyId(), 'order', 'Pedido P' . (int) $saleId) < 1) return null;
+
+            $data = $this->waOrderData($saleId);
+            if (!$data) return null;
+
+            $vars = $data['vars'] + [
+                'edito'   => $this->waOneLine($this->qWaUserName($this->userId())),
+                'cambios' => $this->waChanges($changes)
+            ];
+
+            $photos = array_slice($this->waOrderPhotos($data['lines'], $vars['folio']), 0, 1);
+
+            return $this->waSend('edit', $vars, 'Pedido P' . (int) $saleId . ' · editado', false, $photos);
+        } catch (Throwable $e) {
+            $this->writeToLog('[ WHATSAPP notifyOrderEdit ] :: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /*  Lo que dice la bitácora de editOrder, como el {cambios} de alpha: «Campo:
+        antes » ahora» = «- Campo: ~antes~ → *ahora*»; lo agregado ➕ y lo quitado ➖. */
+    protected function waChanges(array $changes) {
+        $rows = [];
+
+        foreach ($changes as $change) {
+            $text = $this->waOneLine($change);
+
+            if ($text === '') continue;
+
+            if (preg_match('/^Agreg[oó] /u', $text)) {
+                $rows[] = '➕ ' . $text;
+            } elseif (preg_match('/^Quit[oó] /u', $text)) {
+                $rows[] = '➖ ' . $text;
+            } elseif (preg_match('/^(.+?): (.+) » (.+)$/u', $text, $m)) {
+                // El renglón de un producto dice el campo antes del valor: «Pastel: cantidad 1 » 2».
+                if (preg_match('/^(cantidad|precio) (.+)$/u', $m[2], $f)) {
+                    $rows[] = "- {$m[1]} · {$f[1]}: ~{$f[2]}~ → *{$m[3]}*";
+                } elseif ($m[2] === 'nombre') {
+                    $rows[] = "- {$m[1]}: ahora *{$m[3]}*";
+                } else {
+                    $rows[] = "- {$m[1]}: ~{$m[2]}~ → *{$m[3]}*";
+                }
+            } else {
+                $rows[] = '- ' . $text;
+            }
+        }
+
+        return implode("\n", $rows);
+    }
+
+    // Las variables del aviso del pedido (Pedido nuevo y Pedido editado) y sus renglones. null = no existe.
+    private function waOrderData($saleId) {
+        $order = $this->qGetOrder($saleId, $this->branchId());
+        if (!$order) return null;
+
+        $lines  = $this->qOrderLines($saleId);
+        $custom = [];
+
+        foreach ($lines as $line) {
+            if ((int) $line['is_custom'] === 1 && (int) $line['product_id'] > 0) $custom[] = (int) $line['product_id'];
+        }
+
+        $modifiers = $this->groupBy($this->qProductModifiers(array_values(array_unique($custom))), 'product_id');
+        $payments  = $this->qPayments($saleId);
+
+        $total    = round((float) $order['total'], 2);
+        $paid     = round((float) $order['paid'], 2);
+        $discount = round((float) $order['discount_amount'], 2);
+        $place    = $this->waOneLine($order['location']);
+        $delivery = (int) $order['delivery_method'] === 1
+            ? '🛵 A domicilio' . ($place !== '' ? ': ' . $place : '')
+            : '🏠 Recoge en sucursal';
+
+        $vars = [
+            'folio'       => 'P' . (int) $order['id'],
+            'sucursal'    => $this->scope()['branch'],
+            'capturo'     => $this->waOneLine($order['created_by']),
+            'fecha_larga' => $this->waLongDate($order['delivery_date']),
+            'hora'        => $order['delivery_time'] ? hour12($order['delivery_time']) : '',
+            'entrega'     => $delivery,
+            'cliente'     => $this->waOneLine($order['customer']),
+            'telefono'    => $this->waOneLine($order['phone']),
+            'productos'   => $this->waProducts($lines, $modifiers),
+            'descripcion' => $this->waOneLine($order['note']),
+            'total'       => money($total),
+            'descuento'   => $discount > 0 ? money($discount) : '',
+            'anticipo'    => $paid > 0 ? money($paid) : '',
+            'forma_pago'  => $this->waPaidWith($payments),
+            'restante'    => money(max(0, $total - $paid)),
+            'estatus'     => $this->waStatusText((int) $order['sale_status_id'])
+        ];
+
+        return ['vars' => $vars, 'lines' => $lines];
     }
 
     /*  Las fotos del aviso del pedido, como alpha (orderNoticePhotos +
@@ -705,7 +799,8 @@ trait WhatsAppNotices {
     }
 
     protected function qWaRecipients($companyId, $branchId, $type) {
-        $column = ['order' => 'notify_order', 'turn' => 'notify_turn', 'day' => 'notify_day'][$type] ?? '';
+        // «Pedido editado» le llega a quien recibe «Pedido nuevo» (no tiene casilla propia).
+        $column = ['order' => 'notify_order', 'edit' => 'notify_order', 'turn' => 'notify_turn', 'day' => 'notify_day'][$type] ?? '';
         if ($column === '') return [];
 
         return $this->qRows("

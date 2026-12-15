@@ -137,15 +137,16 @@ class PaymentMethods extends Templates {
     }
 
     // -- Formulario --
-    // Tres bloques: datos del método, cómo se ve en caja (icono y color) y cómo se comporta.
+    // Tres bloques: datos del método (con de quién es), cómo se ve en caja (icono y color) y cómo se comporta.
 
     jsonForm(row, options) {
         const data = {
             name: '', code: '', kind: '', icon: '', color: options.defaultColor,
-            commission: 0, sort: 0, is_cash: 0, is_visible: 1, earns_points: 0,
+            commission: 0, sort: 0, is_cash: 0, is_visible: 1, earns_points: 0, scope: 'company',
             ...row
         };
-        const third = 'w-full sm:w-1/3 cp-switch';
+        const third  = 'w-full sm:w-1/3 cp-switch';
+        const branch = options.branch || 'esta sucursal';
 
         return [
             this.formSection('pmSecDatos', 'Datos del método'),
@@ -154,6 +155,18 @@ class PaymentMethods extends Templates {
             { id: 'kind', lbl: 'Tipo', tipo: 'select', class: 'w-full sm:w-1/2', data: options.kinds, value: data.kind },
             { id: 'commission', lbl: 'Comisión (%)', tipo: 'number', min: 0, max: 100, step: '0.01', class: 'w-full sm:w-1/4', value: data.commission },
             { id: 'sort', lbl: 'Orden', tipo: 'number', min: 0, step: 1, class: 'w-full sm:w-1/4', value: data.sort },
+            {
+                id: 'scope',
+                lbl: 'Es de',
+                tipo: 'select',
+                empty: false,
+                class: 'w-full',
+                data: [
+                    { id: 'company', valor: 'Toda la empresa (todas las sucursales)' },
+                    { id: 'branch', valor: `Solo ${branch}` }
+                ],
+                value: data.scope
+            },
 
             this.formSection('pmSecApariencia', 'Cómo se ve en caja'),
             { id: 'pmPreview', tipo: 'html', class: 'w-full', html: this.previewHtml() },
@@ -291,7 +304,7 @@ class PaymentMethods extends Templates {
         this.csModal({
             id: 'modalPaymentMethod',
             title: 'Nuevo método de pago',
-            subtitle: 'Forma de cobro de esta sucursal',
+            subtitle: 'Para toda la empresa o solo para esta sucursal',
             lucideIcon: 'credit-card',
             json: this.jsonForm({}, options),
             onSave: (values, close) => this.save('addPaymentMethod', values, close)
@@ -312,8 +325,8 @@ class PaymentMethods extends Templates {
         this.csModal({
             id: 'modalPaymentMethod',
             title: 'Editar método de pago',
-            subtitle: response.data.branch_id === null && response.data.company_id !== null
-                ? 'Forma base: el cambio aplica a todas las sucursales'
+            subtitle: response.data.scope === 'company'
+                ? 'De toda la empresa: el cambio aplica a todas las sucursales'
                 : 'Cambia los datos de esta forma de cobro',
             lucideIcon: 'credit-card',
             json: this.jsonForm(response.data, options),
@@ -326,6 +339,7 @@ class PaymentMethods extends Templates {
     // Devuelve el primer problema del formulario, o '' si está bien.
     validate(values) {
         if (!String(values.name || '').trim()) return 'Escribe el nombre del método de pago.';
+        if (!['company', 'branch'].includes(values.scope)) return 'Elige si el método es de toda la empresa o solo de esta sucursal.';
 
         const commission = Number(values.commission || 0);
         if (!(commission >= 0 && commission <= 100)) return 'La comisión debe ser un número de 0 a 100.';

@@ -24,6 +24,10 @@ require_once __DIR__ . '/../mdl/mdl-producto-venta.php';
         abrir la ventana (cancelKey) y otra vez al cancelar (cancelSale).
         Cambiar el cliente: quien edita en pos-ventas (update), como
         «Editar pedido» en Pedidos. La Cajera solo ve, imprime y manda el ticket.
+        Eliminar (09/12/2026): solo una venta ya cancelada, solo el Dueño o
+        root (isOwner), con motivo y contraseña. Borrado lógico (active = 0),
+        como deleteOrder. Con pagos vivos (de turnos cerrados) no se elimina:
+        esos cortes cambiarían.
       - Un pedido aqui es solo para ver (getPedido): se trabaja en Pedidos.
       - Lo cancelado sale en la lista, pero no suma.
       - Lo que se debe = total + propina (la propina va aparte del total).
@@ -102,6 +106,9 @@ class ctrl extends core {
     // «Por cobrar» (F6): tramo de antigüedad => hasta cuantos dias desde la venta (null = sin tope).
     const AGE_BUCKETS = ['d7' => 7, 'd30' => 30, 'old' => null];
 
+    // Filtro «Estado» de la barra (09/12/2026): sale_status_id => lo que dice la opción.
+    const STATES = [self::PAID => 'Pagado', self::PENDING => 'Pendiente', self::CANCELLED => 'Cancelado'];
+
     // -- Arranque --
 
     public function init() {
@@ -136,6 +143,7 @@ class ctrl extends core {
             // Descargar: solo Dueño o Supervisor (lsExport lo vuelve a revisar).
             'can_export' => $this->canAll(),
             'methods'   => $methods,
+            'statuses'  => array_map(fn ($id, $name) => ['id' => $id, 'valor' => $name], array_keys(self::STATES), self::STATES),
             // «Todas las sucursales» en el selector de la barra (navbar.offerAll): las que el rol ve en Vendido.
             'all'       => $this->allOffer(self::HISTORY)
         ];
@@ -154,13 +162,14 @@ class ctrl extends core {
             $print   = Permission::can(self::HISTORY, 'print');
             $cancel  = $this->canCancel();
             $sell    = Permission::can(self::SALES, 'create');
+            $remove  = $this->isOwner();
             $due     = $filters['kind'] === 'due';
             $rows    = [];
 
             foreach ($items as $item) {
                 $rows[] = $item['kind'] === 'P'
                         ? $this->orderRow($item['data'], $print)
-                        : $this->saleRow($item['data'], $print, $cancel, $sell, $due);
+                        : $this->saleRow($item['data'], $print, $cancel, $sell, $due, $remove);
             }
 
             $turns = [];
@@ -198,16 +207,18 @@ class ctrl extends core {
         }, 'No se pudo preparar la descarga.');
     }
 
-    /*  Periodo, turno, metodo y tipo (Todo · Ventas · Pedidos) de la barra de filtros.
+    /*  Periodo, turno, metodo, tipo (Todo · Ventas · Pedidos) y estado de la barra de filtros.
         branches: la activa y, con all = 1 («Todas las sucursales»), las demas
-        donde el rol ve Vendido. Solo para ver: lo que se escribe sigue en la activa. */
+        donde el rol ve Vendido. Solo para ver: lo que se escribe sigue en la activa.
+        status_id: uno de STATES o 0 (todos). */
     private function listFilters() {
         $fi = $this->postDate('fi', date('Y-m-d'));
         $ff = $this->postDate('ff', date('Y-m-d'));
 
         if ($fi > $ff) list($fi, $ff) = [$ff, $fi];
 
-        $kind = (string) $this->post('kind');
+        $kind   = (string) $this->post('kind');
+        $status = $this->postId('status_id');
 
         return [
             'branches'  => $this->readBranches(self::HISTORY),
@@ -215,7 +226,8 @@ class ctrl extends core {
             'to'        => $this->dayRange($ff)[1],
             'turn_id'   => max(0, $this->postId('turn_id')),
             'method_id' => max(0, $this->postId('method_id')),
-            'kind'      => in_array($kind, self::KINDS, true) ? $kind : 'all'
+            'kind'      => in_array($kind, self::KINDS, true) ? $kind : 'all',
+            'status_id' => isset(self::STATES[$status]) ? $status : 0
         ];
     }
 
@@ -387,10 +399,11 @@ class ctrl extends core {
 
     /*  Una fila de la tabla. Las claves son los encabezados. $cancel: el rol
         tiene «Cancelar venta». $sell: el rol vende (abona y entrega apartados).
-        $due: «Por cobrar», donde la Antigüedad va bajo la Fecha. La venta de
-        otra sucursal («Todas las sucursales») solo se ve e imprime (se cambia
-        eligiendo su sucursal en la barra). */
-    private function saleRow($s, $print, $cancel, $sell = false, $due = false) {
+        $due: «Por cobrar», donde la Antigüedad va bajo la Fecha. $remove: es el
+        Dueño o root (Eliminar una cancelada; deleteSale dice si se puede). La
+        venta de otra sucursal («Todas las sucursales») solo se ve e imprime (se
+        cambia eligiendo su sucursal en la barra). */
+    private function saleRow($s, $print, $cancel, $sell = false, $due = false, $remove = false) {
         $id        = (int) $s['id'];
         $statusId  = (int) $s['sale_status_id'];
         $cancelled = $statusId === self::CANCELLED;
@@ -407,6 +420,7 @@ class ctrl extends core {
         if ($print)                                    $menu[] = ['icon' => 'icon-print', 'text' => 'Imprimir', 'onclick' => "orderDetail.print({$id})"];
         if ($own && $layaway && $sell && $balance <= 0.005) $menu[] = ['icon' => 'icon-ok', 'text' => 'Entregar', 'onclick' => "orderDetail.deliver({$id})"];
         if ($own && $cancel && !$cancelled)                 $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
+        if ($own && $remove && $cancelled)                  $menu[] = ['icon' => 'icon-trash', 'text' => 'Eliminar', 'onclick' => "orderDetail.deleteSale({$id})"];
 
         // Orden de columnas pedido por el usuario (08/12/2026): folio, sucursal, fecha, cliente, pago, total, deuda, atendió, tipo, estado.
         return [
@@ -814,10 +828,15 @@ class ctrl extends core {
             'delivery_state' => false
         ];
 
+        // Eliminar: la cancelada, el Dueño o root y sin pagos vivos (deleteSaleBlock).
+        $removeWhy            = $alive ? 'Solo se elimina una venta cancelada: primero cancélala.' : ($this->isOwner() ? $this->deleteSaleBlock($payments) : 'Solo el Dueño puede eliminar ventas.');
+        $can['delete']        = $removeWhy === '';
+        $can['delete_reason'] = $removeWhy;
+
         // De otra sucursal («Todas las sucursales»): solo ver e imprimir. Se cambia eligiendo su sucursal en la barra.
         if ($foreign) {
             $why = 'Es de ' . $sale['branch'] . ': para cambiarla, elige esa sucursal en la barra.';
-            $can = array_merge($can, ['pay' => false, 'delete_payment' => false, 'cancel' => false, 'cancel_reason' => $why, 'customer' => false, 'deliver' => false, 'deliver_reason' => '', 'pickup' => false]);
+            $can = array_merge($can, ['pay' => false, 'delete_payment' => false, 'cancel' => false, 'cancel_reason' => $why, 'customer' => false, 'deliver' => false, 'deliver_reason' => '', 'pickup' => false, 'delete' => false, 'delete_reason' => $why]);
         }
 
         return [
@@ -865,7 +884,6 @@ class ctrl extends core {
         $prize    = strpos($note, 'Premio ') === 0 ? trim(explode(' · ', $note)[0]) : '';
         $promo    = strpos($note, 'Promoción ') === 0 ? trim(mb_substr($note, 10, null, 'UTF-8')) : '';
         $reason   = (string) $s['discount_reason'] !== '' ? $s['discount_reason'] : ($prize !== '' ? $prize : ($promo !== '' ? $promo : ($cardType !== '' ? 'Tarjeta ' . $cardType : '')));
-        $saved    = $discount + array_sum(array_map(fn ($l) => (float) $l['discount_amount'], $lines));
 
         return [
             'folio'         => (string) ($s['folio'] ?: $s['id']),
@@ -887,7 +905,6 @@ class ctrl extends core {
             ], $lines),
             'subtotal'      => round((float) $s['subtotal'], 2),
             'discount'      => $discount > 0 ? ['amount' => $discount, 'reason' => $reason] : null,
-            'saved'         => round($saved, 2),
             'tip'           => $tip,
             'total'         => $total,
             'charged'       => round($total + $tip - $credit - ($balance ? (float) $balance['rest'] : 0), 2),
@@ -1600,14 +1617,81 @@ class ctrl extends core {
         if ($out > 0) $notes[] = 'Se quitan ' . $out . ($out === 1 ? ' sello' : ' sellos') . ' de la tarjeta.';
         if ($in > 0)  $notes[] = 'Regresan a la tarjeta los ' . $in . ' sellos del premio que se canjeó.';
 
-        return ['points' => $points, 'to' => $pointsTo, 'clawed' => $clawed, 'stamps' => (bool) $rows, 'notes' => $notes];
+        // Regalo de nivel canjeado en la venta: vuelve a quedar por canjear (sus productos regresan con el inventario de la venta).
+        $gift = $this->qSaleGift($id);
+
+        if ($gift) $notes[] = 'Regresa a la tarjeta el regalo «' . $gift['name'] . '»: se puede canjear otra vez.';
+
+        return ['points' => $points, 'to' => $pointsTo, 'clawed' => $clawed, 'stamps' => (bool) $rows, 'gift' => (bool) $gift, 'notes' => $notes];
     }
 
     // Escribe lo que decidio loyaltyUndo. Va despues de lo que regresa al monedero.
     private function loyaltyApply($id, array $undo) {
         if ($undo['points'])         $this->voidPoints((int) $undo['points']['id'], 'cancelSale points');
         if ($undo['stamps'])         $this->voidSaleStamps($id, 'cancelSale stamps');
+        if ($undo['gift'])           $this->must($this->qRestoreSaleGift($id), 'cancelSale regalo');
         if ($undo['clawed'] > 0.005) $this->moveWallet($undo['to'], -$undo['clawed'], 'cancelSale points');
+    }
+
+    // -- Eliminar --
+
+    /*  Una venta ya cancelada (09/12/2026): solo el Dueño o root, con motivo y
+        su contraseña. Borrado lógico (active = 0), como deleteOrder: sale de
+        las listas y la bitácora guarda quién y por qué. Al cancelarse ya se
+        devolvió el almacén y se anularon cargo, puntos y sellos: aquí no se
+        mueve nada más. */
+    public function deleteSale() {
+        if (!$this->isOwner()) return ['status' => 403, 'message' => 'Solo el Dueño puede eliminar ventas.', 'row' => []];
+
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        $id     = $this->postId();
+        $reason = trim((string) preg_replace('/\s+/u', ' ', $this->post('reason')));
+
+        if ($id <= 0)                                  return $this->fail(422, 'Falta la venta.');
+        if (mb_strlen($reason, 'UTF-8') < 5)           return $this->fail(422, 'Escribe el motivo de la eliminación (mínimo 5 caracteres).');
+        if ($this->tooLong($reason, self::MAX_REASON)) return $this->fail(422, 'El motivo admite hasta ' . self::MAX_REASON . ' caracteres.');
+
+        $fail = $this->needKey('eliminar ventas');
+        if ($fail) return $fail;
+
+        return $this->attempt(function () use ($id, $reason) {
+            return $this->transaction(function () use ($id, $reason) {
+                $sale = $this->qLockSale($id);
+
+                if (!$sale) return $this->fail(404, $this->missing($id));
+
+                if ((int) $sale['sale_status_id'] !== self::CANCELLED) {
+                    return $this->fail(409, "La venta V{$id} no está cancelada: primero cancélala.");
+                }
+
+                $block = $this->deleteSaleBlock($this->qPayments($id));
+                if ($block !== '') return $this->fail(409, $block);
+
+                $this->log($id, 'deletion', 'Venta eliminada', 'Motivo: ' . $reason);
+
+                $this->must($this->qUpdateOrder([
+                    'values' => ['active', 'updated_at = NOW()'],
+                    'where'  => ['id'],
+                    'data'   => [0, $id]
+                ]), 'deleteSale');
+
+                return $this->ok("Venta V{$id} eliminada.", ['id' => $id]);
+            });
+        }, 'No se pudo eliminar la venta.');
+    }
+
+    /*  '' = se puede eliminar. Tras cancelar, lo cobrado en turnos cerrados
+        (saldo a favor) o el anticipo retenido sigue vivo: su corte lo cuenta y
+        cambiaría si la venta desaparece. $payments = los pagos vivos (qPayments). */
+    private function deleteSaleBlock(array $payments) {
+        if (!$payments) return '';
+
+        $sum = round(array_sum(array_map(fn ($p) => (float) $p['amount'], $payments)), 2);
+        $n   = count($payments);
+
+        return ($n === 1 ? 'Tiene 1 pago que sigue' : "Tiene {$n} pagos que siguen") . ' en el corte (' . money($sum) . '): no se elimina para que el corte no cambie.';
     }
 
     // -- Cambiar el cliente --
@@ -2009,6 +2093,11 @@ class ctrl extends core {
             $data[] = $f['to'];
         }
 
+        if ($f['status_id'] > 0) {
+            $where .= ' AND s.sale_status_id = ?';
+            $data[] = $f['status_id'];
+        }
+
         if ($f['method_id'] > 0) {
             $where .= " AND EXISTS (SELECT 1 FROM {$this->pos}payment pf
                                      WHERE pf.sale_id = s.id
@@ -2107,10 +2196,17 @@ class ctrl extends core {
         $data   = [];
         $where  = $this->chargeWhere($f, $data);
         $having = '';
+        $status = '';
 
         if ($f['method_id'] > 0) {
             $having = 'HAVING SUM(p.payment_method_id = ?) > 0';
             $data[] = $f['method_id'];
+        }
+
+        // Va en el WHERE de afuera: sus valores, después de los del subquery.
+        if ($f['status_id'] > 0) {
+            $status = 'AND s.sale_status_id = ?';
+            $data[] = $f['status_id'];
         }
 
         return $this->qRows("
@@ -2161,6 +2257,7 @@ class ctrl extends core {
             LEFT JOIN {$this->bd}users ur        ON ur.id = ch.receiver_id
             LEFT JOIN {$this->bd}users u         ON u.id  = s.user_id
             WHERE IFNULL(s.active, 1) = 1
+                {$status}
             ORDER BY ch.charged_at DESC, s.id DESC
             LIMIT " . self::MAX_ROWS, $data);
     }

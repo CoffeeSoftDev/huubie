@@ -5,12 +5,12 @@ if (empty($_POST['opc'])) exit(0);
 require_once __DIR__ . '/core-catalogo.php';
 
 /*  Pestaña Motivos de salida del Catálogo de insumos (outflow_reason): por qué
-    sale la mercancía. «Es merma» la cuenta como pérdida; «Pide foto» no deja
-    guardar la salida sin evidencia. Los de «Sistema» (Venta, Consumo de
-    producción...) solo cambian nombre, descripción, ícono y color. */
+    sale la mercancía. «Es merma» la cuenta como pérdida. La foto de evidencia
+    es opcional en todos. Los de «Sistema» (Salida por venta, Surtido a
+    sucursal) solo cambian nombre, descripción, ícono y color. */
 class ctrl extends coreCatalogo {
 
-    // Columnas: Motivo, Código, Es merma, Pide foto, Estado.
+    // Columnas: Motivo, Código, Es merma, Estado.
     public function lsMotivos() {
         $fail = $this->needShow();
         if ($fail) return $fail;
@@ -24,8 +24,7 @@ class ctrl extends coreCatalogo {
                 'Motivo'    => $this->badge($r['name'], $r['color_hex'], null, $r['icon']),
                 'Código'    => $this->codeCell($r['code']),
                 'Es merma'  => $this->yesNo($r['is_loss']),
-                'Pide foto' => $this->yesNo($r['requires_evidence']),
-                'Estado'    => $system ? $this->systemCell() : $this->activeCell($r['active']),
+                'Estado'    =>$system ? $this->systemCell() : $this->activeCell($r['active']),
                 'a'         => $this->rowActions('motivosSalida', $id, $r['active'], !$system)
             ];
         }, $this->qCatalogRows('outflow_reason', $this->companyId(), $this->activeFilter()));
@@ -116,7 +115,7 @@ class ctrl extends coreCatalogo {
         ];
 
         if (!$row || (int) $row['is_system'] === 0) {
-            $in += ['is_loss' => $this->flag('is_loss'), 'requires_evidence' => $this->flag('requires_evidence')];
+            $in += ['is_loss' => $this->flag('is_loss')];
         }
 
         return $in;

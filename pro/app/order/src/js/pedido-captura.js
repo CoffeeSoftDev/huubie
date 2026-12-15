@@ -30,7 +30,6 @@ class OrderForm extends Templates {
         this.ticketFirst  = true;   // Pedidos y Ventas: primero la card del ticket y después el catálogo
         this.chipArrows   = true;   // Pedidos y Ventas: categorías del catálogo en carril con flechas
         this.cardPreview  = true;   // vista previa del pastel desde el nombre de la card (Pedidos y Ventas)
-        this.toastTimer   = null;   // aviso negro del cambio de sucursal (branchToast)
         this.dataReady    = false;  // Pedidos: «Datos del pedido» ya capturados (toList); abre la lista y el catálogo
         this.twoTabs      = false;  // Pedidos: el ticket va en pestañas Datos | Lista (ticket); Ventas no
         this.lockOld      = false;  // la cajera en un pendiente de corte cerrado: lo de días anteriores queda fijo (como alpha)
@@ -185,25 +184,9 @@ class OrderForm extends Templates {
         navbar.icons();
     }
 
-    /*  El aviso negro de Configuración (Rosy, page.css › .pg-toast): abajo al
-        centro, dice el cambio y se va solo. No tapa la captura ni pide clic.
-        Su copia en Pedidos es .ord-toast (order.css). */
+    // El aviso negro de Configuración (ordToast, pedido-detalle.js): dice el cambio y se va solo.
     branchToast(name) {
-        const box = $('#ordToast').length
-            ? $('#ordToast')
-            : $('<div>', { id: 'ordToast', class: 'ord-toast', role: 'status', 'aria-live': 'polite' }).appendTo('body');
-
-        box.html(`<i data-lucide="circle-check"></i><span>Cambiaste a <b>${esc(name)}</b></span>`);
-
-        if (window.lucide) lucide.createIcons({ root: box[0] });
-
-        // Reinicia la entrada aunque ya hubiera uno en pantalla.
-        box.removeClass('is-on');
-        void box[0].offsetWidth;
-        box.addClass('is-on');
-
-        clearTimeout(this.toastTimer);
-        this.toastTimer = setTimeout(() => box.removeClass('is-on'), 2600);
+        ordToast(`Cambiaste a <b>${esc(name)}</b>`);
     }
 
     draftValues() {
@@ -712,7 +695,7 @@ class OrderForm extends Templates {
         this.coffeeForm({
             parent: 'posOrderTkData',
             id:     'formOrderTicket',
-            class:  'grid grid-cols-12 gap-x-[10px]',
+            class:  'grid grid-cols-12 gap-x-[10px] gap-y-[12px]',
             json: [
                 ...(branches ? [{ opc: 'select', id: 'of_branch', lbl: 'Sucursal', class: 'col-12', data: branches.list, value: branches.current }] : []),
                 { opc: 'select', id: 'of_customer_id', lbl: 'Cliente', class: 'col-8', select2: true, selected: '— Elige o busca un cliente —', data: this.opts.customers || [], value: o ? o.customer_id : '' },
@@ -721,7 +704,7 @@ class OrderForm extends Templates {
                 { opc: 'input', id: 'of_delivery_time', lbl: 'Hora', type: 'time', class: 'col-6', value: o ? String(o.delivery_time || '').slice(0, 5) : '' },
                 { opc: 'select', id: 'of_delivery_method', lbl: 'Entrega', class: 'col-12', data: [{ id: '0', valor: 'Recoge en sucursal' }, { id: '1', valor: 'Envío a domicilio' }], value: o ? String(Number(o.delivery_method) === 1 ? 1 : 0) : '0' },
                 { opc: 'input', id: 'of_location', lbl: 'Dirección de envío', class: 'col-12', required: false, placeholder: 'Calle, número, colonia y referencias', value: o ? o.location || '' : '' },
-                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 2, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' },
+                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 5, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' },
                 { opc: 'button', id: 'btnOfNext', class: 'col-12', text: 'Continuar con la captura', color_btn: 'primary', onClick: () => this.toList() }
             ]
         });

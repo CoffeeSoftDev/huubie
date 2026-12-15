@@ -2,7 +2,8 @@
 // La pantalla de inventory/operacion/almacen/salidas aplicada al Catálogo de
 // pro: visor con filtros, tarjetas KPI, tabla y el detalle a la derecha. La
 // captura es salida-form.js (la de inventory). Consumo, degustación y mermas;
-// no se saca más de lo que hay y la merma pide foto.
+// arranca en Merma, la foto es opcional y se puede sacar más de lo que hay (el
+// almacén queda en negativo, como en inventory).
 // Comunes (can, invEsc, viewHeader, kpisRow...) en inventarios.js.
 
 let apiSalidas = 'ctrl/ctrl-salidas.php';
@@ -25,33 +26,13 @@ $(async () => {
 class InvSalidaForm extends SalidaForm {
 
     doRegistrar() {
-        const o      = this.opts;
-        const motivo = (o.data.motivos || []).find((m) => String(m.id) === String($(`#${o.id}_selMotivo`).val())) || {};
-
-        // Editando, la merma que ya tiene foto la conserva.
-        if (this.lote.length && Number(motivo.requires_evidence) && !this.photo && !(this.editing && this.editing.evidence)) {
-            this.notify(`«${motivo.valor}» pide una foto de evidencia: usa el botón Evidencia.`);
-            return;
-        }
-
         const frac = this.lote.find((p) => !Number(p.decimals) && Math.floor(Number(p.cantidad)) !== Number(p.cantidad));
         if (frac) {
             this.notify(`«${frac.nombre}» se cuenta en ${frac.unidad || 'piezas'}: sin decimales.`);
             return;
         }
 
-        const corto = this.lote.find((p, i) => Number(p.stock || 0) - this.usadoAntes(p.id, i) - Number(p.cantidad || 0) < -0.00001);
-        if (corto) {
-            this.notify(`No hay suficiente «${corto.nombre}» en el almacén.`);
-            return;
-        }
-
         super.doRegistrar();
-    }
-
-    openEdit(salida) {
-        super.openEdit(salida);
-        if (this.editing) this.editing.evidence = !!salida.evidence;
     }
 }
 
@@ -345,10 +326,19 @@ class Salidas extends Templates {
         };
     }
 
+    // Cada salida nueva arranca en Merma.
     openSalidaForm() {
         const form = this.salidaFormInstance();
-        form.setData({ branch_id: app.subId, fecha: moment().format('YYYY-MM-DD') });
+        form.setData({ motivo: this.motivoInicial(), branch_id: app.subId, fecha: moment().format('YYYY-MM-DD') });
         form.open();
+    }
+
+    // Merma (code MERMA); si la empresa la dio de baja, el primero de la lista.
+    motivoInicial() {
+        const motivos = (app.dataInit.motivos || []).filter((m) => m.capture);
+        const merma   = motivos.find((m) => m.code === 'MERMA') || motivos[0];
+
+        return merma ? merma.id : '';
     }
 
     salidaFormInstance() {
@@ -358,12 +348,9 @@ class Salidas extends Templates {
             parent: 'body',
             id:     'salidaFormModal',
             json:   app.dataInit.productos || [],
-            labels: {
-                subtitle: 'Lo que sale del almacén: consumo, degustación o merma',
-                fotoLbl:  'Foto de evidencia (la merma la pide)'
-            },
             data: {
                 motivos:    (app.dataInit.motivos || []).filter((m) => m.capture),
+                motivo:     this.motivoInicial(),
                 sucursales: app.dataInit.sucursales || [],
                 almacenes:  app.dataInit.almacenes || [],
                 fecha:      moment().format('YYYY-MM-DD'),
@@ -453,7 +440,7 @@ class Salidas extends Templates {
         <div class="toolbar"><button class="btn" onclick="window.print()">Imprimir</button><button class="btn gray" onclick="window.close()">Cerrar</button></div>
         <div class="sheet">
             <div class="doc-header"><div><div class="doc-title">Comprobante de Salida</div><div style="font-size:12px;color:#555;margin-top:3px">${esc(m.sucursal || '')}${m.almacen ? ' &middot; ' + esc(m.almacen) : ''}</div></div><div><div class="folio">${esc(m.folio || '-')}</div>${m.status ? `<span class="status">${esc(m.status)}</span>` : ''}</div></div>
-            <div class="info-grid"><div class="info-item"><span class="k">Tipo de salida</span><span class="v">${esc(m.motivo || '-')}</span></div><div class="info-item"><span class="k">Fecha</span><span class="v">${esc(fmtFecha(m.fecha))}</span></div><div class="info-item"><span class="k">Sucursal</span><span class="v">${esc(m.sucursal || '-')}</span></div><div class="info-item"><span class="k">Almacén</span><span class="v">${esc(m.almacen || '-')}</span></div><div class="info-item"><span class="k">Registrado por</span><span class="v">${esc(reg)}</span></div></div>
+            <div class="info-grid"><div class="info-item"><span class="k">Tipo de salida</span><span class="v">${esc(m.motivo || '-')}</span></div><div class="info-item"><span class="k">Fecha</span><span class="v">${esc(fmtFecha(m.fecha))}</span></div><div class="info-item"><span class="k">Sucursal</span><span class="v">${esc(m.sucursal || '-')}</span></div><div class="info-item"><span class="k">Origen</span><span class="v">${esc(m.almacen || '-')}</span></div><div class="info-item"><span class="k">Registrado por</span><span class="v">${esc(reg)}</span></div></div>
             <table><thead><tr><th>Producto</th><th class="c">Cant</th>${costs ? '<th class="r">Costo unit.</th><th class="r">Importe</th>' : ''}<th class="c">Unidad</th></tr></thead><tbody>${rowsHtml || `<tr><td colspan="${costs ? 5 : 3}" class="c">Sin productos</td></tr>`}</tbody></table>
             <div class="totals"><div class="totals-box"><div class="totals-row"><span>Tipos de producto</span><span>${items.length}</span></div><div class="totals-row${costs ? '' : ' grand'}"><span>Unidades</span><span>-${fmtUds(m.total_unidades)}</span></div>${costs ? `<div class="totals-row grand"><span>Valor de salidas</span><span>-${fmtMoney(m.total_costo)}</span></div>` : ''}</div></div>
             ${m.nota ? `<div style="margin-top:18px;border-left:3px solid #000;background:#f7f7f7;padding:10px 14px;font-size:12px;color:#222"><b style="display:block;margin-bottom:3px;text-transform:uppercase;font-size:10px;letter-spacing:.5px;color:#555">Nota</b>${esc(m.nota)}</div>` : ''}
@@ -507,7 +494,6 @@ class Salidas extends Templates {
             warehouse_id: h.warehouse_id,
             fecha:        h.operation_date,
             nota:         h.note || '',
-            evidence:     !!h.evidence_url,
             productos:    (r.detail || []).map((d) => {
                 const prod = catalog.find((p) => String(p.id) === String(d.product_id));
 
@@ -524,7 +510,6 @@ class Salidas extends Templates {
             warehouse_id:        payload.warehouseId,
             branch_id:           payload.sucursalId,
             date_outflow:        payload.fecha,
-            has_photo:           payload.photo ? 1 : 0,
             productos:           payload.items.map((it) => ({ product_id: it.id, quantity: it.qty }))
         };
 
@@ -664,7 +649,7 @@ class SalidasView extends Templates {
                 motivo:       'Tipo de salida',
                 fecha:        'Fecha',
                 sucursal:     'Sucursal',
-                almacen:      'Almacén',
+                almacen:      'Origen',
                 registrado:   'Registrado',
                 productos:    'Productos',
                 notaLbl:      'Nota',

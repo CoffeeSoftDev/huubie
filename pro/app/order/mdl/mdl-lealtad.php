@@ -34,12 +34,30 @@
         viven en card_stamp (sello +n, canje -meta); los de hoy = la suma viva.
       - card.token es el enlace de la tarjeta digital (tarjeta.php?t=<token>).
         NULL = sin enlace. Cambiarlo deja sin efecto el anterior. El enlace abre
-        solo si la tarjeta y su tipo estan activos. */
+        solo si la tarjeta y su tipo estan activos.
+      - Niveles VIP (12/12/2026): un tipo puede tener su propia escalera
+        (card_level; mdl-lealtad-niveles.php). La tarjeta no cambia de tipo:
+        card.card_level_id dice en que nivel va, y lo que da (descuento,
+        puntos o regalo) y su color salen del nivel. cardColumns() ya lo
+        resuelve: toda consulta que la use lleva cardLevelJoin().
+      - Regalo de nivel: un nivel con gift_name da un regalo (card_level_gift:
+        1 producto = cortesia, varios = kit) en lugar de descuento o puntos. La
+        tarjeta lo gana UNA vez, la primera vez que queda en ese nivel (al
+        subir, al darse de alta o al cambiarle el tipo): card_gift 'pending'
+        con lo que traia (card_gift_item). Se canjea en Vender: sus productos
+        entran a la venta con 100 % de descuento y salen del almacen; el regalo
+        queda 'redeemed' con su venta. Cancelar la venta lo regresa a 'pending'.
+      - Diseño (13/12/2026): el tipo dice cómo se ve su tarjeta (lookColumns:
+        sólido, degradado o imagen; horizontal o vertical; fondo y logo
+        subidos). Va en toda consulta que dibuja una tarjeta; loyaltyLook()
+        lo deja listo para la pantalla. */
 trait LoyaltyCards {
 
     // -- Tipos de tarjeta --
 
-    // Tipos de la empresa con cuantas tarjetas activas tiene cada uno. $active null = todos.
+    /*  Tipos de la empresa con cuantas tarjetas activas tiene cada uno (cards) y
+        cuantas tuvo alguna vez, activas o no (cards_ever: 0 = nunca se uso y se
+        puede borrar). $active null = todos. */
     protected function qCardTypes($branchId, $active = null) {
         $where = '';
         $data  = [$branchId];
@@ -56,20 +74,56 @@ trait LoyaltyCards {
                 IFNULL(t.discount_percent, 0)  AS discount_percent,
                 IFNULL(t.points_percent, 0)    AS points_percent,
                 {$this->stampColumns('t')},
+                {$this->lookColumns('t')},
                 IFNULL(t.color, '')            AS color,
                 IFNULL(t.active, 1)            AS active,
-                t.level_min_spend,
+                IFNULL(t.level_metric, 'sales') AS level_metric,
+                {$this->typeLevelsSql('t')}    AS levels,
                 (
                     SELECT COUNT(*)
                     FROM {$this->crm}card c
                     WHERE c.card_type_id = t.id
                         AND IFNULL(c.active, 1) = 1
-                ) AS cards
+                ) AS cards,
+                (
+                    SELECT COUNT(*)
+                    FROM {$this->crm}card c
+                    WHERE c.card_type_id = t.id
+                ) AS cards_ever
             FROM {$this->crm}card_type t
             WHERE {$this->qSameCompany('t.branch_id')}
                 {$where}
             ORDER BY t.name, t.id
         ", $data);
+    }
+
+    // Cuantas tarjetas tiene o tuvo el tipo, activas o no.
+    protected function qCardTypeCardsEver($id) {
+        $row = $this->qRow("SELECT COUNT(*) AS total FROM {$this->crm}card WHERE card_type_id = ?", [$id]);
+
+        return $row ? (int) $row['total'] : 0;
+    }
+
+    /*  Borra un tipo que nunca tuvo tarjetas, con sus niveles y los productos de
+        sus regalos. Lo llama deleteCardType, ya validado y en transaccion. Si
+        entre tanto le dieron una tarjeta, la llave foranea de card frena el
+        borrado y la transaccion se revierte. Devuelve true o el aviso del CRUD. */
+    protected function qDeleteCardType($id) {
+        $steps = [
+            "DELETE g FROM {$this->crm}card_level_gift g
+                INNER JOIN {$this->crm}card_level l ON l.id = g.card_level_id
+                WHERE l.card_type_id = ?",
+            "DELETE FROM {$this->crm}card_level WHERE card_type_id = ?",
+            "DELETE FROM {$this->crm}card_type WHERE id = ?"
+        ];
+
+        foreach ($steps as $sql) {
+            $done = $this->_CUD($sql, [$id]);
+
+            if ($done !== true) return $done;
+        }
+
+        return true;
     }
 
     // Un tipo de la empresa. Null si es de otra.
@@ -81,9 +135,11 @@ trait LoyaltyCards {
                 IFNULL(discount_percent, 0)  AS discount_percent,
                 IFNULL(points_percent, 0)    AS points_percent,
                 {$this->stampColumns('card_type')},
+                {$this->lookColumns('card_type')},
                 IFNULL(color, '')            AS color,
                 IFNULL(active, 1)            AS active,
-                level_min_spend
+                IFNULL(level_metric, 'sales') AS level_metric,
+                {$this->typeLevelsSql($this->crm . 'card_type')} AS levels
             FROM {$this->crm}card_type
             WHERE id = ?
                 AND {$this->qSameCompany('branch_id')}
@@ -112,6 +168,65 @@ trait LoyaltyCards {
         return $this->qUpdateIn('card_type', $array);
     }
 
+    // -- Tipos de tarjeta (los moldes de Lealtad › Tipos de tarjeta; 2026-12-13_lealtad-tipos.sql) --
+
+    /*  Los tipos de la empresa (card_template): con qué nace una tarjeta nueva
+        (kind discount | points | stamps | levels, el % con que arranca y su
+        color). No los usa ninguna tarjeta: borrarlos no toca nada más.
+        Los activos primero, en el orden en que se crearon. $active null = todos. */
+    protected function qCardTemplates($branchId, $active = null) {
+        $where = '';
+        $data  = [$branchId];
+
+        if ($active !== null) {
+            $where  = 'AND t.active = ?';
+            $data[] = $active;
+        }
+
+        return $this->qRows("
+            SELECT t.id, t.name, t.kind, IFNULL(t.percent, 0) AS percent, t.color, t.active
+            FROM {$this->crm}card_template t
+            WHERE {$this->qSameCompany('t.branch_id')}
+                {$where}
+            ORDER BY t.active DESC, t.id
+        ", $data);
+    }
+
+    // Un tipo de la empresa. Null si es de otra.
+    protected function qCardTemplate($id, $branchId) {
+        return $this->qRow("
+            SELECT id, name, kind, IFNULL(percent, 0) AS percent, color, active
+            FROM {$this->crm}card_template
+            WHERE id = ?
+                AND {$this->qSameCompany('branch_id')}
+            LIMIT 1
+        ", [$id, $branchId]);
+    }
+
+    // Otro tipo de la empresa con ese nombre, activo o no.
+    protected function qCardTemplateNameTaken($branchId, $name, $exceptId) {
+        return $this->qRow("
+            SELECT id, name
+            FROM {$this->crm}card_template
+            WHERE {$this->qSameCompany('branch_id')}
+                AND id <> ?
+                AND name = ?
+            LIMIT 1
+        ", [$branchId, $exceptId, $name]);
+    }
+
+    protected function qCreateCardTemplate($array) {
+        return $this->qInsertInto('card_template', $array);
+    }
+
+    protected function qUpdateCardTemplate($array) {
+        return $this->qUpdateIn('card_template', $array);
+    }
+
+    protected function qDeleteCardTemplate($id) {
+        return $this->_CUD("DELETE FROM {$this->crm}card_template WHERE id = ?", [$id]);
+    }
+
     // -- Tarjetas --
 
     /*  Los sellos del tipo (alias de la tabla card_type). stamp_goal > 0 = tipo de
@@ -126,7 +241,67 @@ trait LoyaltyCards {
                 IFNULL({$alias}.stamp_icon, '')    AS stamp_icon";
     }
 
-    // Columnas de una tarjeta con su tipo y su dueño. owner_id solo si el dueño sigue activo y es de la misma empresa.
+    /*  Cómo se ve el tipo (alias de card_type; 2026-12-13_tarjeta-diseno.sql):
+        design solid | gradient | image, orientation horizontal | vertical,
+        face full | formal (formal: solo la marca y el número), scan_code
+        qr | barcode | both (el código de la tarjeta digital;
+        2026-12-13_registro-discreto.sql) y los archivos de su fondo, su logo
+        y su encabezado (la franja de arriba de la página del cliente) en
+        pro/uploads/lealtad/ ('' = sin él). Lo vuelve datos para la pantalla
+        loyaltyLook(). */
+    protected function lookColumns($alias) {
+        return "IFNULL({$alias}.design, 'solid')            AS design,
+                IFNULL({$alias}.orientation, 'horizontal')  AS orientation,
+                IFNULL({$alias}.face, 'full')               AS face,
+                IFNULL({$alias}.scan_code, 'qr')            AS scan_code,
+                IFNULL({$alias}.bg_image, '')               AS bg_image,
+                IFNULL({$alias}.logo_image, '')             AS logo_image,
+                IFNULL({$alias}.header_image, '')           AS header_image";
+    }
+
+    /*  El diseño de una fila que trae lookColumns(), listo para dibujar:
+        design, orientation y las direcciones de bg, logo y header ('' = sin él).
+        Una «imagen» sin archivo se dibuja sólida. $levels: cuántas carpetas
+        hay del script que corre (SCRIPT_NAME) a pro/ (4 desde un ctrl,
+        3 desde lealtad/tarjeta.php o registro.php). */
+    protected function loyaltyLook($row, $levels = 4) {
+        $design = in_array($row['design'] ?? '', ['solid', 'gradient', 'image'], true) ? $row['design'] : 'solid';
+        $bg     = $this->loyaltyImageUrl($row['bg_image'] ?? '', $levels);
+
+        return [
+            'design'      => $design === 'image' && $bg === '' ? 'solid' : $design,
+            'orientation' => ($row['orientation'] ?? '') === 'vertical' ? 'vertical' : 'horizontal',
+            'face'        => ($row['face'] ?? '') === 'formal' ? 'formal' : 'full',
+            'code'        => in_array($row['scan_code'] ?? '', ['barcode', 'both'], true) ? $row['scan_code'] : 'qr',
+            'bg'          => $bg,
+            'logo'        => $this->loyaltyImageUrl($row['logo_image'] ?? '', $levels),
+            'header'      => $this->loyaltyImageUrl($row['header_image'] ?? '', $levels)
+        ];
+    }
+
+    // La dirección de un archivo de pro/uploads/lealtad/ («/huubie/pro/uploads/lealtad/t3-bg-….webp»). basename(): solo de esa carpeta.
+    protected function loyaltyImageUrl($name, $levels = 4) {
+        $name = basename(trim((string) $name));
+
+        if ($name === '') return '';
+
+        $base = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '', $levels)), '/');
+
+        return $base . '/uploads/lealtad/' . rawurlencode($name);
+    }
+
+    // Cuantos niveles activos tiene el tipo $ref (alias o tabla de card_type). 0 = no tiene escalera.
+    protected function typeLevelsSql($ref) {
+        return "(SELECT COUNT(*) FROM {$this->crm}card_level lv0 WHERE lv0.card_type_id = {$ref}.id AND lv0.active = 1)";
+    }
+
+    // El nivel de la tarjeta (alias lv) que lee cardColumns(): va en cada consulta que la use.
+    protected function cardLevelJoin() {
+        return "LEFT JOIN {$this->crm}card_level lv ON lv.id = c.card_level_id AND lv.card_type_id = c.card_type_id AND lv.active = 1";
+    }
+
+    /*  Columnas de una tarjeta con su tipo, su nivel y su dueño. owner_id solo si el dueño sigue activo y es de la misma empresa.
+        Con nivel (lv), lo que da sale del nivel: su descuento, sus puntos o su regalo. level: su nombre ('' = sin nivel). */
     protected function cardColumns() {
         return "
                 c.id,
@@ -136,9 +311,14 @@ trait LoyaltyCards {
                 c.card_type_id,
                 c.customer_id,
                 IFNULL(t.name, '')             AS type,
-                IFNULL(t.discount_percent, 0)  AS discount_percent,
-                IFNULL(t.points_percent, 0)    AS points_percent,
+                IF(lv.id IS NULL, NULL, c.card_level_id) AS card_level_id,
+                IFNULL(lv.name, '')            AS level,
+                IFNULL(lv.color, '')           AS level_color,
+                IF(lv.id IS NULL, IFNULL(t.discount_percent, 0), lv.discount_percent) AS discount_percent,
+                IF(lv.id IS NULL, IFNULL(t.points_percent, 0), lv.points_percent)     AS points_percent,
                 {$this->stampColumns('t')},
+                {$this->lookColumns('t')},
+                IFNULL(lv.gift_name, '')       AS gift_name,
                 IF(t.id IS NULL, 0, IFNULL(t.active, 1)) AS type_active,
                 IFNULL(cu.name, '')            AS customer,
                 IFNULL(cu.phone, '')           AS customer_phone,
@@ -170,7 +350,7 @@ trait LoyaltyCards {
         return $this->qRows("
             SELECT
                 {$this->cardColumns()},
-                IFNULL(t.color, '')            AS type_color,
+                IFNULL(NULLIF(lv.color, ''), IFNULL(t.color, '')) AS type_color,
                 IFNULL(cu.wallet, 0)           AS wallet,
                 (
                     SELECT IFNULL(SUM(cs.qty), 0)
@@ -193,6 +373,7 @@ trait LoyaltyCards {
                 ) AS last_sale
             FROM {$this->crm}card c
             LEFT JOIN {$this->crm}card_type t  ON t.id  = c.card_type_id
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             WHERE {$this->qSameCompany('c.branch_id')}
                 {$where}
@@ -207,6 +388,7 @@ trait LoyaltyCards {
                 {$this->cardColumns()}
             FROM {$this->crm}card c
             LEFT JOIN {$this->crm}card_type t  ON t.id  = c.card_type_id
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             WHERE c.id = ?
                 AND {$this->qSameCompany('c.branch_id')}
@@ -234,6 +416,7 @@ trait LoyaltyCards {
                 {$this->cardColumns()}
             FROM {$this->crm}card c
             INNER JOIN {$this->crm}card_type t ON t.id  = c.card_type_id AND IFNULL(t.active, 1) = 1
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             WHERE {$this->qSameCompany('c.branch_id')}
                 AND c.number = ?
@@ -243,14 +426,15 @@ trait LoyaltyCards {
         ", [$branchId, $number]);
     }
 
-    // La misma, por id: es la que valida addSale. El color es para la tarjeta chica de «Venta cobrada».
+    // La misma, por id: es la que valida addSale. El color (el de su nivel, si tiene) es para la tarjeta chica de «Venta cobrada».
     protected function qSaleCard($id, $branchId) {
         return $this->qRow("
             SELECT
                 {$this->cardColumns()},
-                IFNULL(t.color, '') AS color
+                IFNULL(NULLIF(lv.color, ''), IFNULL(t.color, '')) AS color
             FROM {$this->crm}card c
             INNER JOIN {$this->crm}card_type t ON t.id  = c.card_type_id AND IFNULL(t.active, 1) = 1
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             WHERE c.id = ?
                 AND {$this->qSameCompany('c.branch_id')}
@@ -267,18 +451,81 @@ trait LoyaltyCards {
         return $this->qUpdateIn('card', $array);
     }
 
+    // -- Lotes para imprenta (card_batch; 2026-12-13_registro-discreto.sql) --
+
+    /*  Los lotes de una tarjeta de la empresa, el más nuevo primero: cuántas
+        trae y cuántas ya se entregaron (activas o con cliente). */
+    protected function qCardBatches($typeId, $branchId) {
+        return $this->qRows("
+            SELECT
+                b.id,
+                b.qty,
+                b.created_at,
+                IFNULL(br.name, '') AS branch,
+                (SELECT COUNT(*) FROM {$this->crm}card c WHERE c.batch_id = b.id AND (IFNULL(c.active, 1) = 1 OR c.customer_id IS NOT NULL)) AS delivered
+            FROM {$this->crm}card_batch b
+            LEFT JOIN {$this->bd}branches br ON br.id = b.branch_id
+            WHERE b.card_type_id = ?
+                AND {$this->qSameCompany('b.branch_id')}
+            ORDER BY b.id DESC
+        ", [$typeId, $branchId]);
+    }
+
+    protected function qCardBatch($id, $branchId) {
+        return $this->qRow("
+            SELECT b.id, b.qty, b.card_type_id, b.created_at
+            FROM {$this->crm}card_batch b
+            WHERE b.id = ?
+                AND {$this->qSameCompany('b.branch_id')}
+            LIMIT 1
+        ", [$id, $branchId]);
+    }
+
+    protected function qCreateCardBatch($array) {
+        return $this->qInsertInto('card_batch', $array);
+    }
+
+    // Las tarjetas de un lote, en el orden en que se imprimen (por número).
+    protected function qBatchCards($batchId) {
+        return $this->qRows("
+            SELECT c.id, c.number, IFNULL(c.token, '') AS token, IFNULL(c.active, 1) AS active, c.customer_id
+            FROM {$this->crm}card c
+            WHERE c.batch_id = ?
+            ORDER BY c.number
+        ", [$batchId]);
+    }
+
+    /*  Una tarjeta de lote de la empresa por su número (la lee el lector al
+        entregarla), con su tipo. Null si no es de un lote. */
+    protected function qBatchCardByNumber($number, $branchId) {
+        return $this->qRow("
+            SELECT c.id, c.number, IFNULL(c.active, 1) AS active, c.customer_id, c.card_type_id, IFNULL(t.name, '') AS type, IFNULL(t.active, 1) AS type_active
+            FROM {$this->crm}card c
+            LEFT JOIN {$this->crm}card_type t ON t.id = c.card_type_id
+            WHERE c.number = ?
+                AND c.batch_id IS NOT NULL
+                AND {$this->qSameCompany('c.branch_id')}
+            LIMIT 1
+        ", [$number, $branchId]);
+    }
+
     /*  Lo que la pantalla de Vender necesita de una tarjeta. customer_id null = sin dueño (o su dueño ya no vende aqui).
-        Sellos: stamps = los de hoy (nunca menos de 0) y rewards = premios completos que puede canjear. */
+        Sellos: stamps = los de hoy (nunca menos de 0) y rewards = premios completos que puede canjear.
+        gift: el regalo de nivel por canjear (el mas viejo) con sus productos; null = ninguno.
+        type lleva el nivel («VIP · Oro»): Vender lo muestra tal cual. */
     protected function cardBrief($card) {
         $owner = $card['owner_id'] !== null ? (int) $card['owner_id'] : null;
         $goal  = (int) $card['stamp_goal'];
         $have  = $goal > 0 ? max($this->qCardStamps((int) $card['id']), 0) : 0;
+        $gift  = $this->qCardGiftPending((int) $card['id']);
+        $level = trim((string) ($card['level'] ?? ''));
 
         return [
             'id'               => (int) $card['id'],
             'number'           => (string) $card['number'],
             'holder'           => (string) $card['holder'],
-            'type'             => (string) $card['type'],
+            'type'             => $level !== '' ? $card['type'] . ' · ' . $level : (string) $card['type'],
+            'level'            => $level,
             'discount_percent' => round((float) $card['discount_percent'], 2),
             'points_percent'   => round((float) $card['points_percent'], 2),
             'stamp_goal'       => $goal,
@@ -287,9 +534,171 @@ trait LoyaltyCards {
             'reward_value'     => round((float) $card['reward_value'], 2),
             'stamps'           => $have,
             'rewards'          => $goal > 0 ? intdiv($have, $goal) : 0,
+            'gift'             => $gift ? $this->giftBrief($gift) : null,
             'customer_id'      => $owner,
             'customer'         => $owner ? (string) $card['customer'] : ''
         ];
+    }
+
+    // Un regalo por canjear como lo usa Vender: id, nombre, productos y el texto «1 Pastel chico · 2 Café».
+    protected function giftBrief(array $gift) {
+        return [
+            'id'    => (int) $gift['id'],
+            'name'  => (string) $gift['name'],
+            'items' => array_map(fn ($i) => ['product_id' => (int) $i['product_id'], 'name' => (string) $i['name'], 'qty' => (int) $i['qty']], $gift['items']),
+            'text'  => $this->giftItemsText($gift['items'])
+        ];
+    }
+
+    // -- Regalos de nivel (niveles VIP) --
+
+    // Los productos del regalo de unos niveles, con su nombre y precio de hoy. Sin ids = [].
+    protected function qLevelGiftItems(array $levelIds) {
+        if (!$levelIds) return [];
+
+        return $this->qRows("
+            SELECT
+                g.card_level_id,
+                g.product_id,
+                g.qty,
+                IFNULL(p.name, '')   AS name,
+                IFNULL(p.price, 0)   AS price
+            FROM {$this->crm}card_level_gift g
+            LEFT JOIN {$this->pos}product p ON p.id = g.product_id
+            WHERE g.card_level_id IN ({$this->qIn($levelIds)})
+            ORDER BY g.card_level_id, g.id
+        ", array_values(array_map('intval', $levelIds)));
+    }
+
+    // Cambia los productos del regalo de un nivel por $items ([{product_id, qty}]; [] = sin regalo). Dentro de transaction().
+    protected function qSaveLevelGift($levelId, array $items) {
+        $this->must($this->_CUD("DELETE FROM {$this->crm}card_level_gift WHERE card_level_id = ?", [$levelId]), 'productos del regalo');
+
+        foreach ($items as $item) {
+            $this->must($this->_CUD(
+                "INSERT INTO {$this->crm}card_level_gift (card_level_id, product_id, qty, created_at) VALUES (?, ?, ?, ?)",
+                [$levelId, (int) $item['product_id'], (int) $item['qty'], date('Y-m-d H:i:s')]
+            ), 'productos del regalo');
+        }
+    }
+
+    /*  Le da a la tarjeta el regalo de un nivel: solo si el nivel esta activo,
+        trae regalo con productos y la tarjeta no lo habia ganado antes (uno por
+        tarjeta y nivel, aunque baje y vuelva a subir). Guarda lo que traia el
+        regalo ese dia. Dentro de transaction(), con la tarjeta ya apartada.
+        Devuelve el id del regalo nuevo o 0. */
+    protected function loyaltyGrantGift($cardId, $levelId) {
+        $level = $this->qRow("SELECT id, IFNULL(gift_name, '') AS gift_name FROM {$this->crm}card_level WHERE id = ? AND active = 1 LIMIT 1", [$levelId]);
+
+        if (!$level || trim((string) $level['gift_name']) === '') return 0;
+
+        $items = array_values(array_filter($this->qLevelGiftItems([(int) $levelId]), fn ($i) => (int) $i['qty'] > 0));
+
+        if (!$items) return 0;
+
+        if ($this->qCount("SELECT COUNT(*) FROM {$this->crm}card_gift WHERE card_id = ? AND card_level_id = ?", [$cardId, $levelId]) > 0) return 0;
+
+        $this->must($this->_CUD(
+            "INSERT INTO {$this->crm}card_gift (card_id, card_level_id, name, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+            [$cardId, $levelId, trim((string) $level['gift_name']), date('Y-m-d H:i:s')]
+        ), 'regalo de nivel');
+
+        $giftId = $this->qLastInsertId();
+
+        if ($giftId <= 0) throw new RuntimeException('regalo de nivel: sin id');
+
+        foreach ($items as $item) {
+            $this->must($this->_CUD(
+                "INSERT INTO {$this->crm}card_gift_item (card_gift_id, product_id, name, qty) VALUES (?, ?, ?, ?)",
+                [$giftId, (int) $item['product_id'], trim((string) $item['name']) !== '' ? trim((string) $item['name']) : 'Producto', (int) $item['qty']]
+            ), 'regalo de nivel');
+        }
+
+        return $giftId;
+    }
+
+    // El regalo por canjear de una tarjeta (el mas viejo) con sus productos. null = no tiene.
+    protected function qCardGiftPending($cardId) {
+        $gift = $this->qRow("
+            SELECT id, card_level_id, name, created_at
+            FROM {$this->crm}card_gift
+            WHERE card_id = ? AND status = 'pending'
+            ORDER BY id
+            LIMIT 1
+        ", [$cardId]);
+
+        if (!$gift) return null;
+
+        $gift['items'] = $this->qGiftItems((int) $gift['id']);
+
+        return $gift;
+    }
+
+    // Lo que traia un regalo cuando se gano.
+    protected function qGiftItems($giftId) {
+        return $this->qRows("SELECT product_id, name, qty FROM {$this->crm}card_gift_item WHERE card_gift_id = ? ORDER BY id", [$giftId]);
+    }
+
+    // Dentro de transaction(): el regalo apartado hasta el commit. Dos cajas no canjean el mismo.
+    protected function qLockGift($giftId) {
+        return $this->qRow("SELECT id, card_id, status, name FROM {$this->crm}card_gift WHERE id = ? LIMIT 1 FOR UPDATE", [$giftId]);
+    }
+
+    protected function qRedeemGift($giftId, $saleId, $userId) {
+        return $this->_CUD("
+            UPDATE {$this->crm}card_gift
+            SET status = 'redeemed', sale_id = ?, redeemed_at = ?, redeemed_user_id = ?
+            WHERE id = ? AND status = 'pending'
+        ", [$saleId, date('Y-m-d H:i:s'), $userId ?: null, $giftId]);
+    }
+
+    // El regalo que se canjeo en una venta. null = ninguno.
+    protected function qSaleGift($saleId) {
+        return $this->qRow("SELECT id, name FROM {$this->crm}card_gift WHERE sale_id = ? AND status = 'redeemed' LIMIT 1", [$saleId]);
+    }
+
+    // Al cancelar la venta: su regalo vuelve a estar por canjear.
+    protected function qRestoreSaleGift($saleId) {
+        return $this->_CUD("
+            UPDATE {$this->crm}card_gift
+            SET status = 'pending', sale_id = NULL, redeemed_at = NULL, redeemed_user_id = NULL
+            WHERE sale_id = ? AND status = 'redeemed'
+        ", [$saleId]);
+    }
+
+    // Los regalos de una tarjeta, el mas nuevo primero, con sus productos: para la ficha y la tarjeta digital.
+    protected function qCardGifts($cardId) {
+        $rows = $this->qRows("
+            SELECT g.id, g.name, g.status, g.sale_id, g.redeemed_at, g.created_at, IFNULL(l.name, '') AS level
+            FROM {$this->crm}card_gift g
+            LEFT JOIN {$this->crm}card_level l ON l.id = g.card_level_id
+            WHERE g.card_id = ?
+            ORDER BY g.id DESC
+        ", [$cardId]);
+
+        foreach ($rows as $i => $row) $rows[$i]['items'] = $this->qGiftItems((int) $row['id']);
+
+        return $rows;
+    }
+
+    // Por tipo: cuantos regalos de sus niveles se han dado y cuantos se canjearon (la galeria de tipos).
+    protected function qTypeGiftCounts($branchId) {
+        return $this->qRows("
+            SELECT
+                l.card_type_id,
+                COUNT(*)                                AS given,
+                IFNULL(SUM(g.status = 'redeemed'), 0)   AS redeemed
+            FROM {$this->crm}card_gift g
+            INNER JOIN {$this->crm}card_level l ON l.id = g.card_level_id
+            INNER JOIN {$this->crm}card c       ON c.id = g.card_id
+            WHERE {$this->qSameCompany('c.branch_id')}
+            GROUP BY l.card_type_id
+        ", [$branchId]);
+    }
+
+    // «1 Pastel chico · 2 Café americano».
+    protected function giftItemsText(array $items) {
+        return implode(' · ', array_map(fn ($i) => (int) $i['qty'] . ' ' . trim((string) $i['name']), $items));
     }
 
     // -- Sellos --
@@ -628,7 +1037,7 @@ trait LoyaltyCards {
                 {$this->cardColumns()},
                 c.branch_id,
                 co.id                     AS company_id,
-                IFNULL(t.color, '')       AS color,
+                IFNULL(NULLIF(lv.color, ''), IFNULL(t.color, '')) AS color,
                 IFNULL(b.name, '')        AS branch,
                 IFNULL(b.logo, '')        AS branch_logo,
                 IFNULL(co.name, '')       AS company,
@@ -636,6 +1045,7 @@ trait LoyaltyCards {
                 IFNULL(os.title, '')      AS title
             FROM {$this->crm}card c
             INNER JOIN {$this->crm}card_type t ON t.id = c.card_type_id AND IFNULL(t.active, 1) = 1
+            {$this->cardLevelJoin()}
             LEFT JOIN {$this->pos}customer cu  ON cu.id = c.customer_id
             INNER JOIN {$this->bd}branches b   ON b.id = c.branch_id
             INNER JOIN {$this->bd}companies co ON co.id = b.company_id

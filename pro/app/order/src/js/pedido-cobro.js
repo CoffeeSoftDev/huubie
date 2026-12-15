@@ -52,6 +52,12 @@ class OrderPay extends Templates {
         this.draft        = null;
         this.asking       = false;
         this.saveKey      = 'F2';   // la tecla que cobra (bindKeys), junto al botón
+        this.banks        = [];     // ¿A dónde entra el dinero?: los bancos de «Nueva cuenta» (sin bancos, el bloque no sale)
+        this.canAccount   = false;  // «Nueva cuenta»: casilla «Dar de alta cuentas bancarias» (Dueño y Supervisor)
+        this.dest         = {};     // forma de pago (id) => cuenta bancaria (id) a donde entra
+        this.destKey      = '';     // lo que pinta «¿A dónde entra el dinero?»: no se repinta si no cambió
+        this.acctOpen     = false;  // «Nueva cuenta» abierta
+        this.acctBusy     = false;
     }
 
     // -- Entrada --
@@ -167,7 +173,7 @@ class OrderPay extends Templates {
 
         const soft = data && [403, 404, 409].includes(Number(data.status));
 
-        alert({
+        this.notice({
             icon:     soft ? 'info' : 'error',
             title:    title,
             text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar.',
@@ -206,6 +212,12 @@ class OrderPay extends Templates {
         this.pickOk       = data.pick_branch !== false;   // false = no está asignado a otra sucursal: cobra en la del pedido, sin elegir otra
         this.mcache       = null;
         this.draft        = (opts && opts.draft) || null;
+        this.banks        = data.banks || [];
+        this.canAccount   = !!data.can_add_account;
+        this.dest         = {};   // Cada cobro elige de nuevo a qué cuenta entra cada pago.
+        this.destKey      = '';
+        this.acctOpen     = false;
+        this.acctBusy     = false;
 
         // origin = la sucursal del pedido (branch_id; de otra sucursal en la vista «todas»). cobro = la que recibe el dinero.
         const session = this.branches.find((b) => b.session);
@@ -232,8 +244,8 @@ class OrderPay extends Templates {
             body:       '<div class="pa-win" id="paWin" role="dialog" aria-modal="true" aria-labelledby="paTitle"></div>'
         });
 
-        // is-touch: con el teclado de caja la ventana es más alta (pedido-cobro.css).
-        $('#modalOrderPay').addClass('pa-modal').toggleClass('is-touch', this.touch);
+        // is-touch: con el teclado de caja la ventana es más alta (pedido-cobro.css). has-dest: más alta por «¿A dónde entra el dinero?» (order.css).
+        $('#modalOrderPay').addClass('pa-modal').toggleClass('is-touch', this.touch).toggleClass('has-dest', this.destOn());
 
         this.isOpen = true;
 
@@ -252,12 +264,13 @@ class OrderPay extends Templates {
     readBranches(data) {
         if (Array.isArray(data.branches) && data.branches.length) {
             return data.branches.map((b) => ({
-                id:      Number(b.id),
-                name:    b.name || '',
-                session: !!b.session,
-                turn:    b.turn || null,
-                block:   b.block || null,
-                methods: b.methods || []
+                id:       Number(b.id),
+                name:     b.name || '',
+                session:  !!b.session,
+                turn:     b.turn || null,
+                block:    b.block || null,
+                methods:  b.methods || [],
+                accounts: b.accounts || []   // las cuentas bancarias que ve esa sucursal (¿A dónde entra el dinero?)
             }));
         }
 
@@ -319,8 +332,9 @@ class OrderPay extends Templates {
 
         if (c && c.cobro === this.cobro && c.branches === this.branches) return c.list;
 
+        // account: tarjeta y transferencia entran a una cuenta bancaria (kind del método, accountKinds del trait BankAccounts).
         const list = (this.cobroBranch().methods || []).map((r) => {
-            const m = { id: Number(r.id), name: r.name, code: r.code, cash: Number(r.is_cash) === 1 };
+            const m = { id: Number(r.id), name: r.name, code: r.code, cash: Number(r.is_cash) === 1, account: ['tarjeta', 'transferencia'].includes(String(r.kind || '')) };
 
             m.icon  = this.methodIcon(m);
             m.color = this.methodColor(m.icon);
@@ -485,7 +499,10 @@ class OrderPay extends Templates {
         const missing = cashPaid > 0 ? Math.max(0, ordRound(cashPaid - cashGiven)) : 0;
         const change  = cashPaid > 0 ? Math.max(0, ordRound(cashGiven - cashPaid)) : 0;
 
-        return { d, total, balance, rows, bad, badRec, cashTyped, cashPaid, cashGiven, payments, applied, over, missing, change };
+        // Tarjeta o transferencia con monto y sin la cuenta a donde entra: no se cobra. Si la forma no tiene cuentas, va sin cuenta.
+        const noDest = payments.map((p) => this.methodOf(p.method_id)).filter((m) => m && m.account && this.accountsFor(m).length && !this.destOf(m));
+
+        return { d, total, balance, rows, bad, badRec, cashTyped, cashPaid, cashGiven, payments, applied, over, missing, change, noDest };
     }
 
     discountCalc() {
@@ -536,6 +553,7 @@ class OrderPay extends Templates {
         if (c.applied <= 0 && !c.d.amount) return 'Escribe cuánto paga el cliente.';
         if (c.payments.length > 6)         return 'Un cobro admite hasta 6 métodos de pago.';
         if (c.missing > 0.005)             return `Faltan ${money(c.missing)} por recibir en efectivo.`;
+        if (c.noDest.length)               return `Elige a qué cuenta entra el pago con ${c.noDest.map((m) => m.name).join(' y ')}.`;
 
         return '';
     }
@@ -599,13 +617,15 @@ class OrderPay extends Templates {
             + '</div>';
     }
 
-    // Los recuadros de alpha: Total, Pagado y Restante (verde al saldar). Los llena paintSummary.
+    /*  Los tres recuadros de Ventas: Total, Cambio y Restante (verde al saldar).
+        Lo ya pagado va bajo el Total; sin cobro en curso (pagado, sin turno o
+        historial) el del medio dice Pagado. Los llenan paintSummary y paintChange. */
     summaryHtml() {
         const done = this.isSettled();
 
         return '<div class="pa-sum">'
             +   `<div class="pa-stat is-total"><span>${this.ico('wallet')}Total</span><b id="paSumTotal"></b><small id="paSumTotalNote"></small></div>`
-            +   `<div class="pa-stat is-paid"><span>${this.ico('circle-check')}Pagado</span><b id="paSumPaid"></b></div>`
+            +   `<div class="pa-stat is-change" id="paSumChangeBox"><span>${this.ico('hand-coins')}<span id="paSumMidLabel">Cambio</span></span><b id="paSumPaid"></b><small id="paSumChangeNote"></small></div>`
             +   `<div class="pa-stat is-due" id="paSumDueBox"><span>${this.ico(done ? 'circle-check' : 'clock')}${done ? 'Pagado completo' : 'Restante'}</span><b id="paSumDue"></b><small id="paSumDueNote"></small></div>`
             + '</div>';
     }
@@ -830,12 +850,7 @@ class OrderPay extends Templates {
             + '</div>';
     }
 
-    // Lo que va debajo de las formas de pago. Pedidos nada; Ventas: a dónde entra el dinero.
-    rowsAfterHtml() {
-        return '';
-    }
-
-    // La columna derecha: de dónde es, quién cobra, la observación y el descuento. Ventas la cambia.
+    // La columna derecha: de dónde es, quién cobra, la observación, el descuento y el tip de caja. Ventas la cambia.
     infoHtml(lock) {
         const off = lock ? ' disabled' : '';
         const cls = lock ? ' is-locked' : '';
@@ -847,7 +862,257 @@ class OrderPay extends Templates {
             +     '<textarea id="paNote" class="pa-input pa-textarea" rows="2" maxlength="200" placeholder="Ej. paga la mamá de la festejada" aria-label="Observación"></textarea>'
             +   '</div>'
             +   this.discArea()
-            + '</fieldset>';
+            + '</fieldset>'
+            + this.tipHtml();
+    }
+
+    // El tip de caja de Ventas: solo donde el cobro pregunta a dónde entra el dinero.
+    tipHtml() {
+        if (!this.destOn()) return '';
+
+        return '<div class="pa-tip">'
+            +   '<b>Tip de caja</b>'
+            +   '<p>El efectivo entra a <b>caja</b>; tarjetas y transferencias necesitan su <b>cuenta destino</b> para cuadrar el corte.</p>'
+            + '</div>';
+    }
+
+    // -- A dónde entra el dinero (maqueta D:\desktop\server\index.html, como Ventas) --
+
+    // El ctrl manda los bancos solo donde el cobro guarda la cuenta (Ventas y Pedidos): sin ellos, el bloque no sale.
+    destOn() {
+        return Array.isArray(this.banks) && this.banks.length > 0;
+    }
+
+    // Las cuentas que ve la sucursal que cobra (de toda la empresa o suyas).
+    accounts() {
+        return this.cobroBranch().accounts || [];
+    }
+
+    accountOf(id) {
+        return id ? this.accounts().find((a) => a.id === Number(id)) || null : null;
+    }
+
+    // Las cuentas de esa forma de pago (Catálogo › Cuentas bancarias): al cobrar, cada forma ofrece solo las suyas.
+    accountsFor(m) {
+        return m && this.destOn() ? this.accounts().filter((a) => (a.methods || []).includes(m.id)) : [];
+    }
+
+    // La cuenta elegida para la forma, si sigue siendo de esa forma.
+    destOf(m) {
+        const a = m ? this.accountOf(this.dest[m.id]) : null;
+
+        return a && (a.methods || []).includes(m.id) ? a : null;
+    }
+
+    // Las formas del cobro que entran a una cuenta (las de «Nueva cuenta»).
+    accountMethods() {
+        return this.payMethods().filter((m) => m.account);
+    }
+
+    bankOf(code) {
+        return (this.banks || []).find((b) => b.code === code) || { code: code, name: String(code || 'Banco'), color: '#64748B' };
+    }
+
+    // «Nueva cuenta» solo con la casilla «Dar de alta cuentas bancarias» (Dueño y Supervisor).
+    canAddAccount() {
+        return this.canAccount;
+    }
+
+    // La forma de la fila activa; «Recibe en efectivo» es del Efectivo.
+    destMethod() {
+        const id = this.active === 'received' ? this.homeId() : this.active;
+
+        return this.methodOf(id) || this.methodOf(this.homeId());
+    }
+
+    // Debajo de las formas de pago: a dónde entra lo de la fila activa y «Nueva cuenta». Sin nada que decir, no se ve.
+    rowsAfterHtml() {
+        if (!this.destOn()) return '';
+
+        const body = this.destBody();
+
+        return `<div class="pa-field pa-dest" id="paDest"${body ? '' : ' hidden'}>`
+            +   '<div class="pa-label">'
+            +     `<span>${this.ico('landmark')}¿A dónde entra el dinero?</span>`
+            +     (this.canAddAccount() ? `<button type="button" class="pa-dest-add" data-act="acct-new">${this.ico('plus')}Nueva cuenta</button>` : '')
+            +   '</div>'
+            +   `<div id="paDestBody">${body}</div>`
+            + '</div>';
+    }
+
+    /*  Efectivo: la caja del turno. Tarjeta o transferencia: las cuentas de ESA
+        forma (de la empresa o de la sucursal) para tocar una, y «Nueva cuenta».
+        Si la forma no tiene ninguna cuenta dada de alta, el bloque no se ve y
+        se cobra sin cuenta (09/12/2026; el servidor igual). El monedero no entra a ninguna. */
+    destBody() {
+        const m = this.destMethod();
+
+        this.destKey = this.destState(m);
+
+        if (!m) return '';
+
+        if (m.cash) {
+            return '<div class="pa-dest-card is-info">'
+                +   `<span class="pa-dest-logo" style="--b:#16A34A">${this.ico('banknote')}</span>`
+                +   `<span class="pa-dest-text"><b>Caja de ${esc(this.cobroBranch().name)}</b><small>El efectivo entra directo a la caja del turno</small></span>`
+                + '</div>';
+        }
+
+        if (!m.account) return `<p class="pa-hint">El pago con ${esc(m.name)} no entra a ninguna cuenta.</p>`;
+
+        const chosen = this.destOf(m);
+        const add    = this.canAddAccount();
+        const mine   = this.accountsFor(m);
+
+        if (!mine.length) return '';
+
+        const cards = mine.map((a) => {
+            const bank = this.bankOf(a.bank);
+            const on   = !!chosen && chosen.id === a.id;
+
+            return `<button type="button" class="pa-dest-card${on ? ' is-selected' : ''}" data-act="dest" data-id="${a.id}" role="radio" aria-checked="${on}">`
+                +   `<span class="pa-dest-logo" style="--b:${esc(bank.color)}">${esc(bank.name.slice(0, 2).toUpperCase())}</span>`
+                +   `<span class="pa-dest-text"><b>${esc(a.alias || bank.name)}</b><small>${esc(bank.name)} ···· ${esc(a.last4)}</small></span>`
+                +   `<span class="pa-dest-check">${this.ico('check')}</span>`
+                + '</button>';
+        }).join('');
+
+        return `<p class="pa-dest-lead">El pago con <b>${esc(m.name)}</b> entra a:</p>`
+            + `<div class="pa-dest-grid" role="radiogroup" aria-label="Cuenta destino para ${esc(m.name)}">`
+            +   cards
+            +   (add ? `<button type="button" class="pa-dest-card is-new" data-act="acct-new">${this.ico('plus')}Nueva cuenta</button>` : '')
+            + '</div>';
+    }
+
+    destState(m) {
+        return m ? `${m.id}|${this.dest[m.id] || ''}|${this.accountsFor(m).length}|${this.cobro}` : '';
+    }
+
+    // paintActive corre a cada tecla: solo se repinta si cambió la fila activa, la cuenta elegida, la lista o la sucursal.
+    paintDest(force = false) {
+        const box = document.getElementById('paDestBody');
+
+        if (!box || (!force && this.destState(this.destMethod()) === this.destKey)) return;
+
+        box.innerHTML = this.destBody();
+        $('#paDest').prop('hidden', box.innerHTML === '');
+        this.icons();
+    }
+
+    // Tocar una cuenta: ahí entra lo de la forma activa. El cursor vuelve a su importe.
+    pickDest(id) {
+        const m = this.destMethod();
+
+        if (!m || !m.account || !this.accountsFor(m).some((a) => a.id === Number(id))) return;
+
+        this.dest[m.id] = Number(id);
+        this.paintDest(true);
+        this.paintCalc();
+        this.focusField(String(m.id));
+    }
+
+    /*  «Nueva cuenta» encima del cobro, como la confirmación: banco, últimos 4
+        dígitos, alias, de quién es (toda la empresa o la sucursal que cobra) y
+        sus formas de pago; la forma activa ya va marcada. */
+    openAccount() {
+        if (!this.canAddAccount() || this.acctOpen || this.busy || this.confirmCalc || !document.getElementById('paPayForm')) return;
+
+        const banks  = (this.banks || []).map((b) => `<option value="${esc(b.code)}">${esc(b.name)}</option>`).join('');
+        const active = this.destMethod();
+        const checks = this.accountMethods().map((m) => {
+            const on = !!active && active.id === m.id;
+
+            return `<label class="pa-acct-method"><input type="checkbox" value="${m.id}"${on ? ' checked' : ''}><span>${esc(m.name)}</span></label>`;
+        }).join('');
+
+        this.acctOpen = true;
+
+        $('#paWin').append(
+            '<div class="pa-confirm" id="paAcct" role="dialog" aria-modal="true" aria-labelledby="paAcctTitle">'
+            + '<div class="pa-confirm-card pa-acct">'
+            +   `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico('landmark')}</div><h3 id="paAcctTitle">Nueva cuenta bancaria</h3><p>Para saber a dónde entra el dinero de tarjetas y transferencias</p></div>`
+            +   '<div class="pa-acct-fields">'
+            +     '<div class="pa-acct-pair">'
+            +       `<div class="pa-field">${this.label('Banco')}<select id="paAcctBank" class="pa-input" aria-label="Banco"><option value="">Selecciona un banco…</option>${banks}</select></div>`
+            +       `<div class="pa-field">${this.label('Últimos 4 dígitos')}<input id="paAcctDigits" class="pa-input pa-acct-digits" type="text" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off" aria-label="Últimos 4 dígitos de la cuenta"></div>`
+            +     '</div>'
+            +     `<div class="pa-field">${this.label('Nombre o alias de la cuenta', 'Opcional')}<input id="paAcctAlias" class="pa-input" type="text" maxlength="30" placeholder="Ej.: Terminal MP, Nómina…" autocomplete="off" aria-label="Nombre o alias de la cuenta"></div>`
+            +     `<div class="pa-field">${this.label('Es de')}<select id="paAcctScope" class="pa-input" aria-label="De quién es la cuenta"><option value="company">Toda la empresa (todas las sucursales)</option><option value="branch">Solo ${esc(this.cobroBranch().name)}</option></select></div>`
+            +     `<div class="pa-field">${this.label('Formas de pago que entran a esta cuenta')}<div class="pa-acct-methods" id="paAcctMethods">${checks}</div></div>`
+            +     '<p class="pa-del-msg" id="paAcctMsg" hidden></p>'
+            +   '</div>'
+            +   '<div class="pa-confirm-foot">'
+            +     '<button type="button" class="pa-btn" data-act="acct-no">Cancelar</button>'
+            +     '<button type="button" class="pa-btn is-primary" id="paAcctYes" data-act="acct-yes"><span data-label>Aceptar</span></button>'
+            +   '</div>'
+            + '</div>'
+            + '</div>'
+        );
+
+        this.icons();
+        $('#paAcctBank').trigger('focus');
+    }
+
+    closeAccount() {
+        if (this.acctBusy) return;
+
+        this.acctOpen = false;
+        $('#paAcct').remove();
+
+        this.focusField(this.active);
+    }
+
+    accountError(text, field = '') {
+        $('#paAcct .pa-input').removeClass('is-bad');
+        $('#paAcctMsg').text(text).prop('hidden', false);
+
+        if (field) $(field).addClass('is-bad').trigger('focus');
+    }
+
+    // Aceptar: la cuenta queda dada de alta en la sucursal que cobra y, si es de la forma activa y esta no tenía, entra ahí.
+    async saveAccount() {
+        if (!this.acctOpen || this.acctBusy) return;
+
+        const bank    = String($('#paAcctBank').val() || '');
+        const digits  = String($('#paAcctDigits').val() || '').trim();
+        const alias   = String($('#paAcctAlias').val() || '').trim().replace(/\s+/g, ' ');
+        const scope   = String($('#paAcctScope').val() || 'company');
+        const methods = $('#paAcctMethods input:checked').map((i, el) => Number(el.value)).get();
+
+        if (!bank)                   return this.accountError('Elige el banco de la cuenta.', '#paAcctBank');
+        if (!/^\d{4}$/.test(digits)) return this.accountError('Deben ser exactamente 4 dígitos.', '#paAcctDigits');
+        if (!methods.length)         return this.accountError('Marca al menos una forma de pago de la cuenta.');
+
+        const twin = this.accounts().find((a) => a.bank === bank && a.last4 === digits);
+
+        if (twin) return this.accountError(`Esa cuenta ya existe${twin.alias ? `: ${twin.alias}` : ''}.`, '#paAcctDigits');
+
+        this.acctBusy = true;
+        $('#paAcctYes').prop('disabled', true).find('[data-label]').text('Guardando…');
+
+        const data = await useFetch({ url: this._link, data: { opc: 'addBankAccount', bank: bank, last4: digits, alias: alias, scope: scope, methods: methods.join(','), pay_branch: this.cobro } });
+
+        this.acctBusy = false;
+
+        if (!data || data.status != 200 || !data.account) {
+            $('#paAcctYes').prop('disabled', false).find('[data-label]').text('Aceptar');
+            return this.accountError((data && data.message) || 'No se pudo guardar la cuenta. Revisa la conexión e intenta otra vez.');
+        }
+
+        // La lista es la de la sucursal que cobra (en Ventas, la misma de sale.opts).
+        const b = this.cobroBranch();
+
+        if (!Array.isArray(b.accounts)) b.accounts = [];
+
+        b.accounts.push(data.account);
+
+        const m = this.destMethod();
+
+        if (m && m.account && !this.destOf(m) && (data.account.methods || []).includes(m.id)) this.dest[m.id] = Number(data.account.id);
+
+        this.closeAccount();
+        this.paintDest(true);
+        this.paintCalc();
     }
 
     // Lo que dice el aviso si se pulsa el botón apagado.
@@ -1028,7 +1293,6 @@ class OrderPay extends Templates {
     confirmHtml(c) {
         const o     = this.o;
         const b     = this.cobroBranch();
-        const turn  = b.turn && b.turn.folio != null ? `Turno ${esc(b.turn.folio)}` : '';
         const after = Math.max(0, ordRound(c.balance - c.applied));
         const disc  = c.applied <= 0;
         const draft = !!this.draft;
@@ -1048,7 +1312,7 @@ class OrderPay extends Templates {
         else if (c.payments.length > 1) how = c.payments.map((p) => row(name(p.method_id), money(p.amount))).join('');
 
         const cross = this.isCross()
-            ? `<p class="pa-confirm-warn">${this.ico('triangle-alert')}<span>Cobro cruzado: ${this.theNoun()} es de <b>${esc(this.originBranch().name)}</b>, pero el cobro entra al ${turn || 'turno'} de <b>${esc(b.name)}</b>.</span></p>`
+            ? `<p class="pa-confirm-warn">${this.ico('triangle-alert')}<span>Cobro cruzado: ${this.theNoun()} es de <b>${esc(this.originBranch().name)}</b>, pero el cobro entra a <b>${esc(b.name)}</b>.</span></p>`
             : '';
 
         return '<div class="pa-confirm" id="paConfirm" role="alertdialog" aria-modal="true" aria-labelledby="paConfirmTitle">'
@@ -1060,7 +1324,7 @@ class OrderPay extends Templates {
             +       (c.change > 0.005 ? row('Recibe', `${money(c.cashGiven)} · cambio ${money(c.change)}`) : '')
             +       (c.d.amount > 0 && !disc ? row('Descuento', `−${money(c.d.amount)} · ${esc(c.d.reason.name)}`) : '')
             +       (c.note ? row('Observación', esc(c.note)) : '')
-            +       row('Sucursal que cobra', `${esc(b.name)}${turn ? ` · ${turn}` : ''}`, '', 'is-brand')
+            +       row('Sucursal que cobra', esc(b.name), '', 'is-brand')
             +       row('Saldo después', after <= 0.005 ? 'Queda pagado' : money(after))
             +     '</dl>'
             +     cross
@@ -1146,21 +1410,25 @@ class OrderPay extends Templates {
         return note + this.totalExtra(note !== '');
     }
 
-    // dueNote: el saldo de antes, tachado, mientras se escribe un cobro.
+    // dueNote: el saldo de antes, tachado, mientras se escribe un cobro. El del medio lo pinta paintChange (o paintStatic).
     paintSummary(v) {
         $('#paSumTotal').text(money(v.total));
         $('#paSumTotalNote').html(v.totalNote || '');
-        $('#paSumPaid').text(money(v.paid));
         $('#paSumDue').text(money(v.due));
         $('#paSumDueNote').html(v.dueNote || '');
         $('#paSumDueBox').toggleClass('is-done', v.total > 0.005 && v.due <= 0.005);
     }
 
-    // Pagado, sin turno o historial: el resumen sin cobro en curso.
+    // Pagado, sin turno o historial: el resumen sin cobro en curso; el del medio dice lo pagado.
     paintStatic() {
         const o = this.o;
 
-        this.paintSummary({ total: o.total, totalNote: this.totalNote(0), paid: o.paid, due: Math.max(0, ordRound(o.total - o.paid)) });
+        this.paintSummary({ total: o.total, totalNote: this.totalNote(0), due: Math.max(0, ordRound(o.total - o.paid)) });
+
+        $('#paSumMidLabel').text('Pagado');
+        $('#paSumPaid').text(money(o.paid));
+        $('#paSumChangeNote').text('');
+        $('#paSumChangeBox').toggleClass('is-on', o.paid > 0.005);
     }
 
     /*  Las filas no se vuelven a pintar al teclear (se perdería el foco); solo
@@ -1205,10 +1473,12 @@ class OrderPay extends Templates {
         // Restante baja con lo que se escribe; el saldo de antes queda tachado debajo.
         const after = Math.max(0, ordRound(c.balance - c.applied));
 
+        // Lo pagado antes va bajo el Total: el recuadro del medio es el cambio.
+        const paidNote = o.paid > 0.005 ? `Pagado ${money(o.paid)}` : '';
+
         this.paintSummary({
             total:     c.total,
-            totalNote: this.totalNote(c.d.amount),
-            paid:      o.paid,
+            totalNote: [this.totalNote(c.d.amount), paidNote].filter(Boolean).join(' · '),
             due:       after,
             dueNote:   c.applied > 0 ? `<s>${money(c.balance)}</s>` : ''
         });
@@ -1254,12 +1524,30 @@ class OrderPay extends Templates {
         else if (c.applied <= 0 && c.d.amount > 0)          st = ['is-info', 'Solo descuento', money(c.d.amount), `El total queda en ${money(c.total)}`];
         else if (c.applied <= 0)                            st = ['', 'Sin monto', '', 'Escribe cuánto paga el cliente'];
         else if (c.missing > 0.005)                         st = ['is-bad', 'Faltan', money(c.missing), 'El efectivo recibido no alcanza'];
+        else if (c.noDest.length)                           st = ['is-bad', 'Falta la cuenta', '', `Elige a dónde entra ${c.noDest.map((m) => m.name).join(' y ')}`];
         else if (c.change > 0.005)                          st = ['is-ok', 'Cambio', money(c.change), tail];
         else if (c.payments.length === 1 && c.cashPaid > 0) st = ['is-ok', 'Efectivo exacto', '', tail];
         else                                                st = ['is-ok', 'Cobra', money(c.applied), tail];
 
         res.className = `pa-res${st[0] ? ` ${st[0]}` : ''}`;
         res.innerHTML = `<span>${esc(st[1])}</span>${st[2] ? `<b>${st[2]}</b>` : ''}<small>· ${esc(st[3])}</small>`;
+
+        this.paintChange(c);
+    }
+
+    /*  El cambio, grande y en verde, como en Ventas: lo que dio el cliente en
+        efectivo menos lo que se aplica (saldo de $600, da $1,000: cambio $400,
+        «Recibe $1,000.00»). «Recibe en efectivo» sin escribir muestra eso mismo. */
+    paintChange(c) {
+        const on   = c.change > 0.005;
+        const recv = document.getElementById('paRecv');
+
+        $('#paSumMidLabel').text('Cambio');
+        $('#paSumPaid').text(money(on ? c.change : 0));
+        $('#paSumChangeNote').text(on ? `Recibe ${money(c.cashGiven)}` : '');
+        $('#paSumChangeBox').toggleClass('is-on', on);
+
+        if (recv && c.cashPaid > 0) recv.placeholder = c.cashGiven.toFixed(2);
     }
 
     paintDiscount(c) {
@@ -1288,6 +1576,8 @@ class OrderPay extends Templates {
         });
 
         $('#paDiscField').toggleClass('is-active', this.active === 'disc');
+
+        this.paintDest();
     }
 
     // -- Teclado --
@@ -1510,7 +1800,7 @@ class OrderPay extends Templates {
         this.confirmCalc = null;
         $('#paConfirm').remove();
 
-        alert({
+        this.notice({
             icon:     made && made.status && made.status < 500 ? 'warning' : 'error',
             title:    'No se guardó el pedido',
             text:     (made && made.message) || 'Revisa la conexión y vuelve a intentar. No se guarda dos veces.',
@@ -1551,7 +1841,7 @@ class OrderPay extends Templates {
 
         const done = how === 'save' ? 'actualizado' : `guardado como ${how === 'pending' ? 'pendiente' : 'cotización'}`;
 
-        alert({ icon: 'success', title: `${this.noun()} ${this.prefix()}${this.o.folio} ${done}`, timer: 1600 });
+        this.notice({ icon: 'success', title: `${this.noun()} ${this.prefix()}${this.o.folio} ${done}`, timer: 1600 });
     }
 
     // «Sí, registrar»: el candado (busy) y el token impiden un segundo cobro con doble clic o doble Enter.
@@ -1589,7 +1879,8 @@ class OrderPay extends Templates {
                 opc:        'payOrder',
                 id:         id,
                 token:      this.token,
-                payments:   c.payments.length ? JSON.stringify(c.payments) : '',
+                // Cada pago con la cuenta a donde entra (tarjeta y transferencia; el servidor la exige si la forma tiene cuentas).
+                payments:   c.payments.length ? JSON.stringify(c.payments.map((p) => ({ ...p, account_id: this.dest[p.method_id] || '' }))) : '',
                 discount:   discount,
                 note:       c.note || '',
                 pay_branch: this.cobro
@@ -1608,7 +1899,7 @@ class OrderPay extends Templates {
 
             if (home) return orderTurn.locked(data, reopen);
 
-            await alert({ icon: 'warning', title: data.title || 'Sin turno abierto', text: data.message || '', btn1: true, btn1Text: 'Entendido' });
+            await this.notice({ icon: 'warning', title: data.title || 'Sin turno abierto', text: data.message || '', btn1: true, btn1Text: 'Entendido' });
 
             return reopen();
         }
@@ -1619,7 +1910,7 @@ class OrderPay extends Templates {
             this.busy = false;
             this.afterChange();
 
-            await alert({
+            await this.notice({
                 icon:     'warning',
                 title:    edited ? `Cambios de P${id} guardados sin el pago` : `Pedido P${id} guardado sin anticipo`,
                 text:     `${(data && data.message) || 'No se confirmó el cobro.'} ${edited ? 'Revisa sus pagos y registra el pago si falta.' : 'Quedó como cotización: revisa sus pagos y registra el anticipo si falta.'}`,
@@ -1635,7 +1926,7 @@ class OrderPay extends Templates {
             this.confirmCalc = null;
             $('#paConfirm').remove();
 
-            alert({
+            this.notice({
                 icon:     data && data.status && data.status < 500 ? 'warning' : 'error',
                 title:    'No se registró el cobro',
                 text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar. No se cobra dos veces.',
@@ -1650,29 +1941,33 @@ class OrderPay extends Templates {
         this.busy = false;
         this.afterChange();
 
-        const print  = orders.can('print');
-        const change = Number(data.change) > 0.005
-            ? `<p class="text-[12px] font-semibold uppercase tracking-wide mb-0">Cambio</p><p class="text-[32px] font-bold text-emerald-600 leading-tight mb-2">${money(data.change)}</p>`
-            : '';
-        const owes   = Number(data.balance) > 0.005;
-        const left   = owes ? `Saldo pendiente: <b>${money(data.balance)}</b>` : `<b>${this.paidShort()}</b>`;
+        const owes = Number(data.balance) > 0.005;
 
         // «Cobrar y entregar» solo entrega si el cobro dejó el saldo en cero.
         const handOver = this.thenDeliver && !owes;
-        const pending  = this.thenDeliver && owes ? '<p class="text-[12.5px] mt-1 mb-0" style="color:rgb(var(--brand-600))">No se entrega todavía: falta cobrar el saldo.</p>' : '';
-        const saved    = created ? `<p class="text-[13px] mb-1">${edited ? 'Cambios de' : 'Pedido'} <b>P${id}</b> guardado${edited ? 's' : ''}.</p>` : '';
 
-        const answer = await alert({
-            icon:     'success',
-            title:    data.message,
-            html:     `${saved}${change}<p class="text-[14px] mb-0">${left}</p>${pending}`,
-            btn1:     print,
-            btn1Text: 'Imprimir ticket',
-            btn2:     true,
-            btn2Text: handOver ? 'Entregar pedido' : 'Listo'
-        });
+        if (this.toastOnPay()) {
+            await this.paidToast(data, owes, created, edited);
+        } else {
+            const print   = orders.can('print');
+            const change  = Number(data.change) > 0.005
+                ? `<p class="text-[12px] font-semibold uppercase tracking-wide mb-0">Cambio</p><p class="text-[32px] font-bold text-emerald-600 leading-tight mb-2">${money(data.change)}</p>`
+                : '';
+            const left    = owes ? `Saldo pendiente: <b>${money(data.balance)}</b>` : `<b>${this.paidShort()}</b>`;
+            const pending = this.thenDeliver && owes ? '<p class="text-[12.5px] mt-1 mb-0" style="color:rgb(var(--brand-600))">No se entrega todavía: falta cobrar el saldo.</p>' : '';
 
-        if (answer && answer.isConfirmed) await orderDetail.print(this.o.id);
+            const answer = await this.notice({
+                icon:     'success',
+                title:    data.message,
+                html:     `${change}<p class="text-[14px] mb-0">${left}</p>${pending}`,
+                btn1:     print,
+                btn1Text: 'Imprimir ticket',
+                btn2:     true,
+                btn2Text: handOver ? 'Entregar pedido' : 'Listo'
+            });
+
+            if (answer && answer.isConfirmed) await orderDetail.print(this.o.id);
+        }
 
         // La ventana de la entrega es la confirmación (sin contraseña).
         if (handOver) return orderDetail.deliver(this.o.id, { fromDetail: this.fromDetail });
@@ -1682,12 +1977,32 @@ class OrderPay extends Templates {
         this.back();
     }
 
+    // Pedidos avisa el cobro con el aviso negro (paidToast). Vendido (SalePayments) sigue con su ventana.
+    toastOnPay() {
+        return true;
+    }
+
+    /*  Pedidos, como Ventas: el ticket sale a imprimir sin preguntar y el cobro
+        se avisa con el aviso negro de Configuración (ordToast), que se va solo.
+        Con cambio se queda más tiempo: el cambio va en negritas. */
+    async paidToast(data, owes, created, edited) {
+        if (orders.can('print')) await orderDetail.print(this.o.id);
+
+        const change = Number(data.change) > 0.005;
+        const saved  = created ? `${edited ? 'Cambios guardados' : 'Pedido guardado'} · ` : '';
+        const left   = owes ? `Saldo <b>${money(data.balance)}</b>.` : `<b>${esc(this.paidShort())}</b>`;
+        const give   = change ? ` Cambio <b>${money(data.change)}</b>.` : '';
+        const wait   = this.thenDeliver && owes ? ' No se entrega todavía: falta el saldo.' : '';
+
+        ordToast(`${saved}${esc(data.message)} ${left}${give}${wait}`, change ? 6000 : 3500);
+    }
+
     /*  El cobro liquidó el pedido: pregunta si ya se entregó. «Sí» lo entrega
         sin otra ventana (esta pregunta es la confirmación); «Todavía no» lo deja
         pagado y por entregar. */
     async askDeliver() {
         const id     = this.o.id;
-        const answer = await alert({
+        const answer = await this.notice({
             icon:     'question',
             title:    '¿Marcar como entregado?',
             text:     `${this.noun()} ${this.prefix()}${this.o.folio || id} quedó liquidado. ¿Ya se le entregó al cliente?`,
@@ -1766,7 +2081,7 @@ class OrderPay extends Templates {
         }
 
         if (!data || data.status != 200) {
-            alert({
+            this.notice({
                 icon:     data && data.status == 409 ? 'warning' : 'error',
                 title:    'No se quitó el pago',
                 text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar.',
@@ -1781,7 +2096,7 @@ class OrderPay extends Templates {
         this.afterChange();
         this.open(id, fromDetail, { tab: 'history', deliver: deliver });
 
-        alert({ icon: 'success', title: data.message, timer: 1800 });
+        this.notice({ icon: 'success', title: data.message, timer: 1800 });
     }
 
     // -- Quitar un pago (desde el detalle) --
@@ -1992,6 +2307,16 @@ class OrderPay extends Templates {
             this.fresh  = true;
             this.paintActive();
         });
+
+        // «Nueva cuenta»: los dígitos solo números y, al escribir, se quita el aviso.
+        modal.on('input change', '#paAcct .pa-input', (e) => {
+            if (e.target.id === 'paAcctDigits') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+
+            e.target.classList.remove('is-bad');
+            $('#paAcctMsg').prop('hidden', true);
+        });
+
+        modal.on('change', '#paAcctMethods input', () => $('#paAcctMsg').prop('hidden', true));
     }
 
     act(name, el) {
@@ -2019,6 +2344,10 @@ class OrderPay extends Templates {
             case 'del-no':      this.closeDel(); break;
             case 'del-yes':     this.removePay(); break;
             case 'cobro-here':  this.pickBranch(this.sessionBranch().id); break;
+            case 'dest':        this.pickDest(Number(el.dataset.id)); break;
+            case 'acct-new':    this.openAccount(); break;
+            case 'acct-no':     this.closeAccount(); break;
+            case 'acct-yes':    this.saveAccount(); break;
 
             case 'mode':
                 this.discMode = value === 'amount' ? 'amount' : 'percent';
@@ -2087,7 +2416,7 @@ class OrderPay extends Templates {
                 return;
             }
 
-            // Las teclas de captura rápida de quien hereda (Ventas: SalePay.quickKey).
+            // Las teclas de captura rápida (quickKey): ↑ / ↓, Ctrl + Enter y las de «Nueva cuenta».
             if (this.quickKey(e)) return stop();
 
             if (e.key === 'F2') {
@@ -2105,9 +2434,77 @@ class OrderPay extends Templates {
         document.addEventListener('keydown', this.keyHandler, true);
     }
 
-    // Pedidos no suma teclas. true = la tecla ya se usó.
+    /*  Las teclas de Ventas (bindKeys pregunta aquí antes de Enter, F2 y F4;
+        con la confirmación o un aviso abiertos no llega). true = ya se usó.
+        ↑ / ↓ suben o bajan de fila: formas y «Recibe en efectivo».
+        Ctrl + Enter cobra sin la pregunta (quickCharge). En una lista las
+        flechas siguen siendo de ella. */
     quickKey(e) {
-        return false;
+        const t = e.target;
+
+        // «Nueva cuenta» abierta: Esc la cierra y Enter la guarda; F2 y F4 no llegan al cobro.
+        if (this.acctOpen) {
+            if (e.key === 'Escape') {
+                this.closeAccount();
+            } else if (e.key === 'Enter') {
+                if (!e.repeat) this.saveAccount();
+            } else if (e.key !== 'F2' && e.key !== 'F4') {
+                return false;
+            }
+
+            return true;
+        }
+
+        // Ctrl + Enter: cobro rápido, sin «¿Registrar pago?» (quickCharge).
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+            if (!e.repeat) this.quickCharge();
+            return true;
+        }
+
+        if (e.ctrlKey || e.metaKey || e.altKey || !document.getElementById('paPayForm') || this.lockState() !== '') return false;
+        if (t && t.matches && t.matches('select, textarea')) return false;
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
+        if (!t || !t.matches || !t.matches('#paPayForm input[data-field]')) return false;
+
+        this.stepField(e.key === 'ArrowDown' ? 1 : -1);
+        return true;
+    }
+
+    // La fila de arriba o de abajo, sin dar la vuelta.
+    stepField(dir) {
+        const list = this.visibleFields();
+
+        if (!list.length) return;
+
+        const at = list.indexOf(String(this.active));
+
+        this.focusField(list[Math.min(list.length - 1, Math.max(0, at + dir))]);
+    }
+
+    /*  Ctrl + Enter: cobra sin la confirmación. Sin montos escritos (ni forma de
+        saldo en Ventas), cobra todo en efectivo exacto (Efectivo cubre lo que
+        falta, como al tocar su nombre). Si algo falta o no cuadra, avisa como
+        «Cobrar». Un pedido nuevo o editado se guarda al cobrar (commit). */
+    quickCharge() {
+        if (this.delPay || this.busy || !document.getElementById('paPayForm')) return;
+
+        const lock = this.lockState();
+
+        if (lock) return this.warn(this.lockText(lock));
+
+        const home = Number(this.homeId());
+
+        if (!this.balanceMode && !this.calc().payments.length && home) this.takeRest(home);
+
+        const c   = this.calc();
+        const why = this.problem(c);
+
+        if (why) return this.warn(why);
+
+        c.note = String($('#paNote').val() || '').trim();
+
+        this.confirmCalc = c;
+        this.commit();
     }
 
     unbindKeys() {
@@ -2212,6 +2609,131 @@ class OrderPay extends Templates {
     }
 
     warn(text) {
-        alert({ icon: 'warning', title: 'Revisa el cobro', text: text, btn1: true, btn1Text: 'Entendido' });
+        this.notice({ icon: 'warning', title: 'Revisa el cobro', text: text, btn1: true, btn1Text: 'Entendido' });
+    }
+
+    // Los avisos de la ventana con el alertBox del framework, como en Ventas (SaleNotice).
+    notice(options) {
+        if (!this.paNotice) this.paNotice = new SaleNotice(this._link, 'root');
+
+        return this.paNotice.show(options);
+    }
+}
+
+// -- SaleNotice --
+
+/*  Los avisos de Ventas con el alertBox del framework, no con SweetAlert. Vive
+    aquí porque la ventana de pagos (OrderPay) los usa en Pedidos y en Ventas.
+    alert() es global (complementos.js) y también lo llaman las piezas que
+    Ventas hereda (cobro, turno, cierre del día, clientes): ventas.js lo
+    cambia solo en esa página; en Pedidos solo la ventana de pagos los usa (notice).
+    show() recibe las opciones de alert() y responde como SweetAlert
+    ({ isConfirmed, isDismissed }): quien espera la respuesta no cambia.
+    btn1 = el botón principal, btn2 = el de cancelar; con solo btn2, ese es el
+    único y cuenta como cancelar. btn3 (con btn2) = un tercero que responde
+    isDenied, como el deny de SweetAlert. Sin botones se cierra solo (timer).
+    Esc = cancelar (o el único botón); Enter = el botón con el foco. */
+let saleNoticeSeq = 0;   // los ids de los avisos, de todas las instancias: dos no repiten id
+
+class SaleNotice extends Templates {
+
+    constructor(link, div_modulo) {
+        super(link, div_modulo);
+        this.PROJECT_NAME = 'SaleNotice';
+        this.types        = { success: 'success', error: 'error', warning: 'warning', info: 'message', question: 'confirm' };
+    }
+
+    show(options) {
+        const o = options !== null && typeof options === 'object'
+            ? options
+            : { icon: 'info', title: String(options == null ? '' : options), btn1: true };
+
+        const ask    = o.icon === 'question';
+        const ok     = ask || !!o.btn1;
+        const cancel = ask || !!o.btn2;
+        const deny   = !!o.btn3 && cancel;
+        const html   = String(o.html || '');
+        const id     = `saleNotice${++saleNoticeSeq}`;
+
+        return new Promise((resolve) => {
+            let done   = false;
+            let denied = false;
+
+            const finish = (confirmed) => {
+                if (done) return;
+
+                done = true;
+                document.removeEventListener('keydown', onKey, true);
+                resolve({ isConfirmed: confirmed && !denied, isDenied: denied, isDismissed: !confirmed && !denied });
+            };
+
+            // Esc y Enter son del aviso: no llegan a la pantalla ni a la ventana de abajo.
+            const onKey = (e) => {
+                const box = $('#' + id);
+
+                if (!box.length) return finish(false);
+
+                const outside = !box[0].contains(e.target);
+
+                if (e.key !== 'Escape' && !(e.key === 'Enter' && outside)) return;
+
+                e.preventDefault();
+                e.stopPropagation();
+
+                const no = box.find('[data-ab-cancel]');
+
+                if (e.key === 'Escape') (no.length ? no : box.find('[data-ab-ok]')).trigger('click');
+                else box.find('[data-ab-ok]').trigger('click');
+            };
+
+            const opts = {
+                id:          id,
+                type:        this.types[o.icon || 'success'] || 'message',
+                title:       o.title || '',
+                detailHtml:  html ? '' : esc(o.text || ''),
+                dual:        ok && cancel,
+                okLabel:     ok ? (o.btn1Text || 'Continuar') : cancel ? (o.btn2Text || 'Cancelar') : 'Entendido',
+                cancelLabel: o.btn2Text || 'Cancelar',
+                timer:       ok || cancel ? 0 : (o.timer === undefined ? 1000 : Number(o.timer) || 0),
+                onOk:        () => finish(ok),
+                onCancel:    () => finish(false)
+            };
+
+            // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
+            if (html) opts.width = 'w-[380px]';
+            if (deny) opts.width = 'w-[420px]';
+
+            this.alertBox(opts);
+
+            const box = $('#' + id);
+
+            // El html va en su propio bloque: dentro del <p> del detalle, sus <p> y <div> se romperían.
+            if (html) box.find('.tf-alert-card > :first-child').append(`<div class="w-full mt-1.5 text-[13px] text-gray-600">${html}</div>`);
+
+            /*  btn3 (el deny de SweetAlert, p. ej. «Cerrar el día» al cerrar turno): un
+                tercer botón que responde isDenied. Cierra con el de cancelar del
+                alertBox, que ya sabe animar y quitar el aviso. Sin btn1 va después
+                del único botón y se lleva el foco. */
+            if (deny) {
+                const main   = box.find('[data-ab-ok]');
+                const closer = box.find('[data-ab-cancel]').length ? box.find('[data-ab-cancel]') : main;
+                const third  = $('<button>', { type: 'button', 'data-ab-deny': '', class: 'flex-1 min-w-[110px] whitespace-nowrap py-2.5 rounded-xl text-[12px] font-bold text-white transition-all sale-notice-deny', text: o.btn3Text || 'Continuar' })
+                    .on('click', () => {
+                        denied = true;
+                        closer.trigger('click');
+                    });
+
+                main.removeClass('w-full').addClass('flex-1 min-w-[110px] whitespace-nowrap');
+
+                if (ok) third.insertBefore(main);
+                else third.insertAfter(main);
+            }
+
+            if (window.lucide && box.length) lucide.createIcons({ root: box[0] });
+
+            document.addEventListener('keydown', onKey, true);
+
+            if (ok || cancel) setTimeout(() => box.find(ok || !deny ? '[data-ab-ok]' : '[data-ab-deny]').trigger('focus'), 60);
+        });
     }
 }

@@ -136,12 +136,22 @@ Templates.prototype.posCatalog = function (options) {
     };
 
     const opts  = Object.assign({}, defaults, options);
-    const state = { category: '', text: '' };
+    const state = { category: '', text: '', words: [] };
     const items = [];
     const mac   = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
     const plain = (text) => String(text == null ? '' : text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const icon  = (name) => $('<i>', { 'data-lucide': name, 'aria-hidden': 'true' });
+
+    // Palabras de relleno que no cuentan al buscar: «rol de canela» encuentra «Rol canela».
+    const filler = ['de', 'del', 'la', 'las', 'el', 'los', 'con', 'y', 'en', 'a', 'al'];
+
+    // Las palabras de la búsqueda sin relleno; si solo hay relleno, se busca tal cual.
+    const wordsOf = (text) => {
+        const words = text.split(/\s+/).filter((w) => w !== '' && !filler.includes(w));
+
+        return words.length ? words : (text === '' ? [] : [text]);
+    };
 
     posCatalogCSS();
 
@@ -158,8 +168,9 @@ Templates.prototype.posCatalog = function (options) {
     const emptyTitle = $('<p>', { class: 'pos-cat-empty-title' });
     const emptyText  = $('<p>', { class: 'pos-cat-empty-text' });
 
+    // Cada palabra escrita tiene que estar en el nombre, SKU o código, en cualquier orden.
     const matches = (item) => {
-        if (state.text !== '') return item.words.includes(state.text);
+        if (state.text !== '') return state.words.every((w) => item.words.includes(w));
 
         return state.category === '' || item.category === state.category;
     };
@@ -185,7 +196,8 @@ Templates.prototype.posCatalog = function (options) {
     };
 
     const setText = (value) => {
-        state.text = plain(value);
+        state.text  = plain(value);
+        state.words = wordsOf(state.text);
         refresh();
     };
 

@@ -703,7 +703,8 @@ body.dark-mode .ord-gate-text { color: var(--dk-muted, #9CA3AF); }
 /* -- Aviso negro (OrderForm.branchToast) --
    Copia del de Configuración (page.css › .pg-toast, de Rosy): abajo al centro,
    entra subiendo y se va solo. Pedidos no carga page.css. */
-.ord-toast { position: fixed; left: 50%; bottom: 28px; z-index: 300; display: flex; align-items: center; gap: 10px; max-width: min(92vw, 460px); padding: 12px 18px; border-radius: 14px; font-family: "Lexend", system-ui, sans-serif; font-size: 14px; font-weight: 500; line-height: 1.35; color: #FFFFFF; background: #1D1B31; box-shadow: 0 18px 40px -16px rgb(29 27 49 / .65); opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s ease, transform .2s ease; }
+/* z-index sobre los avisos (alertBox 10001): tras cobrar sale «¿Marcar como entregado?» y el aviso negro se sigue leyendo; no recibe clics. */
+.ord-toast { position: fixed; left: 50%; bottom: 28px; z-index: 10002; display: flex; align-items: center; gap: 10px; max-width: min(92vw, 460px); padding: 12px 18px; border-radius: 14px; font-family: "Lexend", system-ui, sans-serif; font-size: 14px; font-weight: 500; line-height: 1.35; color: #FFFFFF; background: #1D1B31; box-shadow: 0 18px 40px -16px rgb(29 27 49 / .65); opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .2s ease, transform .2s ease; }
 .ord-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 .ord-toast svg { width: 18px; height: 18px; flex-shrink: 0; color: #4ADE80; }
 .ord-toast b { font-weight: 700; }
@@ -3019,14 +3020,17 @@ body.dark-mode .ord-cutper-sep { background: var(--dk-line, #374151); }
     #fbCuts > div:has(input[name="cutPeriod"][value="range"]:checked) { grid-column: span 4 / span 4; }
 }
 
-/*  Vendido (historial.js › filterBar y periodBox) usa la misma caja y los
-    mismos anchos que Tickets/Cierre (01/12/2026), y en «Rango» crece igual. */
+/*  Vendido (historial.js › filterBar y periodBox) usa la misma caja que
+    Tickets/Cierre (01/12/2026), y en «Rango» crece igual. Desde 1280 px van
+    los cinco filtros en un renglón (09/12/2026, con Estado): en «Rango» el
+    Turno cede la columna que toma el periodo. */
 @media (min-width: 1024px) and (max-width: 1279px) {
     #fbSaleHistory > div:has(input[name="hisPeriod"][value="range"]:checked) { grid-column: span 5 / span 5; }
 }
 
 @media (min-width: 1280px) and (max-width: 1679px) {
     #fbSaleHistory > div:has(input[name="hisPeriod"][value="range"]:checked) { grid-column: span 4 / span 4; }
+    #fbSaleHistory:has(input[name="hisPeriod"][value="range"]:checked) > div:has(#his_turn) { grid-column: span 2 / span 2; }
 }
 
 /* -- Cortes: visor (como alpha/order-visor) --
@@ -4269,11 +4273,14 @@ body.sale-full #menu-sidebar { display: none !important; }
 
 /* -- Ventas · Aplicar descuento (ventas.js › discountWindow) --
    Base: «Aplicar Descuento» de la maqueta app/inventarios/templates/pos-main.html.
-   Tres tarjetas de tipo (Porcentaje y Monto a la venta, Producto a una partida)
+   Dos tarjetas de tipo (Porcentaje y Monto; a la venta o a la partida que la abrió)
    en el morado claro del tema (--accent-2-*, como la categoría activa de Ventas),
-   el % o MXN dentro del campo, la pista debajo y lo que falta en rojo.
+   el % o MXN dentro del campo, el tope del motivo, el resumen (importe, descuento
+   y «Queda en», con los colores del resumen del ticket) y lo que falta en rojo.
    button.X y no .X: el preflight de Tailwind CDN pisa el fondo de [type=button]. */
-#modalSaleDiscount .sd-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* Con «Quitar descuento» en la cabecera, el título no se parte; el producto del subtítulo sí puede bajar de renglón. */
+#modalSaleDiscount .cs-modal-title { white-space: nowrap; }
+#modalSaleDiscount .sd-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #modalSaleDiscount button.sd-type { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-50, 250 250 249)); color: rgb(var(--gray-800, 41 37 36)); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
 #modalSaleDiscount button.sd-type svg { width: 20px; height: 20px; margin-bottom: 2px; color: rgb(var(--accent-2-500, 139 92 246)); }
 #modalSaleDiscount button.sd-type b { font-size: 12.5px; font-weight: 600; }
@@ -4286,8 +4293,24 @@ body.sale-full #menu-sidebar { display: none !important; }
 #modalSaleDiscount .sd-value input { padding-right: 52px; font-size: 15px; font-weight: 700; }
 #modalSaleDiscount .sd-suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 700; color: rgb(var(--gray-500, 120 113 108)); pointer-events: none; }
 
-#modalSaleDiscount #sd_hint { margin-top: 4px; }
+#modalSaleDiscount #sd_hint:empty,
+#modalSaleDiscount #sd_summary:empty,
 #modalSaleDiscount #sd_alert:empty { display: none; }
+
+#modalSaleDiscount .sd-summary { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; background: rgb(var(--gray-50, 250 250 249)); font-variant-numeric: tabular-nums; }
+#modalSaleDiscount .sd-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: rgb(var(--gray-600, 87 83 78)); }
+#modalSaleDiscount .sd-sum-row span:last-child { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); white-space: nowrap; }
+#modalSaleDiscount .sd-sum-row small { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #FFFBEB; border: 1px solid #FDE68A; font-size: 10.5px; font-weight: 600; color: #B45309; }
+#modalSaleDiscount .sd-summary:not(.is-set) .sd-sum-row.is-cut span:last-child { color: rgb(var(--gray-400, 168 162 158)); }
+#modalSaleDiscount .sd-summary.is-set .sd-sum-row.is-cut span:last-child { color: #B45309; }
+#modalSaleDiscount .sd-sum-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed rgb(var(--gray-300, 214 211 209)); }
+#modalSaleDiscount .sd-sum-total span { font-size: 13px; font-weight: 600; color: rgb(var(--gray-700, 68 64 60)); }
+#modalSaleDiscount .sd-sum-total b { font-size: 22px; font-weight: 800; line-height: 1; letter-spacing: -.01em; color: rgb(var(--gray-900, 28 25 23)); }
+#modalSaleDiscount .sd-summary.is-set .sd-sum-total b { color: #047857; }
+#modalSaleDiscount .sd-summary.is-over { border-color: rgb(220 38 38 / .3); background: rgb(220 38 38 / .04); }
+#modalSaleDiscount .sd-summary.is-over .sd-sum-row.is-cut span:last-child,
+#modalSaleDiscount .sd-summary.is-over .sd-sum-total b { color: #DC2626; }
+#modalSaleDiscount .sd-summary.is-over .sd-sum-total b { font-size: 15px; }
 #modalSaleDiscount .sd-hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: rgb(var(--gray-500, 120 113 108)); }
 #modalSaleDiscount .sd-hint b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
 #modalSaleDiscount .sd-alert { margin: 0; padding: 8px 12px; border: 1px solid rgb(220 38 38 / .3); border-radius: 10px; background: rgb(220 38 38 / .06); font-size: 12px; line-height: 1.4; color: #B91C1C; }
@@ -4301,6 +4324,19 @@ body.dark-mode #modalSaleDiscount button.sd-type:hover:not(:disabled) { border-c
 body.dark-mode #modalSaleDiscount button.sd-type.is-active { border-color: rgb(var(--accent-2-300, 196 181 253)); background: rgb(var(--accent-2-400, 167 139 250) / .14); box-shadow: inset 0 0 0 1px rgb(var(--accent-2-300, 196 181 253)); }
 body.dark-mode #modalSaleDiscount .sd-hint b { color: var(--dk-text, #F3F4F6); }
 body.dark-mode #modalSaleDiscount .sd-alert { border-color: rgb(234 2 52 / .3); background: rgb(234 2 52 / .08); color: #FCA5A5; }
+body.dark-mode #modalSaleDiscount .sd-summary { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); }
+body.dark-mode #modalSaleDiscount .sd-sum-row,
+body.dark-mode #modalSaleDiscount .sd-sum-total span,
+body.dark-mode #modalSaleDiscount .sd-summary:not(.is-set) .sd-sum-row.is-cut span:last-child { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode #modalSaleDiscount .sd-sum-row span:last-child { color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode #modalSaleDiscount .sd-sum-row small { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); color: #FCD34D; }
+body.dark-mode #modalSaleDiscount .sd-summary.is-set .sd-sum-row.is-cut span:last-child { color: #FCD34D; }
+body.dark-mode #modalSaleDiscount .sd-sum-total { border-color: var(--dk-line, #374151); }
+body.dark-mode #modalSaleDiscount .sd-sum-total b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode #modalSaleDiscount .sd-summary.is-set .sd-sum-total b { color: #6EE7B7; }
+body.dark-mode #modalSaleDiscount .sd-summary.is-over { border-color: rgb(234 2 52 / .3); background: rgb(234 2 52 / .08); }
+body.dark-mode #modalSaleDiscount .sd-summary.is-over .sd-sum-row.is-cut span:last-child,
+body.dark-mode #modalSaleDiscount .sd-summary.is-over .sd-sum-total b { color: #FCA5A5; }
 
 /* -- Ventas · promociones (ventas.js › refreshPromo, paintPromoPill, showPromos) --
    Chip ámbar con la etiqueta («2x1») en el renglón; el aviso «Promoción aplicada»
@@ -4593,6 +4629,7 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
 @media (min-width: 640px) {
     #modalLoyCard .loy-split,
     #modalLoyType .loy-split,
+    #modalLoyTemplate .loy-split,
     #modalLoyShare .loy-split {
         position: relative;
         min-height: 270px;
@@ -4613,28 +4650,48 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
         tamaño» abajo). content-box: los 340 px son del dibujo, sin contar el
         px-2 que le pone csModal; los campos empiezan después (16 + 340 + 16). */
     #modalLoyCard .loy-split,
-    #modalLoyType .loy-split { padding-left: 372px; }
+    #modalLoyType .loy-split,
+    #modalLoyTemplate .loy-split { padding-left: 372px; }
 
     #modalLoyCard .loy-split > .loy-preview,
-    #modalLoyType .loy-split > .loy-preview { box-sizing: content-box; width: 340px; }
+    #modalLoyType .loy-split > .loy-preview,
+    #modalLoyTemplate .loy-split > .loy-preview { box-sizing: content-box; width: 340px; }
 }
 
 /*  Un solo tamaño para todas las tarjetas de lealtad: en Lealtad › Tarjetas
-    «Nuevo tipo» (pasos 1 y 2), «Nueva tarjeta» / «Editar tarjeta» y la ficha
-    (que también abre Programa); en Vender, la de «Venta cobrada».
+    el asistente de «Nuevo tipo» / «Editar tipo», «Nueva tarjeta» / «Editar
+    tarjeta» y la ficha (que también abre Programa); en Vender, la de «Venta cobrada».
     340 px de ancho y apaisada como una de plástico (85.6 × 54 mm = 1.586), con
     cualquier beneficio: la de sellos, con sus dos renglones, tampoco sale
     cuadrada. Si lo de adentro no cabe (un nombre de dos renglones), crece.
     La galería de «Tipos de tarjeta» es la excepción: va más chica (240 px, ver
     «galería de tipos» abajo). */
-.loy-struct-preview .loy-card,
+.loy-wz-preview .loy-card,
 #modalLoyCard .loy-preview .loy-card,
 #modalLoyType .loy-preview .loy-card,
+#modalLoyTemplate .loy-preview .loy-card,
 .loy-detail-face .loy-card,
 .loy-sale .loy-card {
     width: 340px;
     max-width: 100%;
     aspect-ratio: 1.586;
+}
+
+/* La vertical: la misma, parada (214 × 340), centrada en su lugar. */
+.loy-wz-preview .loy-card.is-vertical,
+#modalLoyCard .loy-preview .loy-card.is-vertical,
+#modalLoyType .loy-preview .loy-card.is-vertical,
+.loy-detail-face .loy-card.is-vertical,
+.loy-sale .loy-card.is-vertical {
+    width: 214px;
+    aspect-ratio: 214 / 340;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* El alta de tarjeta con una vertical: el dibujo es más alto que los campos de al lado. */
+@media (min-width: 640px) {
+    #modalLoyCard .loy-split:has(.loy-card.is-vertical) { min-height: 410px; }
 }
 
 @media (max-width: 639px) {
@@ -4646,11 +4703,14 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
 }
 
 /*  La tarjeta, al estilo de los pases de Wallet (Rewardix; ver
-    lealtad/docs/propuesta-diseno.html): degradado en diagonal del color de su
-    tipo (--loy-color, lo pone paintFace en tarjetas.js; sin tipo, el celeste
-    claro) con un brillo encima. De arriba abajo: el icono del tipo en un cuadro,
-    su nombre y la cifra (SELLOS 7/10 · DESCUENTO 5 %); los sellos punteados o
-    el porcentaje en grande; la insignia de nivel; una frase; y los campos.
+    lealtad/docs/propuesta-diseno.html), del color de su tipo (--loy-color, lo
+    pone paintFace en tarjetas.js; sin tipo, el celeste claro). Su tipo elige
+    el estilo: sólido (la base, sin clase o is-solid), is-gradient (degradado
+    en diagonal con un brillo encima) o is-image (su foto con un velo de su
+    color; --loy-bg); y la forma: horizontal o is-vertical. De arriba abajo:
+    el icono del tipo (o su logo) en un cuadro, su nombre y la cifra
+    (SELLOS 7/10 · DESCUENTO 5 %); los sellos punteados o el porcentaje en
+    grande; la insignia de nivel; una frase; y los campos.
     data-ink lo elige tarjetas.js por luminancia: «dark» = letra oscura teñida del
     mismo color (y un degradado más suave); «light» = letra blanca.
     Dos caras: la de la tarjeta (campos Titular, Premio y Número) y la del tipo
@@ -4678,15 +4738,19 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
     overflow: hidden;
     border-radius: 14px;
     background: var(--loy-color);
-    background: linear-gradient(135deg, var(--loy-from) 0%, var(--loy-color) 58%, var(--loy-to) 100%);
     color: var(--loy-ink);
     text-shadow: 0 1px 1px rgb(0 0 0 / .16);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 0 0 .5px rgb(0 0 0 / .1), 0 12px 24px -12px rgb(24 12 60 / .5), 0 2px 4px rgb(24 12 60 / .1);
+    box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .1), 0 12px 24px -12px rgb(24 12 60 / .5), 0 2px 4px rgb(24 12 60 / .1);
     animation: loy-card-in .7s .05s cubic-bezier(.2, .85, .25, 1.06) backwards;
 }
 
-/* El brillo fijo en diagonal, encima de todo. */
-.loy-card::after {
+/* Degradado: en diagonal, con el filo de luz arriba y el brillo fijo encima de todo. */
+.loy-card.is-gradient {
+    background: linear-gradient(135deg, var(--loy-from) 0%, var(--loy-color) 58%, var(--loy-to) 100%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 0 0 .5px rgb(0 0 0 / .1), 0 12px 24px -12px rgb(24 12 60 / .5), 0 2px 4px rgb(24 12 60 / .1);
+}
+
+.loy-card.is-gradient::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -4694,6 +4758,17 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
     border-radius: inherit;
     background: linear-gradient(125deg, rgb(255 255 255 / .2) 0%, rgb(255 255 255 / 0) 35%, rgb(255 255 255 / 0) 72%, rgb(255 255 255 / .08) 100%);
     pointer-events: none;
+}
+
+/*  Imagen: la foto cubre la tarjeta; encima, un velo de su color arriba que
+    oscurece hacia abajo, para que la letra (siempre blanca, data-ink light)
+    se lea sobre cualquier foto. */
+.loy-card.is-image {
+    background:
+        linear-gradient(160deg, color-mix(in srgb, var(--loy-color) 58%, transparent) 0%, rgb(0 0 0 / .3) 52%, rgb(0 0 0 / .58) 100%),
+        var(--loy-bg) center / cover no-repeat,
+        var(--loy-color);
+    text-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 0 1px rgb(0 0 0 / .35);
 }
 
 /* La transición del color se prende después del primer pintado (is-painted, en paintFace): al abrir no se funde. */
@@ -4746,6 +4821,18 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
 }
 
 .loy-card-logo svg { width: 17px; height: 17px; }
+
+/* Con logo subido: el logo a su alto, sin cuadro; uno ancho crece hasta un poco menos de la mitad. */
+.loy-card-logo.is-img {
+    width: auto;
+    min-width: 30px;
+    max-width: 42%;
+    overflow: hidden;
+    border-radius: 8px;
+    background: none;
+}
+
+.loy-card-logo.is-img img { display: block; width: auto; max-width: 100%; height: 30px; object-fit: contain; }
 
 .loy-card-name { flex: 1 1 0; min-width: 0; }
 
@@ -4915,6 +5002,21 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
 
 .loy-card .is-empty { opacity: .55; }
 
+/*  Cara formal (card_type.face = formal; un lugar discreto): la marca arriba,
+    en versalitas, y el número abajo. Lo demás se pinta igual y aquí se
+    esconde. Con logo subido, el logo va junto a la marca. */
+.loy-card.is-formal .loy-card-type,
+.loy-card.is-formal .loy-card-value,
+.loy-card.is-formal .loy-card-body,
+.loy-card.is-formal .loy-card-fields { display: none; }
+.loy-card.is-formal .loy-card-logo:not(.is-img) { display: none; }
+.loy-card.is-formal .loy-card-head { padding: 16px 18px 0; }
+.loy-card.is-formal .loy-card-brand { margin: 0; font: 700 13px/1.2 Georgia, "Times New Roman", serif; letter-spacing: .22em; opacity: 1; }
+.loy-card-formal { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding: 0 18px 16px; }
+.loy-card-formal b { font: 600 20px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: .14em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.loy-card-formal .loy-card-label { margin: 0; letter-spacing: .2em; }
+.loy-card.is-vertical .loy-card-formal b { font-size: 17px; letter-spacing: .1em; }
+
 /* El brillo que cruza (galería al pasar el ratón; is-shine cuando algo se celebra). */
 .loy-card-sheen {
     position: absolute;
@@ -4969,6 +5071,20 @@ body.dark-mode .cus-move.is-abono .cus-move-amount { color: #6EE7B7; }
 }
 
 .loy-stamp.is-on svg { opacity: 1; }
+
+/*  Vertical: la misma tarjeta parada (54 × 85.6 mm). Arriba el logo y la
+    cifra; debajo el nombre a todo lo ancho; el porcentaje grande con su texto
+    abajo; los sellos de 5 en 5 (también de 11 a 20) y los campos en dos
+    columnas. Su tamaño lo pone cada lugar («Un solo tamaño» y la galería). */
+.loy-card.is-vertical .loy-card-head { flex-wrap: wrap; row-gap: 12px; padding-top: 14px; }
+.loy-card.is-vertical .loy-card-name { order: 3; flex: 1 0 100%; }
+.loy-card.is-vertical .loy-card-value { margin-left: auto; }
+.loy-card.is-vertical .loy-card-big { flex-direction: column; align-items: flex-start; gap: 4px; }
+.loy-card.is-vertical .loy-card-big b { font-size: 40px; }
+.loy-card.is-vertical .loy-card-tier { flex-wrap: wrap; }
+.loy-card.is-vertical .loy-card-stamps.is-many { grid-template-columns: repeat(5, minmax(0, 26px)); gap: 6px 4px; }
+.loy-card.is-vertical .loy-card-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.loy-card.is-vertical .loy-card-field:last-child { text-align: left; }
 
 @media (prefers-reduced-motion: reduce) {
     .loy-card,
@@ -5141,137 +5257,23 @@ button.loy-color-other.is-active .loy-color-other-dot {
     color: rgb(var(--gray-500, 120 113 108));
 }
 
-/*  Lealtad › Tarjetas: galería de tipos. Cada tipo es su tarjeta, sin caja
-    alrededor (clic = ver sus tarjetas), con sus cifras adentro; debajo, una fila
-    de botones planos (loy-act) y el menú ⋯ (loy-menu).
-    Columnas de 240 px, más chicas que las 340 del resto («Un solo tamaño»): no
-    se estiran para llenar el renglón. En el teléfono, el ancho que haya; bajo
-    260 px «Nueva» se queda solo con su ícono (is-squeeze, más abajo). */
-.loy-gallery { display: grid; grid-template-columns: repeat(auto-fill, min(240px, 100%)); gap: 18px 14px; }
+/*  Lealtad › Mis tarjetas como la de Rewardix (lealtad/docs/rewardix): sin
+    caja (loy-sec), arriba el filtro en píldoras (la elegida, oscura) y debajo
+    la rejilla de tipos. Entra como las cajas (--i). */
+.loy-sec { min-width: 0; container-type: inline-size; animation: loy-bx-in .7s var(--loy-ease) calc(var(--i, 0) * 80ms) both; }
+.loy-board.is-still .loy-sec { animation: none; }
 
-/*  La tarjeta de la galería, a 240 px con la misma proporción (1.586). Adentro
-    se encogen el relleno, el ícono, la letra, el porcentaje grande y los sellos
-    para que todo quepa sin que la tarjeta crezca. */
-.loy-tile .loy-card { width: 240px; max-width: 100%; aspect-ratio: 1.586; }
-.loy-tile .loy-card-head { gap: 7px; padding: 9px 11px 0; }
-.loy-tile .loy-card-logo { width: 24px; height: 24px; border-radius: 7px; }
-.loy-tile .loy-card-logo svg { width: 14px; height: 14px; }
-.loy-tile .loy-card-type { font-size: 13px; }
-.loy-tile .loy-card-value b { font-size: 14px; }
-.loy-tile .loy-card-body { gap: 5px; padding: 7px 11px; }
-.loy-tile .loy-card-big b { font-size: 24px; }
-.loy-tile .loy-card-big span { font-size: 11.5px; }
-.loy-tile .loy-card-tier { font-size: 10.5px; }
-.loy-tile .loy-card-badge { height: 19px; font-size: 10px; }
-.loy-tile .loy-card-say { font-size: 10.5px; }
-.loy-tile .loy-card-stamps { grid-template-columns: repeat(5, minmax(0, 20px)); gap: 5px 3px; }
-.loy-tile .loy-card-stamps.is-many { grid-template-columns: repeat(10, minmax(0, 15px)); gap: 4px 2px; }
-.loy-tile .loy-card-fields { gap: 8px; padding: 0 11px 10px; }
-.loy-tile .loy-card-field b { font-size: 11px; }
+.loy-sec-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 16px; }
+.loy-sec-empty { margin: 14px 2px 0; font-size: 13px; line-height: 1.45; color: rgb(var(--gray-500, 120 113 108)); }
 
-/*  La primera vez los mosaicos suben uno tras otro (--i lo pone gallery()); al
-    recargar (is-still: después de guardar o filtrar) ya no vuelven a entrar. La
-    tarjeta de adentro no trae su propia entrada: la del mosaico basta. */
-.loy-gallery .loy-card { animation: none; }
-.loy-gallery:not(.is-still) .loy-tile { animation: loy-tile-in .8s calc(var(--i, 0) * 80ms) cubic-bezier(.2, .85, .25, 1.06) both; }
+/* Una línea que explica la sección, arriba de su rejilla (Tipos de tarjeta). */
+.loy-sec-lead { max-width: 760px; margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: rgb(var(--gray-600, 87 83 78)); }
+body.dark-mode .loy-sec-lead { color: var(--dk-muted, #9CA3AF); }
 
-@keyframes loy-tile-in {
-    from { opacity: 0; transform: translateY(42px) scale(.95); }
-    60%  { opacity: 1; }
-    to   { opacity: 1; transform: none; }
-}
+/* El filtro: píldoras con su cuenta. button.X: el preflight de Tailwind CDN pisa los fondos de [type=button]. */
+.loy-filters { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
-/*  La tarjeta no se estira con el mosaico: conserva su tamaño aunque el de al
-    lado sea más alto (un aviso de inactivo); los botones bajan solos (margin-top: auto). */
-.loy-tile .loy-tile-face { flex: none; display: flex; flex-direction: column; }
-.loy-tile .loy-card { flex: none; }
-
-.loy-tile { min-width: 0; container-type: inline-size; }
-.loy-tile-body { display: flex; flex-direction: column; gap: 10px; height: 100%; }
-
-/* Con su menú abierto, el mosaico sube: la lista no queda detrás del de abajo (cada mosaico es su propia capa por container-type). */
-.loy-tile.is-raised { position: relative; z-index: 5; }
-
-/* Mosaico angosto: «Nueva» (is-squeeze) se queda con su ícono para que la fila no se doble. */
-@container (max-width: 259px) {
-    button.loy-act.is-squeeze { width: 30px; padding: 0; }
-    button.loy-act.is-squeeze .loy-act-text { display: none; }
-}
-
-/* Se levanta y le cruza el brillo al pasar el ratón. Va en el envoltorio: el mosaico ya usa transform para entrar. */
-.loy-tile-face { cursor: pointer; transition: transform .35s cubic-bezier(.2, .85, .25, 1.06); }
-.loy-tile.is-off .loy-tile-face { opacity: .55; filter: grayscale(.6); }
-
-@media (hover: hover) {
-    .loy-tile-face:hover { transform: translateY(-4px); }
-    .loy-tile-face:hover .loy-card-sheen { animation: loy-sheen 1s ease-in-out; }
-}
-
-/* En la galería y en la ficha los datos van aparte: sin el pie del dibujo. */
-.loy-tile .loy-card-caption,
-.loy-detail-face .loy-card-caption { display: none; }
-
-.loy-tile-facts { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
-.loy-tile-facts:empty { display: none; }
-.loy-tile-facts p { margin: 0; }
-.loy-tile-off { font-size: 12px; font-weight: 600; color: #B45309; }
-.loy-tile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; }
-
-/*  El menú ⋯ de cada tipo (tileMenu en tarjetas.js): la lista sale debajo,
-    alineada a la derecha. button.X: el preflight de Tailwind CDN pisa los
-    fondos de [type=button]. */
-.loy-menu { position: relative; margin-left: auto; }
-
-.loy-menu-list {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: 30;
-    display: none;
-    min-width: 170px;
-    padding: 6px;
-    border: 1px solid rgb(var(--gray-200, 231 229 228));
-    border-radius: 12px;
-    background: #FFFFFF;
-    box-shadow: 0 12px 28px -10px rgb(15 23 42 / .28);
-}
-
-.loy-menu.is-open .loy-menu-list { display: grid; gap: 2px; animation: loy-menu-in .16s ease-out; }
-
-@keyframes loy-menu-in {
-    from { opacity: 0; transform: translateY(-4px); }
-}
-
-button.loy-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    height: 34px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    font-size: 13px;
-    font-weight: 500;
-    color: rgb(var(--gray-700, 68 64 60));
-    text-align: left;
-    white-space: nowrap;
-}
-
-button.loy-menu-item:hover,
-button.loy-menu-item:focus-visible { background: rgb(var(--gray-100, 245 244 250)); color: rgb(var(--gray-900, 28 25 23)); outline: none; }
-button.loy-menu-item.is-danger:hover,
-button.loy-menu-item.is-danger:focus-visible { background: #FEE2E2; color: #B91C1C; }
-
-/*  Nuevo tipo, paso 1 (pickStructure en tarjetas.js): «¿Qué quieres lograr?»
-    en píldoras, las 4 estructuras en tarjetitas (la elegida con filo de la
-    marca; las que no van con el objetivo, tenues) y abajo sus datos con la
-    tarjeta de ejemplo. button.X: el preflight de Tailwind CDN pisa los fondos. */
-.loy-goal-q { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
-.loy-goal-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-
-button.loy-goal-chip {
+button.loy-filter {
     display: inline-flex;
     align-items: center;
     gap: 7px;
@@ -5281,96 +5283,1023 @@ button.loy-goal-chip {
     border-radius: 999px;
     background: #FFFFFF;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 700;
+    color: rgb(var(--gray-700, 68 64 60));
+    transition: background-color .15s, border-color .15s, color .15s;
+}
+
+button.loy-filter em { min-width: 20px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / .06); font-size: 11.5px; font-style: normal; line-height: 18px; text-align: center; }
+button.loy-filter:hover { border-color: rgb(var(--gray-300, 214 211 209)); color: rgb(var(--gray-900, 28 25 23)); }
+button.loy-filter.is-on { border-color: #262634; background: #262634; color: #FFFFFF; }
+button.loy-filter.is-on em { background: rgb(255 255 255 / .18); }
+
+/*  La rejilla de tipos: cada tipo es una tarjeta blanca (loy-tile) con su
+    dibujo sobre lila arriba (clic = ver sus clientes) y, abajo, su nombre, si
+    está activo, cómo premia y sus botones: «Ver clientes» de la marca y los
+    demás redondos. Al final, el recuadro punteado de «Nuevo tipo». */
+.loy-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 18px; }
+
+/*  La miniatura de la rejilla: la tarjeta de 340 px de verdad («Un solo
+    tamaño»), encogida ENTERA con zoom (--z). La letra, el logo y los sellos
+    guardan su proporción (encogerlos pieza por pieza amontonaba el texto).
+    Va centrada sobre el lila con el mismo margen en los 4 lados: el relleno
+    del lila es un % del ancho del mosaico (.loy-tile-fig) y --z sale del
+    ancho que queda libre (contenedor loytile), de .6 a 1. */
+.loy-tile .loy-card { flex: none; width: 340px; aspect-ratio: 1.586; animation: none; zoom: var(--z, .7); }
+.loy-tile .loy-card.is-vertical { width: 214px; aspect-ratio: 214 / 340; }
+
+.loy-tile-face { --z: .6; }
+
+@container loytile (min-width: 218px) { .loy-tile-face { --z: .64; } }
+@container loytile (min-width: 238px) { .loy-tile-face { --z: .7; } }
+@container loytile (min-width: 255px) { .loy-tile-face { --z: .75; } }
+@container loytile (min-width: 272px) { .loy-tile-face { --z: .8; } }
+@container loytile (min-width: 289px) { .loy-tile-face { --z: .85; } }
+@container loytile (min-width: 306px) { .loy-tile-face { --z: .9; } }
+@container loytile (min-width: 323px) { .loy-tile-face { --z: .95; } }
+@container loytile (min-width: 340px) { .loy-tile-face { --z: 1; } }
+
+/*  El dibujo de «Crea un tipo nuevo» (paso 1 del asistente), a 240 px con la
+    misma proporción (1.586). Adentro se encogen el relleno, el ícono, la
+    letra, el porcentaje grande y los sellos para que todo quepa sin que la
+    tarjeta crezca. Sin entrada propia: la del mosaico basta. */
+.loy-wz-kind .loy-card { flex: none; width: 240px; max-width: 100%; aspect-ratio: 1.586; animation: none; }
+.loy-wz-kind .loy-card-head { gap: 7px; padding: 9px 11px 0; }
+.loy-wz-kind .loy-card-logo { width: 24px; height: 24px; border-radius: 7px; }
+.loy-wz-kind .loy-card-logo svg { width: 14px; height: 14px; }
+.loy-wz-kind .loy-card-type { font-size: 13px; }
+.loy-wz-kind .loy-card-value b { font-size: 14px; }
+.loy-wz-kind .loy-card-body { gap: 5px; padding: 7px 11px; }
+.loy-wz-kind .loy-card-big b { font-size: 24px; }
+.loy-wz-kind .loy-card-big span { font-size: 11.5px; }
+.loy-wz-kind .loy-card-tier { font-size: 10.5px; }
+.loy-wz-kind .loy-card-badge { height: 19px; font-size: 10px; }
+.loy-wz-kind .loy-card-say { font-size: 10.5px; }
+.loy-wz-kind .loy-card-stamps { grid-template-columns: repeat(5, minmax(0, 20px)); gap: 5px 3px; }
+.loy-wz-kind .loy-card-stamps.is-many { grid-template-columns: repeat(10, minmax(0, 15px)); gap: 4px 2px; }
+.loy-wz-kind .loy-card-fields { gap: 8px; padding: 0 11px 10px; }
+.loy-wz-kind .loy-card-field b { font-size: 11px; }
+.loy-wz-kind .loy-card-logo.is-img { min-width: 24px; }
+.loy-wz-kind .loy-card-logo.is-img img { height: 24px; }
+
+/* Ahí la vertical va a 150 px, con la misma letra chica. */
+.loy-wz-kind .loy-card.is-vertical { width: 150px; aspect-ratio: 214 / 340; }
+.loy-wz-kind .loy-card.is-vertical .loy-card-head { row-gap: 8px; padding-top: 11px; }
+.loy-wz-kind .loy-card.is-vertical .loy-card-big b { font-size: 28px; }
+.loy-wz-kind .loy-card.is-vertical .loy-card-stamps.is-many { grid-template-columns: repeat(5, minmax(0, 18px)); gap: 4px 3px; }
+.loy-wz-kind .loy-card.is-vertical .loy-card-fields { gap: 6px 8px; }
+
+/* En la rejilla, en el paso 1 del asistente y en la ficha los datos van aparte: sin el pie del dibujo. */
+:is(.loy-tile, .loy-wz-kind) .loy-card-caption,
+.loy-detail-face .loy-card-caption { display: none; }
+
+/*  La primera vez los mosaicos suben uno tras otro (--i lo pone gallery()); al
+    recargar (is-still: después de guardar o filtrar) ya no vuelven a entrar. */
+.loy-gallery:not(.is-still) > * { animation: loy-tile-in .8s calc(var(--i, 0) * 80ms) cubic-bezier(.2, .85, .25, 1.06) both; }
+
+@keyframes loy-tile-in {
+    from { opacity: 0; transform: translateY(42px) scale(.95); }
+    60%  { opacity: 1; }
+    to   { opacity: 1; transform: none; }
+}
+
+.loy-tile {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: clip;
+    border-radius: 20px;
+    background: #FFFFFF;
+    box-shadow: 0 1px 2px rgb(30 20 80 / .06), 0 14px 30px -18px rgb(30 20 80 / .28);
+}
+
+/*  El dibujo sobre lila; se levanta y le cruza el brillo al pasar el ratón.
+    El lila crece (flex) para que, junto a un tipo vertical, los mosaicos del
+    renglón queden parejos y el dibujo centrado. */
+.loy-tile-fig { flex: 1 0 auto; display: grid; place-items: center; padding: 12%; background: linear-gradient(160deg, #ECE6FF, #FFE3E8); container: loytile / inline-size; }
+
+/* Con algún tipo vertical, todos los dibujos al alto de la vertical (340 × --z), centrados: los renglones quedan iguales, no solo el suyo. */
+.loy-gallery:has(.loy-card.is-vertical) .loy-tile-face { justify-content: center; min-height: calc(340px * var(--z)); }
+.loy-tile-face { display: flex; flex-direction: column; border-radius: 14px; cursor: pointer; transition: transform .35s cubic-bezier(.2, .85, .25, 1.06); }
+.loy-tile-face:focus-visible { outline: 3px solid rgb(var(--brand-600, 82 72 156) / .5); outline-offset: 3px; }
+.loy-tile-face.is-still { cursor: default; }
+.loy-tile.is-off .loy-tile-face { opacity: .55; filter: grayscale(.6); }
+
+@media (hover: hover) {
+    .loy-tile-face:hover { transform: translateY(-4px); }
+    .loy-tile-face:hover .loy-card-sheen { animation: loy-sheen 1s ease-in-out; }
+}
+
+.loy-tile-info { flex: none; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 14px 18px 16px; }
+.loy-tile-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.loy-tile-top b { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: 16.5px; font-weight: 800; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; color: #262634; }
+.loy-tile-info > small { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-tile-off { margin: 2px 0 0; font-size: 12px; font-weight: 600; color: #B45309; }
+.loy-tile-acts { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 12px; }
+
+/* Activo (verde) o inactivo (rojo), con su punto. */
+.loy-state {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: #FFE1E4;
+    font-size: 12px;
+    font-weight: 700;
+    color: #A31D35;
+}
+
+.loy-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.loy-state.is-on { background: #DFF7E6; color: #116632; }
+
+/* El recuadro punteado de «Nuevo tipo», al final de la rejilla. */
+button.loy-tile-new {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 280px;
+    padding: 20px;
+    border: 2px dashed #CBBDF5;
+    border-radius: 20px;
+    background: rgb(255 255 255 / .6);
+    font-size: 17px;
+    font-weight: 800;
+    color: rgb(var(--brand-600, 82 72 156));
+    transition: border-color .2s, background-color .2s, translate .35s cubic-bezier(.2, .85, .25, 1.06);
+}
+
+button.loy-tile-new:hover { border-color: rgb(var(--brand-600, 82 72 156) / .6); background: #FFFFFF; translate: 0 -4px; }
+
+.loy-tile-new-ic {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, rgb(var(--brand-600, 82 72 156)), rgb(var(--brand-500, 109 91 208)));
+    color: #FFFFFF;
+    box-shadow: 0 12px 24px -12px rgb(var(--brand-600, 82 72 156));
+}
+
+
+/*  «Nuevo tipo» / «Editar tipo» como «Crear tarjeta» de Rewardix (openWizard
+    en tarjetas.js), a TODA la pantalla: una capa fija que tapa el menú de
+    arriba y el de la izquierda (z-index 1045: debajo de select2 1051, las
+    alertas 1060 y el selector de iconos 10050). Mientras está abierto
+    (#pageLoyalty.is-wizard) el tablero se esconde sin perder lo cargado.
+    Arriba, la barra: ←, el nombre, los pasos en píldoras unidas por rayas y
+    «Guardar». Abajo, a la izquierda el paso (baja solo) con «Continuar»
+    siempre a la vista; a la derecha, en lila hasta el borde, si está activo y
+    el teléfono con la tarjeta. En el paso 1 (is-pick) no hay teléfono: elegir
+    el tipo ocupa todo el ancho. .loy-wz es contenedor (loywz): lo angosto se
+    acomoda por su ancho. button.X: el preflight de Tailwind CDN pisa los
+    fondos de [type=button]. Las alturas de los campos llevan !important por
+    compact.css. */
+.loy-wz-host { display: none; }
+.is-wizard > .loy-wz-host { display: block; }
+.is-wizard > :not(.loy-wz-host) { display: none !important; }
+
+.loy-wz {
+    --loy-ease: cubic-bezier(.165, .84, .44, 1);
+    --wz-ink: #262634;
+    --wz-grad: linear-gradient(135deg, rgb(var(--brand-600, 82 72 156)), rgb(var(--brand-500, 109 91 208)));
+    container: loywz / inline-size;
+    position: fixed;
+    inset: 0;
+    z-index: 1045;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #FAF9FD;
+    animation: loy-wz-show .3s ease-out both;
+}
+
+@keyframes loy-wz-show {
+    from { opacity: 0; }
+}
+
+/* La barra de arriba: blanca, a todo lo ancho (pegada arriba cuando, en lo angosto, baja todo el asistente). */
+.loy-wz-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 72px;
+    padding: 12px 24px;
+    background: #FFFFFF;
+    box-shadow: 0 1px 0 rgb(var(--gray-200, 231 229 228)), 0 8px 24px -18px rgb(30 20 80 / .35);
+}
+
+button.loy-wz-back {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(var(--gray-100, 245 244 250));
+    color: rgb(var(--gray-700, 68 64 60));
+    transition: background-color .15s, color .15s;
+}
+
+button.loy-wz-back:hover { background: rgb(var(--gray-200, 231 229 228)); color: rgb(var(--gray-900, 28 25 23)); }
+
+.loy-wz-id { flex: 0 1 auto; display: flex; flex-direction: column; min-width: 0; max-width: 260px; }
+/* h1 y h2 del asistente: compact.css les fuerza la letra con !important. */
+.loy-wz-name { margin: 0; overflow: hidden; font-size: 17px !important; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; color: var(--wz-ink); }
+.loy-wz-id small { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-500, 120 113 108)); }
+
+/* Los pasos: píldoras unidas por rayas; la de hoy llena de la marca, las vistas con palomita y las que faltan apagadas. */
+.loy-wz-steps { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.loy-wz-steps li { display: flex; align-items: center; min-width: 0; }
+.loy-wz-steps li + li::before { content: ''; flex: none; width: 20px; height: 2px; margin: 0 6px; border-radius: 2px; background: rgb(var(--gray-300, 214 211 209)); }
+
+button.loy-wz-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    height: 38px;
+    padding: 0 14px 0 6px;
+    border: 1.5px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 999px;
+    background: #FFFFFF;
+    font-size: 13px;
+    font-weight: 700;
+    color: rgb(var(--gray-700, 68 64 60));
+    white-space: nowrap;
+    transition: background-color .2s, border-color .2s, color .2s;
+}
+
+button.loy-wz-step > svg { flex: none; margin-left: 6px; }
+.loy-wz-step-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.loy-wz-step-n {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgb(var(--gray-100, 245 244 250));
+    font-size: 12px;
+    font-weight: 800;
+    color: rgb(var(--gray-500, 120 113 108));
+}
+
+button.loy-wz-step.is-on { border-color: transparent; background: var(--wz-grad); color: #FFFFFF; box-shadow: 0 10px 20px -12px rgb(var(--brand-600, 82 72 156)); }
+button.loy-wz-step.is-on .loy-wz-step-n { background: #FFFFFF; color: rgb(var(--brand-600, 82 72 156)); }
+button.loy-wz-step.is-done { border-color: rgb(var(--brand-600, 82 72 156) / .35); color: rgb(var(--brand-600, 82 72 156)); }
+button.loy-wz-step:disabled { border-style: dashed; background: transparent; color: rgb(var(--gray-400, 168 162 158)); cursor: default; }
+button.loy-wz-step:not(:disabled):not(.is-on):hover { border-color: rgb(var(--brand-600, 82 72 156) / .6); color: rgb(var(--brand-600, 82 72 156)); }
+
+/* «Guardar»: píldora con filo de la marca; se llena al pasar el ratón. */
+button.loy-wz-save {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 42px;
+    padding: 0 18px;
+    border: 1.5px solid rgb(var(--brand-600, 82 72 156));
+    border-radius: 999px;
+    background: #FFFFFF;
+    font-size: 13.5px;
+    font-weight: 800;
+    color: rgb(var(--brand-600, 82 72 156));
+    white-space: nowrap;
+    transition: background-color .15s, color .15s;
+}
+
+button.loy-wz-save:hover { background: rgb(var(--brand-600, 82 72 156)); color: #FFFFFF; }
+button.loy-wz-save:disabled { opacity: .5; cursor: wait; }
+
+/*  Lo de abajo llena el resto de la pantalla: el paso a la izquierda (baja
+    solo; overscroll-behavior para que la rueda no mueva la página de atrás)
+    y, en lila hasta el borde, el teléfono a la derecha, centrado. */
+.loy-wz-main { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(440px, 40%); min-height: 0; }
+
+.loy-wz-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 40px clamp(24px, 4vw, 64px) 0; }
+.loy-wz-body,
+.loy-wz-dock { width: 100%; max-width: 880px; margin: 0 auto; }
+.loy-wz-body { flex: none; }
+
+/*  «Atrás» / «Continuar» y lo que falta, justo debajo del paso (sin un hueco
+    hasta el fondo de la pantalla); si el paso es largo, se quedan pegados abajo. */
+.loy-wz-dock { position: sticky; bottom: 0; z-index: 3; padding: 24px 0 28px; background: linear-gradient(rgb(250 249 253 / 0), #FAF9FD 22px); }
+
+.loy-wz-aside { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px 24px; background: linear-gradient(160deg, #EFE9FF 0%, #F6EEFF 50%, #FFE6EE 100%); }
+.loy-wz-stage { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: auto 0; }
+
+/* Paso 1: sin teléfono, elegir el tipo ocupa todo el ancho. */
+.loy-wz.is-pick .loy-wz-main { grid-template-columns: minmax(0, 1fr); }
+.loy-wz.is-pick .loy-wz-aside { display: none; }
+.loy-wz.is-pick .loy-wz-body,
+.loy-wz.is-pick .loy-wz-dock { max-width: 1320px; }
+
+/* Título, formas y «Continuar» en un solo bloque, centrado en el alto que sobre (los margenes auto no esconden nada si no cabe). */
+.loy-wz.is-pick .loy-wz-body { flex: none; margin-top: auto; }
+.loy-wz.is-pick .loy-wz-dock { margin-bottom: auto; padding-top: 32px; }
+.loy-wz.is-pick .loy-wz-head { margin-bottom: 32px; padding-bottom: 0; border-bottom: 0; text-align: center; }
+.loy-wz.is-pick .loy-wz-q { font-size: 34px !important; }
+.loy-wz.is-pick .loy-wz-lead { font-size: 15px; }
+.loy-wz.is-pick .loy-wz-next { justify-content: center; }
+.loy-wz.is-pick button.loy-wz-go { min-width: 220px; margin-left: 0; }
+
+/* Si está activo: «Sin guardar» (ámbar) en un alta; «Tipo activo» (verde) o «Tipo inactivo» (rojo) al editar. */
+.loy-wz-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wz-ink);
+    box-shadow: 0 6px 16px -10px rgb(30 20 80 / .35);
+}
+
+.loy-wz-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #F59E0B; }
+.loy-wz-state.is-on::before { background: #16A34A; }
+.loy-wz-state.is-off::before { background: #E11D48; }
+
+/*  El teléfono, con las medidas de uno de verdad: pantalla de 390 × 844
+    (como un iPhone) en un marco de 11 px, la isla, la barra de estado, los
+    botones de los lados y la raya de inicio. zoom lo encoge entero para que
+    quepa sin volverse ancho como una tableta. La pantalla es la página que
+    abre el cliente (tarjeta.php): su encabezado a todo lo ancho, la tienda,
+    la tarjeta (340 px, «Un solo tamaño»), el QR y «Lo que te da». Si no
+    cabe, baja sola (sin barra, como un teléfono). */
+.loy-wz-phone {
+    position: relative;
+    flex: none;
+    width: 412px;
+    height: 866px;
+    padding: 11px;
+    border-radius: 62px;
+    background: #1D1B2E;
+    box-shadow: inset 0 0 0 2px #3A3852, 0 44px 80px -40px rgb(30 20 80 / .6), 0 0 0 1px rgb(0 0 0 / .06);
+    zoom: .78;
+}
+
+/* Los botones de los lados: el de encender a la derecha; a la izquierda, el de silencio y los dos de volumen (un degradado con cortes). */
+.loy-wz-phone::before,
+.loy-wz-phone::after { content: ''; position: absolute; width: 4px; }
+.loy-wz-phone::before { top: 236px; right: -4px; height: 104px; border-radius: 0 3px 3px 0; background: #2B2940; }
+.loy-wz-phone::after {
+    top: 150px;
+    left: -4px;
+    height: 208px;
+    border-radius: 3px 0 0 3px;
+    background: linear-gradient(#2B2940 0 32px, transparent 32px 64px, #2B2940 64px 128px, transparent 128px 144px, #2B2940 144px 208px);
+}
+
+.loy-wz-glass { position: relative; display: flex; flex-direction: column; gap: 10px; height: 100%; padding-top: 12px; overflow: hidden; border-radius: 51px; background: #F3F4F6; }
+
+/* La barra de estado: la hora, la isla al centro y la señal, el wifi y la pila. */
+.loy-wz-phone-bar { flex: none; position: relative; display: flex; align-items: center; justify-content: space-between; height: 38px; padding: 0 30px 0 40px; font-size: 16px; font-weight: 700; color: var(--wz-ink); }
+.loy-wz-island { position: absolute; top: 50%; left: 50%; width: 122px; height: 35px; border-radius: 999px; background: #0B0A12; transform: translate(-50%, -50%); }
+.loy-wz-phone-icons { display: inline-flex; align-items: center; gap: 5px; }
+
+.loy-wz-home { position: absolute; left: 50%; bottom: 9px; width: 136px; height: 5px; border-radius: 999px; background: #1D1B2E; transform: translateX(-50%); pointer-events: none; }
+
+.loy-wz-screen { flex: 1 1 auto; display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 0 18px 30px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.loy-wz-screen::-webkit-scrollbar { display: none; }
+
+/* El encabezado: la imagen a todo lo ancho; en «Diseño» sin una, un recuadro punteado que dice dónde iría. */
+.loy-wz-hero { display: none; flex: none; height: 112px; margin: 0 -18px; background: center / cover no-repeat; }
+.loy-wz-hero > span { display: none; }
+.loy-wz-hero.is-on { display: block; }
+.loy-wz-hero.is-slot { display: grid; place-items: center; height: 84px; margin: 0; border: 1.5px dashed rgb(var(--brand-600, 82 72 156) / .4); border-radius: 16px; background: rgb(var(--brand-600, 82 72 156) / .05); }
+.loy-wz-hero.is-slot > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: rgb(var(--brand-600, 82 72 156)); }
+
+/* La tienda: sus iniciales en un cuadro y el saludo (como .store de tarjeta.php). */
+.loy-wz-store { flex: none; display: flex; align-items: center; gap: 12px; padding: 0 2px; }
+.loy-wz-store-av { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #E5E8EE; font-size: 15px; font-weight: 800; color: #5B6577; }
+.loy-wz-store b { display: block; font-size: 14.5px; line-height: 1.2; color: var(--wz-ink); }
+.loy-wz-store small { display: block; font-size: 12.5px; color: #5B6577; }
+
+.loy-wz-preview { flex: none; display: flex; flex-direction: column; align-items: center; }
+.loy-wz-preview .loy-card-caption { display: none; }
+.loy-wz-wait { flex: none; margin: -4px 0 0; padding: 8px 12px; border-radius: 12px; background: #FEF3C7; font-size: 12px; font-weight: 600; line-height: 1.4; color: #92400E; text-align: center; }
+
+.loy-wz-gives { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 2px rgb(30 20 80 / .06); }
+.loy-wz-gives b { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--wz-ink); }
+.loy-wz-gives b > i, .loy-wz-gives b > svg { color: rgb(var(--brand-600, 82 72 156)); }
+.loy-wz-gives p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #5B6577; }
+
+/* El pie de la página del cliente: abajo de la pantalla si sobra alto. */
+.loy-wz-screen-foot { flex: none; margin: auto 0 0; padding-top: 6px; font-size: 11.5px; color: #94A3B8; text-align: center; }
+
+.loy-wz-qr { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 18px; background: #FFFFFF; box-shadow: 0 1px 2px rgb(30 20 80 / .06); }
+.loy-wz-qr-code { flex: none; width: 72px; height: 72px; }
+.loy-wz-qr-code:empty { display: none; }
+.loy-wz-qr-code svg { display: block; width: 100%; height: 100%; }
+.loy-wz-qr p { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-wz-qr b { font-size: 13px; color: var(--wz-ink); }
+
+/* El contenido de cada paso entra deslizándose. */
+.loy-wz-pane { animation: loy-wz-in .45s var(--loy-ease) both; }
+
+@keyframes loy-wz-in {
+    from { opacity: 0; transform: translateX(16px); }
+}
+
+/* El título grande del paso, su explicación y una raya debajo. */
+.loy-wz-head { margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.loy-wz-q { margin: 0; font-size: 28px !important; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; color: var(--wz-ink); }
+.loy-wz-lead { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: rgb(var(--gray-500, 120 113 108)); }
+
+/*  Paso 1: las 4 formas en mosaicos blancos de todo el ancho, cada una con
+    su tarjeta de muestra (240 px, como «Crea un tipo nuevo») sobre lila;
+    abajo, su ícono, nombre, etiqueta, qué hace y un ejemplo. La elegida se
+    enmarca con la marca, su lila se aviva y lleva palomita. Entran una tras
+    otra. De 4 en 4; bajo 1100 px de 2 en 2 y bajo 560, de 1 en 1. */
+.loy-wz-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+
+button.loy-wz-kind {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 0;
+    padding: 12px 12px 18px;
+    border: 0;
+    border-radius: 22px;
+    background: #FFFFFF;
+    text-align: left;
+    box-shadow: 0 0 0 1.5px rgb(var(--gray-200, 231 229 228)), 0 14px 30px -22px rgb(30 20 80 / .35);
+    transition: box-shadow .25s, translate .3s var(--loy-ease);
+    animation: loy-tile-in .7s calc(var(--i, 0) * 70ms) cubic-bezier(.2, .85, .25, 1.06) both;
+}
+
+button.loy-wz-kind:hover { translate: 0 -4px; box-shadow: 0 0 0 1.5px rgb(var(--brand-600, 82 72 156) / .45), 0 22px 40px -22px rgb(30 20 80 / .45); }
+button.loy-wz-kind:focus-visible { outline: 3px solid rgb(var(--brand-600, 82 72 156) / .45); outline-offset: 3px; }
+
+.loy-wz-kind-fig { display: grid; place-items: center; margin-bottom: 8px; padding: 18px 10px; border-radius: 16px; background: linear-gradient(160deg, #ECE6FF, #FFE3E8); transition: background .3s; }
+.loy-wz-kind-face { display: block; }
+@media (hover: hover) { button.loy-wz-kind:hover .loy-card-sheen { animation: loy-sheen 1s ease-in-out; } }
+
+.loy-wz-kind-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 6px; }
+
+.loy-wz-kind-ic {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--c) 72%, #000000), var(--c) 60%, color-mix(in srgb, var(--c) 75%, #FFFFFF));
+    color: #FFFFFF;
+}
+
+.loy-wz-kind-top b { font-size: 17px; font-weight: 800; color: var(--wz-ink); }
+.loy-wz-kind-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px; background: rgb(var(--brand-600, 82 72 156) / .1); font-size: 11.5px; font-weight: 700; color: rgb(var(--brand-600, 82 72 156)); }
+.loy-wz-kind-tx { padding: 0 6px; font-size: 13.5px; line-height: 1.45; color: rgb(var(--gray-600, 87 83 78)); }
+button.loy-wz-kind > small { padding: 0 6px; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-400, 168 162 158)); }
+
+.loy-wz-kind-ck {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--wz-grad);
+    color: #FFFFFF;
+    box-shadow: 0 6px 14px -6px rgb(var(--brand-600, 82 72 156));
+    opacity: 0;
+    transform: scale(.4);
+    transition: opacity .2s, transform .35s cubic-bezier(.2, .85, .25, 1.4);
+}
+
+button.loy-wz-kind.is-on { box-shadow: 0 0 0 3px rgb(var(--brand-600, 82 72 156)), 0 22px 40px -22px rgb(var(--brand-600, 82 72 156) / .8); }
+button.loy-wz-kind.is-on .loy-wz-kind-fig { background: linear-gradient(160deg, #DCD2FF, #FFD3DC); }
+button.loy-wz-kind.is-on .loy-wz-kind-ck { opacity: 1; transform: none; }
+button.loy-wz-kind.is-on .loy-wz-kind-tag { background: #FFDA4A; color: #262634; }
+
+@container loywz (max-width: 1100px) {
+    .loy-wz-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container loywz (max-width: 560px) {
+    .loy-wz-kinds { grid-template-columns: minmax(0, 1fr); }
+}
+
+/*  Un alta con menos de 4 tipos (Tipos de tarjeta): del ancho de uno y
+    centrados, en lugar de quedar pegados a la izquierda. Debajo, a dónde ir
+    para cambiarlos. */
+.loy-wz-kinds.is-few { grid-template-columns: repeat(auto-fit, minmax(240px, 300px)); justify-content: center; }
+.loy-wz-tip.is-center { width: fit-content; max-width: 100%; margin: 22px auto 0; }
+.loy-wz-tip a { font-weight: 700; color: rgb(var(--brand-600, 82 72 156)); text-decoration: underline; text-underline-offset: 2px; }
+body.dark-mode .loy-wz-tip a { color: rgb(var(--brand-300, 196 181 253)); }
+
+/* Los campos: etiqueta arriba, ayuda abajo; en rejilla de dos (is-wide = a todo lo ancho). */
+.loy-wz-field { display: flex; flex-direction: column; min-width: 0; }
+.loy-wz-label { display: block; margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); }
+.loy-wz-help { margin-top: 5px; font-size: 11.5px; line-height: 1.4; color: rgb(var(--gray-400, 168 162 158)); }
+.loy-wz-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.loy-wz-grid > .is-wide { grid-column: 1 / -1; }
+
+.loy-wz input.loy-wz-input { height: 40px !important; }
+.loy-wz input.loy-wz-input.is-big { height: 48px !important; font-size: 16px !important; font-weight: 600; }
+.loy-wz input.loy-wz-input.is-bad { border-color: #EF4444 !important; box-shadow: 0 0 0 3px rgb(239 68 68 / .15) !important; }
+
+/* Un campo con su unidad a un lado («$ [100]», «[10] %», «[5] compras»). */
+.loy-wz-unit { display: flex; align-items: stretch; min-width: 0; }
+.loy-wz-unit > input { flex: 1 1 auto; min-width: 0; }
+
+.loy-wz-unit > span {
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0 12px;
+    border: 1px solid rgb(var(--gray-300, 214 211 209));
+    background: rgb(var(--gray-100, 245 244 250));
+    font-size: 13px;
+    font-weight: 600;
+    color: rgb(var(--gray-500, 120 113 108));
+}
+
+.loy-wz-unit > span:first-child { border-right: 0; border-radius: 8px 0 0 8px; }
+.loy-wz-unit > span:last-child { border-left: 0; border-radius: 0 8px 8px 0; }
+.loy-wz-unit > input:not(:first-child) { border-top-left-radius: 0 !important; border-bottom-left-radius: 0 !important; }
+.loy-wz-unit > input:not(:last-child) { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+
+/* Paso 2: ideas de nombre de un clic. */
+.loy-wz-ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 22px; }
+.loy-wz-ideas small { margin-right: 2px; font-size: 12px; color: rgb(var(--gray-400, 168 162 158)); }
+
+button.loy-wz-chip {
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 999px;
+    background: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: rgb(var(--gray-600, 87 83 78));
+    transition: border-color .15s, color .15s;
+}
+
+button.loy-wz-chip:hover { border-color: rgb(var(--brand-600, 82 72 156) / .5); color: rgb(var(--brand-600, 82 72 156)); }
+
+/* El selector de color del navegador, escondido junto a «Otro color» (que lo abre). */
+.loy-wz .loy-colores { position: relative; }
+.loy-wz-native { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/*  Paso 4, el diseño: bloques uno debajo de otro. La forma y el estilo en
+    mosaicos blancos (su dibujo sobre gris, su nombre y qué es); el elegido,
+    enmarcado con la marca y palomita. Las imágenes: un recuadro punteado
+    para subir (también se suelta ahí el archivo) o su miniatura con
+    «Cambiar» y «Quitar». */
+.loy-wz-design { display: flex; flex-direction: column; gap: 24px; }
+.loy-wz-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); gap: 10px; }
+
+button.loy-wz-opt {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px 10px 12px;
+    border: 1.5px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 16px;
+    background: #FFFFFF;
+    text-align: left;
+    transition: border-color .15s, box-shadow .2s;
+}
+
+button.loy-wz-opt:hover { border-color: rgb(var(--brand-600, 82 72 156) / .45); }
+button.loy-wz-opt:focus-visible { outline: 3px solid rgb(var(--brand-600, 82 72 156) / .45); outline-offset: 2px; }
+button.loy-wz-opt.is-on { border-color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 0 0 3px rgb(var(--brand-600, 82 72 156) / .14); }
+
+.loy-wz-opt-fig { display: grid; place-items: center; height: 80px; border-radius: 11px; background: #F4F2FA; transition: background .2s; }
+button.loy-wz-opt.is-on .loy-wz-opt-fig { background: linear-gradient(160deg, #ECE6FF, #FFE3E8); }
+.loy-wz-opt-tx { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 4px; }
+.loy-wz-opt-tx b { font-size: 14px; font-weight: 800; color: var(--wz-ink); }
+.loy-wz-opt-tx small { font-size: 12px; line-height: 1.35; color: rgb(var(--gray-500, 120 113 108)); }
+
+.loy-wz-opt-ck {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--wz-grad);
+    color: #FFFFFF;
+    opacity: 0;
+    transform: scale(.4);
+    transition: opacity .2s, transform .3s cubic-bezier(.2, .85, .25, 1.4);
+}
+
+button.loy-wz-opt.is-on .loy-wz-opt-ck { opacity: 1; transform: none; }
+
+/* La forma: la tarjeta en chico, del color elegido, con dos rayas de letra. */
+.loy-wz-shape { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; padding: 7px; border-radius: 6px; background: var(--c); box-shadow: 0 6px 12px -8px rgb(0 0 0 / .45), inset 0 0 0 .5px rgb(0 0 0 / .1); }
+.loy-wz-shape.is-horizontal { width: 72px; height: 45px; }
+.loy-wz-shape.is-vertical { width: 38px; height: 60px; }
+.loy-wz-shape i { display: block; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .75); }
+.loy-wz-shape i:last-child { width: 55%; }
+
+/* «Qué enseña»: su beneficio (una cifra grande al centro) o formal (una raya arriba y el número abajo). */
+.loy-wz-faceic { display: flex; flex-direction: column; justify-content: space-between; width: 72px; height: 45px; padding: 7px; border-radius: 6px; background: var(--c); box-shadow: 0 6px 12px -8px rgb(0 0 0 / .45), inset 0 0 0 .5px rgb(0 0 0 / .1); }
+.loy-wz-faceic i { display: block; width: 40%; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .75); }
+.loy-wz-faceic b { display: block; height: 11px; border-radius: 3px; background: rgb(255 255 255 / .85); }
+.loy-wz-faceic.is-full b { width: 50%; height: 13px; }
+.loy-wz-faceic.is-formal b { width: 80%; height: 5px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / .85) 0 7px, transparent 7px 10px); }
+
+/* El estilo: la muestra con el color elegido (y la forma elegida). */
+.loy-wz-swatch { display: grid; place-items: center; width: 72px; height: 45px; border-radius: 6px; background: var(--c); color: rgb(var(--gray-400, 168 162 158)); box-shadow: 0 6px 12px -8px rgb(0 0 0 / .45), inset 0 0 0 .5px rgb(0 0 0 / .1); }
+.loy-wz-swatch.is-v { width: 38px; height: 60px; }
+.loy-wz-swatch.is-gradient { background: linear-gradient(125deg, rgb(255 255 255 / .3), rgb(255 255 255 / 0) 40%), linear-gradient(135deg, color-mix(in srgb, var(--c) 70%, #000000), var(--c) 58%, color-mix(in srgb, var(--c) 78%, #FFFFFF)); }
+.loy-wz-swatch.is-image { background: linear-gradient(160deg, color-mix(in srgb, var(--c) 58%, transparent), rgb(0 0 0 / .45)), var(--img) center / cover; }
+.loy-wz-swatch.is-image:has(svg) { background: repeating-linear-gradient(45deg, #E7E2F5 0 6px, #F3F0FB 6px 12px); }
+
+/* Subir una imagen: el recuadro punteado; con imagen, su miniatura y sus botones. */
+.loy-wz-up { position: relative; display: flex; align-items: center; gap: 14px; min-width: 0; }
+.loy-wz-up.has-img { padding: 10px 12px; border: 1.5px solid rgb(var(--gray-200, 231 229 228)); border-radius: 14px; background: #FFFFFF; transition: border-color .15s; }
+.loy-wz-up.has-img.is-over { border-color: rgb(var(--brand-600, 82 72 156)); }
+
+button.loy-wz-up-pick {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 76px;
+    padding: 12px 16px;
+    border: 1.5px dashed #CBBDF5;
+    border-radius: 14px;
+    background: rgb(255 255 255 / .7);
+    text-align: left;
+    transition: border-color .15s, background-color .15s;
+}
+
+button.loy-wz-up-pick:hover,
+.loy-wz-up.is-over button.loy-wz-up-pick { border-color: rgb(var(--brand-600, 82 72 156) / .7); background: rgb(var(--brand-600, 82 72 156) / .05); }
+button.loy-wz-up-pick:focus-visible { outline: 3px solid rgb(var(--brand-600, 82 72 156) / .45); outline-offset: 2px; }
+button.loy-wz-up-pick.is-bad { border-color: #EF4444; box-shadow: 0 0 0 3px rgb(239 68 68 / .15); }
+
+.loy-wz-up-ic { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: rgb(var(--brand-600, 82 72 156) / .1); color: rgb(var(--brand-600, 82 72 156)); }
+.loy-wz-up-tx { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.loy-wz-up-tx b { font-size: 14px; font-weight: 700; color: var(--wz-ink); }
+.loy-wz-up-tx small { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-500, 120 113 108)); }
+
+/* La miniatura sobre cuadritos: un logo con fondo transparente se nota. */
+.loy-wz-up-thumb { flex: none; width: 84px; height: 53px; overflow: hidden; border-radius: 8px; background: repeating-conic-gradient(#ECEAF2 0 25%, #FFFFFF 0 50%) 0 0 / 12px 12px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .06); }
+.loy-wz-up-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.loy-wz-up-thumb.is-logo { background: var(--c, #334155); }
+.loy-wz-up-thumb.is-logo img { padding: 5px; object-fit: contain; }
+.loy-wz-up-acts { flex: none; display: flex; gap: 6px; }
+
+@container loywz (max-width: 560px) {
+    .loy-wz-up.has-img { flex-wrap: wrap; }
+    .loy-wz-up-acts { width: 100%; justify-content: flex-end; }
+}
+
+/* Porcentaje: atajos grandes y «u otro» con su %. */
+.loy-wz-pcts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+button.loy-wz-pct {
+    min-width: 66px;
+    height: 44px;
+    padding: 0 14px;
+    border: 1.5px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 12px;
+    background: #FFFFFF;
+    font-size: 15px;
+    font-weight: 800;
+    color: rgb(var(--gray-700, 68 64 60));
+    transition: border-color .15s, background-color .15s, color .15s;
+}
+
+button.loy-wz-pct:hover { border-color: rgb(var(--gray-300, 214 211 209)); }
+button.loy-wz-pct.is-on { border-color: rgb(var(--brand-600, 82 72 156)); background: rgb(var(--brand-600, 82 72 156) / .08); color: rgb(var(--brand-600, 82 72 156)); }
+.loy-wz-or { margin: 0 2px 0 6px; font-size: 12.5px; color: rgb(var(--gray-400, 168 162 158)); }
+.loy-wz-pcts .loy-wz-unit { width: 132px; }
+.loy-wz-pcts input.loy-wz-input { height: 44px !important; font-weight: 700; text-align: right; }
+
+/* El ejemplo en pesos, las notas y lo que no se cambia. */
+.loy-wz-example { margin: 14px 0 0; padding: 10px 12px; border-radius: 12px; background: #F8F7FC; font-size: 13px; line-height: 1.45; color: rgb(var(--gray-700, 68 64 60)); }
+.loy-wz-example:empty { display: none; }
+.loy-wz-tip { margin: 16px 0 0; padding: 10px 12px; border-radius: 12px; background: rgb(var(--brand-600, 82 72 156) / .06); font-size: 12.5px; line-height: 1.5; color: rgb(var(--gray-700, 68 64 60)); }
+.loy-wz-tip.is-warn { background: #FFFBEB; color: #92400E; }
+.loy-wz-fixed { margin: 0; padding: 10px 12px; border-radius: 8px; background: rgb(var(--gray-100, 245 244 250)); font-size: 13px; line-height: 1.4; color: rgb(var(--gray-600, 87 83 78)); }
+
+/*  Paso 3 con niveles: la escalera como lista. Cada nivel un renglón con su
+    número del color del nivel; el abierto, con el filo de su color, muestra
+    sus campos. Una raya une los renglones. */
+.loy-wz-ladder { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+
+.loy-wz-lv {
+    position: relative;
+    border: 1.5px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 16px;
+    background: #FFFFFF;
+    transition: border-color .2s, box-shadow .2s;
+}
+
+.loy-wz-lv.is-open { border-color: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 14%, transparent); }
+.loy-wz-lv + .loy-wz-lv::before { content: ''; position: absolute; top: -14px; left: 31px; width: 2px; height: 12px; border-radius: 2px; background: rgb(var(--gray-200, 231 229 228)); }
+
+/* Arriba de la escalera: cuántos niveles hay y «Agregar nivel». */
+.loy-wz-lv-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.loy-wz-lv-bar > span { font-size: 13px; font-weight: 600; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-wz-lv-bar button.loy-act { height: 38px; padding: 0 14px; font-size: 13px; }
+.loy-wz-lv-bar button.loy-act:disabled { opacity: .5; cursor: not-allowed; }
+
+/* El renglón: número, el nombre en su campo (se renombra ahí mismo) con desde cuándo y qué da, y «Ajustar». Un clic fuera del campo y del botón también abre. */
+.loy-wz-lv-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; border-radius: 16px; cursor: pointer; }
+
+/* El alto y la letra con !important: compact.css pone height:auto y 1rem a todo input[type=text]. */
+input.loy-wz-lv-name {
+    width: 100%;
+    max-width: 320px;
+    height: 32px !important;
+    margin-left: -9px;
+    padding: 0 8px;
+    border: 1px dashed rgb(var(--gray-300, 214 211 209));
+    border-radius: 8px;
+    background: transparent;
+    font-size: 14.5px !important;
+    font-weight: 800;
+    color: rgb(var(--gray-900, 28 25 23));
+    cursor: text;
+    transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+
+input.loy-wz-lv-name:hover { border-style: solid; border-color: rgb(var(--gray-400, 168 162 158)); background: #FFFFFF; }
+input.loy-wz-lv-name:focus { outline: none; border-style: solid; border-color: var(--c); background: #FFFFFF; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+input.loy-wz-lv-name::placeholder { font-weight: 600; color: rgb(var(--gray-400, 168 162 158)); }
+input.loy-wz-lv-name.is-bad { border-style: solid; border-color: #DC2626; }
+
+button.loy-wz-lv-more {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: rgb(var(--gray-100, 245 244 250));
+    font-size: 12.5px;
+    font-weight: 700;
+    color: rgb(var(--gray-600, 87 83 78));
+    transition: background-color .15s, color .15s;
+}
+
+button.loy-wz-lv-more:hover { background: rgb(var(--gray-200, 231 229 228)); color: rgb(var(--gray-900, 28 25 23)); }
+.loy-wz-lv.is-open button.loy-wz-lv-more { background: color-mix(in srgb, var(--c) 12%, #FFFFFF); color: color-mix(in srgb, var(--c) 70%, #000000); }
+
+.loy-wz-lv-n {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--c) 72%, #000000), var(--c) 60%, color-mix(in srgb, var(--c) 78%, #FFFFFF));
+    font-size: 14px;
+    font-weight: 800;
+    color: #FFFFFF;
+    text-shadow: 0 1px 1px rgb(0 0 0 / .25);
+    box-shadow: 0 8px 16px -10px var(--c);
+}
+
+.loy-wz-lv-n[data-ink="dark"] { color: color-mix(in srgb, var(--c) 22%, #0F172A); text-shadow: none; }
+.loy-wz-lv-tx { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.loy-wz-lv-tx small { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-500, 120 113 108)); }
+
+/*  El nivel abierto, compacto para que quepa entero: «para llegar» (cómo |
+    con cuántas) y «qué da» (qué | cuánto), cada uno un renglón de dos
+    columnas; el ejemplo en pesos en una línea; abajo, el color y «Quitar».
+    Con menos de 560 px (loylv) las columnas se apilan. */
+.loy-wz-lv-body { container: loylv / inline-size; display: flex; flex-direction: column; gap: 14px; padding: 0 16px 14px; animation: loy-wz-open .35s var(--loy-ease) both; }
+
+@keyframes loy-wz-open {
+    from { opacity: 0; transform: translateY(-6px); }
+}
+
+.loy-wz-lv-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-items: start; }
+.loy-wz-lv-row.is-min { grid-template-columns: minmax(0, 1fr) 200px; }
+.loy-wz-lv-body .loy-wz-help { margin-top: 4px; }
+.loy-wz-lv-row input.loy-wz-input { height: 38px !important; }
+
+.loy-wz-lv-body button.loy-wz-give-b { height: 38px; gap: 6px; border-radius: 10px; font-size: 13px; }
+
+/* El porcentaje: los atajos se reparten el ancho y el campo (otro %) va al final, sin «u otro:». */
+.loy-wz-lv-body .loy-wz-pcts { flex-wrap: nowrap; gap: 6px; }
+.loy-wz-lv-body button.loy-wz-pct { flex: 1 1 0; min-width: 0; height: 38px; padding: 0 4px; border-radius: 10px; font-size: 13.5px; }
+.loy-wz-lv-body button.loy-wz-pct.is-on { border-color: var(--c); background: color-mix(in srgb, var(--c) 10%, #FFFFFF); color: color-mix(in srgb, var(--c) 70%, #000000); }
+.loy-wz-lv-body .loy-wz-or { display: none; }
+.loy-wz-lv-body .loy-wz-pcts .loy-wz-unit { flex: none; width: 86px; }
+
+.loy-wz-lv-body > .loy-wz-example { margin: -4px 0 0; padding: 0; background: none; font-size: 12.5px; color: rgb(var(--gray-500, 120 113 108)); }
+
+@container loylv (max-width: 560px) {
+    .loy-wz-lv-row,
+    .loy-wz-lv-row.is-min { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Qué da el nivel: tres botones del mismo ancho; el elegido, del color del nivel. */
+.loy-wz-give { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+button.loy-wz-give-b {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    border: 1.5px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 12px;
+    background: #FFFFFF;
+    font-size: 13.5px;
+    font-weight: 700;
     color: rgb(var(--gray-600, 87 83 78));
     transition: border-color .15s, background-color .15s, color .15s;
 }
 
-button.loy-goal-chip:hover { border-color: rgb(var(--gray-300, 214 211 209)); color: rgb(var(--gray-900, 28 25 23)); }
+button.loy-wz-give-b:hover { border-color: rgb(var(--gray-300, 214 211 209)); }
+button.loy-wz-give-b.is-on { border-color: var(--c); background: color-mix(in srgb, var(--c) 10%, #FFFFFF); color: color-mix(in srgb, var(--c) 70%, #000000); }
 
-button.loy-goal-chip.is-on {
-    border-color: rgb(var(--brand-600, 192 90 64));
-    background: rgb(var(--brand-600, 192 90 64) / .08);
-    font-weight: 600;
-    color: rgb(var(--brand-600, 192 90 64));
-}
+/* El pie del nivel abierto: el color (puntos chicos) a la izquierda y «Quitar este nivel» a la derecha. */
+.loy-wz-lv-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-top: 12px; border-top: 1px dashed rgb(var(--gray-200, 231 229 228)); }
+.loy-wz-lv-color { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.loy-wz-lv-color .loy-wz-label { margin: 0; }
+.loy-wz-lv-color .loy-colores { min-height: 0; gap: 6px; }
+.loy-wz-lv-color button.loy-color { width: 24px; height: 24px; }
+.loy-wz-lv-foot button.loy-act { height: 32px; padding: 0 12px; font-size: 12.5px; }
 
-.loy-structs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+/* El regalo de un nivel: buscador de productos, piezas y «Agregar» en un renglón. */
+.loy-wz-gift { display: flex; flex-direction: column; gap: 12px; }
+.loy-wz-gift-add { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: stretch; }
+.loy-wz-gift-add button.loy-act { height: 40px; }
+.loy-wz-gift .loy-wz-example { margin-top: 0; }
 
-button.loy-struct {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 12px;
-    border: 1px solid rgb(var(--gray-200, 231 229 228));
-    border-radius: 14px;
-    background: #FFFFFF;
-    color: rgb(var(--gray-900, 28 25 23));
-    text-align: left;
-    transition: border-color .15s, box-shadow .15s, opacity .2s, transform .2s;
-}
+/* select2 vestido como los campos (el mismo arreglo que csModal le hace dentro de sus ventanas). */
+.loy-wz .select2-container--default .select2-selection--single { height: 40px; border: 1px solid #D1D5DB; border-radius: 8px; background: #FFFFFF; }
+.loy-wz .select2-container--default .select2-selection--single .select2-selection__rendered { padding-left: 12px; padding-right: 38px; font-size: 14px; line-height: 38px; color: #1F2937; }
+.loy-wz .select2-container--default .select2-selection--single .select2-selection__placeholder { color: #9CA3AF; }
+.loy-wz .select2-container--default .select2-selection--single .select2-selection__arrow { right: 8px; height: 38px; }
+.loy-wz .select2-container--default .select2-selection--single .select2-selection__clear { margin-right: 22px; font-weight: 400; color: #9CA3AF; }
+.loy-wz .select2-container--default.select2-container--open .select2-selection--single,
+.loy-wz .select2-container--default.select2-container--focus .select2-selection--single { border-color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 0 0 2px rgb(var(--brand-600, 82 72 156) / .15); outline: none; }
+.loy-wz .select2-container--default .select2-selection--single.is-bad { border-color: #EF4444; box-shadow: 0 0 0 3px rgb(239 68 68 / .15); }
+.loy-wz .select2-dropdown { overflow: hidden; border-color: #D1D5DB; border-radius: 10px; box-shadow: 0 12px 28px rgb(15 23 42 / .14); }
+.loy-wz .select2-search--dropdown { padding: 8px; }
+.loy-wz .select2-search--dropdown .select2-search__field { padding: 7px 10px; border: 1px solid #D1D5DB; border-radius: 8px; font-size: 13px; outline: none; }
+.loy-wz .select2-results__options { max-height: 260px; }
+.loy-wz .select2-container--default .select2-results__option--highlighted[aria-selected] { background: rgb(var(--brand-600, 82 72 156)); color: #FFFFFF; }
 
-button.loy-struct:hover { transform: translateY(-2px); }
-button.loy-struct.is-dim { opacity: .5; }
-button.loy-struct.is-on { border-color: rgb(var(--brand-600, 192 90 64)); box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .14); opacity: 1; }
-button.loy-struct b { font-size: 14px; }
+/* Paso 4: lo elegido en renglones con «Cambiar»; con niveles, la escalera y su lista. */
+.loy-wz-sum { display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 14px; }
+.loy-wz-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.loy-wz-row + .loy-wz-row { border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.loy-wz-row-ic { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgb(var(--brand-600, 82 72 156) / .08); color: rgb(var(--brand-600, 82 72 156)); }
+.loy-wz-row-tx { flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.loy-wz-row-tx small { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--gray-400, 168 162 158)); }
+.loy-wz-row-tx b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-wz-row-tx span { font-size: 12.5px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-wz-row button.loy-act { flex: none; }
+.loy-wz-dot { flex: none; width: 14px; height: 14px; border-radius: 999px; background: var(--c); box-shadow: 0 0 0 1px rgb(0 0 0 / .1); }
 
-.loy-struct-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: #FFFFFF; }
-.loy-struct-text { font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
-.loy-struct-level { display: flex; align-items: center; gap: 6px; margin-top: auto; font-size: 11px; color: rgb(var(--gray-400, 168 162 158)); }
-.loy-struct-level > span { display: inline-flex; gap: 3px; }
-.loy-struct-level i { display: block; width: 12px; height: 4px; border-radius: 2px; background: rgb(var(--gray-200, 231 229 228)); }
-.loy-struct-level i.is-on { background: #F59E0B; }
+.loy-wz-tiers { margin-top: 16px; }
+.loy-wz-lines { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.loy-wz-lines li { display: flex; align-items: baseline; gap: 8px; font-size: 13px; line-height: 1.45; color: rgb(var(--gray-600, 87 83 78)); }
+.loy-wz-lines li > i { flex: none; width: 10px; height: 10px; border-radius: 999px; background: var(--c); transform: translateY(1px); }
+.loy-wz-lines li b { flex: none; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
 
-.loy-struct-badge {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    display: none;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: #D1FAE5;
-    font-size: 10px;
-    font-weight: 700;
-    color: #047857;
-}
+/* Lo que falta (en rojo, con un temblor), arriba de los botones. */
+.loy-wz-error { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #FEF2F2; font-size: 13px; font-weight: 600; line-height: 1.4; color: #B91C1C; }
+.loy-wz-error.is-shake { animation: loy-wz-shake .4s; }
 
-button.loy-struct.is-best .loy-struct-badge { display: block; }
+/* Debajo del paso: «Atrás» a la izquierda y «Continuar» a la derecha, de tamaño normal, en degradado de la marca. */
+.loy-wz-next { display: flex; align-items: center; gap: 10px; }
 
-/*  La tarjeta de ejemplo a la izquierda (340 px: ancha para que la de sellos
-    quede apaisada, ver «forma de tarjeta» abajo) y sus datos en columna. */
-.loy-struct-detail {
-    display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
-    gap: 22px;
+button.loy-wz-go {
+    flex: none;
+    display: inline-flex;
     align-items: center;
-    padding: 14px;
-    border-radius: 14px;
-    background: rgb(var(--brand-600, 192 90 64) / .05);
+    justify-content: center;
+    gap: 8px;
+    min-width: 180px;
+    height: 46px;
+    margin-left: auto;
+    padding: 0 26px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--wz-grad);
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #FFFFFF;
+    box-shadow: 0 12px 24px -14px rgb(var(--brand-600, 82 72 156));
+    transition: filter .15s, translate .25s var(--loy-ease);
 }
 
-.loy-struct-preview .loy-card-caption { display: none; }
-.loy-struct-facts { display: grid; grid-template-columns: 1fr; gap: 12px; }
-.loy-struct-facts small { display: block; margin-bottom: 4px; font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: rgb(var(--gray-400, 168 162 158)); }
-.loy-struct-facts p { margin: 0; font-size: 13px; line-height: 1.45; color: rgb(var(--gray-800, 41 37 36)); }
+button.loy-wz-go:hover { filter: brightness(1.08); translate: 0 -1px; }
+button.loy-wz-go:disabled { opacity: .6; cursor: wait; }
+.loy-wz-next button.loy-wz-btn.is-soft { height: 46px; padding: 0 20px; border-radius: 999px; }
+
+@keyframes loy-wz-shake {
+    20%, 60% { transform: translateX(-4px); }
+    40%, 80% { transform: translateX(4px); }
+}
+
+button.loy-wz-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 40px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color .15s, color .15s;
+}
+
+button.loy-wz-btn.is-soft { background: rgb(var(--gray-100, 245 244 250)); color: rgb(var(--gray-700, 68 64 60)); }
+button.loy-wz-btn.is-soft:hover { background: rgb(var(--gray-200, 231 229 228)); color: rgb(var(--gray-900, 28 25 23)); }
+button.loy-wz-btn:disabled { opacity: .5; cursor: wait; }
+
+/*  Por el ancho del asistente (contenedor loywz): bajo 1180 px las píldoras
+    que no son la de hoy se quedan con su número; bajo 1080 el teléfono baja
+    debajo del paso y baja todo junto; bajo 720 los pasos van en su propio
+    renglón. */
+@container loywz (max-width: 1180px) {
+    button.loy-wz-step:not(.is-on) { padding-right: 6px; }
+    button.loy-wz-step:not(.is-on) .loy-wz-step-t { display: none; }
+}
+
+@container loywz (max-width: 1080px) {
+    .loy-wz-main { flex: none; grid-template-columns: minmax(0, 1fr); }
+    .loy-wz-panel,
+    .loy-wz-aside { overflow: visible; }
+}
+
+/* En una pantalla baja, el teléfono se encoge más para caber entero (le quedan unos 172 px menos que la ventana: la barra, el relleno y «Sin guardar»). */
+@media (max-height: 860px) {
+    .loy-wz-phone { zoom: .7; }
+}
+
+@media (max-height: 780px) {
+    .loy-wz-phone { zoom: .62; }
+}
+
+@media (max-height: 710px) {
+    .loy-wz-phone { zoom: .55; }
+}
+
+@container loywz (max-width: 720px) {
+    .loy-wz-bar { flex-wrap: wrap; padding: 10px 14px; }
+    .loy-wz-id { flex: 1 1 0; max-width: none; }
+    .loy-wz-steps { order: 3; flex-basis: 100%; justify-content: flex-start; }
+    .loy-wz-steps li + li::before { width: 12px; margin: 0 4px; }
+    .loy-wz-panel { padding: 22px 16px 0; }
+    .loy-wz-q { font-size: 23px !important; }
+    .loy-wz-aside { padding: 22px 12px 26px; }
+}
 
 @media (max-width: 767px) {
-    .loy-structs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .loy-struct-detail { grid-template-columns: 1fr; }
-    .loy-struct-preview { width: 100%; max-width: 340px; }
-    .loy-struct-facts { grid-template-columns: 1fr; gap: 10px; }
+    .loy-wz-kinds,
+    .loy-wz-grid { grid-template-columns: minmax(0, 1fr); }
+    .loy-wz-gift-add { grid-template-columns: minmax(0, 1fr) 110px; }
+    .loy-wz-gift-add > button.loy-act { grid-column: 1 / -1; }
 }
 
-/* Nuevo tipo desde «Niveles»: el gasto mínimo, marcado para que no se pase. */
-.loy-field-mark input { border-color: #F59E0B !important; box-shadow: 0 0 0 3px rgb(245 158 11 / .18); }
-
 @media (prefers-reduced-motion: reduce) {
-    button.loy-goal-chip,
-    button.loy-struct { transition: none; }
+    .loy-wz-main,
+    .loy-wz-pane,
+    .loy-wz-lv-body,
+    .loy-wz-error.is-shake { animation: none; }
 
-    button.loy-struct:hover { transform: none; }
+    button.loy-wz-kind,
+    button.loy-wz-go { transition: none; }
+
+    button.loy-wz-kind:hover,
+    button.loy-wz-go:hover { translate: none; }
 }
 
 /*  Botones de Lealtad: píldoras planas, sin filo. Los de solo ícono (is-icon)
@@ -5402,15 +6331,23 @@ button.loy-act.is-danger:hover { background: #FEE2E2; color: #B91C1C; }
 button.loy-act.is-strong { flex: none; background: rgb(var(--brand-600, 82 72 156) / .1); color: rgb(var(--brand-600, 82 72 156)); }
 button.loy-act.is-strong:hover { background: rgb(var(--brand-600, 82 72 156) / .18); color: rgb(var(--brand-700, 67 56 135)); }
 
+/* En los tipos de la rejilla: «Ver tarjetas» llena de la marca (empuja a los demás a la derecha) y los de solo ícono, redondos. */
+button.loy-act.is-main { flex: none; height: 34px; margin-right: auto; padding: 0 16px; background: rgb(var(--brand-600, 82 72 156)); font-size: 13px; font-weight: 700; color: #FFFFFF; }
+button.loy-act.is-main:hover { background: rgb(var(--brand-700, 67 56 135)); color: #FFFFFF; }
+button.loy-act.is-round { width: 34px; height: 34px; border-radius: 50%; }
+
 @media (prefers-reduced-motion: reduce) {
     .loy-tile-face,
+    button.loy-tile-new,
     button.loy-act { transition: none; }
 
     .loy-tile-face:hover { transform: none; }
 
-    .loy-gallery:not(.is-still) .loy-tile,
-    .loy-tile-face:hover .loy-card-sheen,
-    .loy-menu.is-open .loy-menu-list { animation: none; }
+    button.loy-tile-new:hover { translate: none; }
+
+    .loy-sec,
+    .loy-gallery:not(.is-still) > *,
+    .loy-tile-face:hover .loy-card-sheen { animation: none; }
 }
 
 /* Lista: el monedero de hoy del cliente dueño. Ficha: lo que dio cada compra. */
@@ -5513,23 +6450,187 @@ button.loy-act.is-strong:hover { background: rgb(var(--brand-600, 82 72 156) / .
 .loy-board.is-still .loy-bx,
 .loy-bx.is-still { animation: none; }
 
-/*  Lealtad › Tarjetas como tablero: «Tipos de tarjeta» (la galería) y, a la
-    derecha, «Niveles y beneficios» y «Mecánicas» apiladas; abajo, «Tarjetas»
-    (filtros y lista) a todo lo ancho. El resumen va arriba, aparte. */
-.loy-board.is-cards {
-    grid-template-areas:
-        'types side'
-        'list  list';
-    grid-template-columns: minmax(0, 1fr) 340px;
+/*  Programa por apartados, uno a la vez: arriba las tres pestañas (cada una
+    con su icono, qué es y cómo está), abajo solo el elegido (.loy-pane). */
+.loy-ptabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+
+button.loy-ptab {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1.5px solid transparent;
+    border-radius: 16px;
+    background: #FFFFFF;
+    text-align: left;
+    color: rgb(var(--gray-500, 120 113 108));
+    box-shadow: 0 1px 2px rgb(30 20 80 / .06), 0 10px 24px -18px rgb(30 20 80 / .3);
+    transition: border-color .15s, box-shadow .15s;
 }
 
-.loy-bx.is-types { grid-area: types; align-self: stretch; }
-.loy-bx.is-list  { grid-area: list; }
-.loy-side        { grid-area: side; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+button.loy-ptab > svg { flex: none; width: 38px; height: 38px; padding: 10px; border-radius: 12px; background: rgb(var(--gray-100, 245 244 250)); }
+button.loy-ptab:hover { border-color: rgb(var(--gray-200, 231 229 228)); }
+button.loy-ptab.is-on { border-color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 0 0 4px rgb(var(--brand-600, 82 72 156) / .12); }
+button.loy-ptab.is-on > svg { background: var(--loy-grad, rgb(var(--brand-600, 82 72 156))); color: #FFFFFF; }
+.loy-ptab-tx { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.loy-ptab-tx b { font-size: 14px; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-ptab-tx small { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+button.loy-ptab .loy-chip { flex: none; }
+
+/* «Mensajes automáticos»: la lista y el detalle a la izquierda, el teléfono a la derecha. «Este mes»: las cifras en un renglón. */
+.loy-board.is-pane-msgs { grid-template-areas: 'msgs phone' 'detail phone'; grid-template-columns: minmax(0, 1fr) 340px; }
+.loy-board.is-pane-stats { grid-template-areas: 'stats'; grid-template-columns: minmax(0, 1fr); }
+.loy-board.is-pane-stats .loy-kpis { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+
+/*  «Registro con QR» (la maqueta aprobada): a la izquierda el QR y las tres
+    preguntas con «Guardar cambios» pegado abajo; a la derecha el teléfono
+    con lo que verá el cliente. --c / --k en las tarjetas chicas: su color y
+    su letra. */
+.loy-reg { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.loy-reg-main { display: flex; flex-direction: column; gap: 26px; padding: 20px 22px 0; }
+.loy-reg-qr { display: flex; align-items: center; gap: 16px; padding-bottom: 20px; border-bottom: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.loy-reg-qr-tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.loy-reg-qr-tx b { font-size: 15px; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-reg-qr-tx small { font-size: 12.5px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-qr-tx .loy-prog-acts { margin-top: 8px; }
+
+.loy-reg-live { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 16px; border-radius: 14px; background: #F0FBF4; }
+.loy-reg-live.is-off { background: #FFF6E5; }
+.loy-reg-live > span { flex: 1 1 260px; min-width: 0; }
+.loy-reg-live b { display: block; font-size: 14px; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-reg-live small { font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-live .loy-prog-note { flex-basis: 100%; }
+
+.loy-reg-q h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 2px; font-size: 15.5px; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-reg-q h3 span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: rgb(var(--brand-600, 82 72 156)); font-size: 12.5px; color: #FFFFFF; }
+.loy-reg-q > p { margin: 0 0 12px 34px; font-size: 12.5px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-q > div { margin-left: 34px; }
+
+/* 1. Las tarjetas dibujadas. */
+.loy-reg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+
+button.loy-reg-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+    padding: 10px;
+    border: 2px solid rgb(var(--gray-200, 231 229 228));
+    border-radius: 16px;
+    background: #FFFFFF;
+    text-align: left;
+    transition: border-color .15s, box-shadow .15s;
+}
+
+button.loy-reg-card:hover:not(:disabled) { border-color: rgb(var(--gray-300, 214 211 209)); }
+button.loy-reg-card.is-on { border-color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 0 0 4px rgb(var(--brand-600, 82 72 156) / .12); }
+button.loy-reg-card.is-on::after { content: '✓'; position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(var(--brand-600, 82 72 156)); font-size: 12px; font-weight: 700; color: #FFFFFF; }
+button.loy-reg-card strong { margin-top: 8px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-900, 28 25 23)); }
+button.loy-reg-card small { font-size: 11.5px; line-height: 1.35; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-tag { align-self: flex-start; margin-top: 5px; padding: 1px 8px; border-radius: 99px; background: rgb(var(--brand-600, 82 72 156) / .1); font-size: 10.5px; font-weight: 700; color: rgb(var(--brand-600, 82 72 156)); }
+
+.loy-reg-mini { display: flex; flex-direction: column; justify-content: space-between; aspect-ratio: 1.586; padding: 9px 10px; border-radius: 9px; background: var(--c); color: var(--k); }
+.loy-reg-mini em { overflow: hidden; font-size: 11px; font-style: normal; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.loy-reg-mini > b { font-size: 17px; font-weight: 800; line-height: 1.1; }
+.loy-reg-mini.is-formal { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 78%, #000000), var(--c) 60%, color-mix(in srgb, var(--c) 80%, #FFFFFF)); }
+.loy-reg-mini.is-formal em { font: 700 9px/1.2 Georgia, "Times New Roman", serif; letter-spacing: .2em; text-transform: uppercase; }
+.loy-reg-mini.is-formal small { display: block; font-size: 6.5px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; opacity: .8; }
+.loy-reg-mini.is-formal span b { font: 600 11px ui-monospace, Consolas, monospace; letter-spacing: .12em; }
+
+.loy-reg-hint { margin: 10px 0 0; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+button.loy-reg-link { padding: 0; border: 0; background: none; font-weight: 700; color: rgb(var(--brand-600, 82 72 156)); text-decoration: underline; text-underline-offset: 2px; }
+
+/* 2. El tono. */
+.loy-reg-tones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+button.loy-reg-tone { display: flex; gap: 12px; padding: 14px; border: 2px solid rgb(var(--gray-200, 231 229 228)); border-radius: 16px; background: #FFFFFF; text-align: left; transition: border-color .15s, box-shadow .15s; }
+button.loy-reg-tone:hover:not(:disabled) { border-color: rgb(var(--gray-300, 214 211 209)); }
+button.loy-reg-tone.is-on { border-color: rgb(var(--brand-600, 82 72 156)); background: #FBFAFF; box-shadow: 0 0 0 4px rgb(var(--brand-600, 82 72 156) / .12); }
+.loy-reg-tone-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: rgb(var(--brand-600, 82 72 156) / .08); color: rgb(var(--brand-600, 82 72 156)); }
+button.loy-reg-tone b { display: block; font-size: 14px; color: rgb(var(--gray-900, 28 25 23)); }
+button.loy-reg-tone small { display: block; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+button.loy-reg-tone em { display: block; margin-top: 6px; font-size: 11.5px; font-style: normal; color: rgb(var(--brand-600, 82 72 156)); }
+
+/* 3. Los datos: un renglón por dato con sus botones a la vista. */
+.loy-reg-asks { overflow: hidden; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 14px; }
+.loy-reg-ask { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 14px; }
+.loy-reg-ask + .loy-reg-ask { border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.loy-reg-ask b { display: block; font-size: 13.5px; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-reg-ask small { display: block; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-seg { display: inline-flex; justify-self: start; padding: 3px; border-radius: 11px; background: rgb(var(--gray-100, 245 244 250)); }
+.loy-reg-seg button { padding: 6px 14px; border: 0; border-radius: 8px; background: none; font-size: 12.5px; font-weight: 600; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-seg button.is-on { background: #FFFFFF; color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.loy-reg-says { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: rgb(var(--brand-600, 82 72 156) / .07); font-size: 12.5px; color: rgb(var(--gray-700, 68 64 60)); }
+
+/* El pie: se queda abajo mientras se baja por las preguntas. */
+.loy-reg-foot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin: 0 -22px; padding: 14px 22px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 0 0 18px 18px; background: #FAFAFC; }
+.loy-reg-foot small { font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-foot button.loy-act:disabled { opacity: .5; cursor: default; }
+
+.loy-reg-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 24px; }
+.loy-reg-empty p { margin: 0 0 6px; color: rgb(var(--gray-500, 120 113 108)); }
+
+/* El teléfono: la página de registro en chico (registro.php). */
+.loy-reg-side { position: sticky; top: 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 22px 18px; border-radius: 18px; background: linear-gradient(160deg, #F1EEFF, #FDEFF4); }
+.loy-reg-side > b { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: rgb(var(--gray-500, 120 113 108)); }
+
+/* Debajo del teléfono: cómo guarda su tarjeta al terminar (Google Wallet solo si la cuenta está conectada). */
+.loy-reg-after { width: 100%; max-width: 300px; padding: 12px 14px; border-radius: 14px; background: rgb(255 255 255 / .7); font-size: 12px; color: rgb(var(--gray-700, 68 64 60)); }
+.loy-reg-after b { display: block; margin-bottom: 6px; font-size: 12.5px; }
+.loy-reg-after b.loy-reg-after-2 { margin-top: 10px; }
+.loy-reg-after ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.loy-reg-after li { position: relative; padding-left: 18px; }
+.loy-reg-after li::before { content: '✓'; position: absolute; left: 0; font-weight: 800; color: #16A34A; }
+.loy-reg-after li.is-off { color: rgb(var(--gray-500, 120 113 108)); }
+.loy-reg-after li.is-off::before { content: '–'; color: #D97706; }
+.loy-rp-frame { width: 280px; max-width: 100%; padding: 10px; border-radius: 40px; background: #17151F; box-shadow: 0 22px 40px -18px rgb(30 20 70 / .6); }
+.loy-rp-scr { height: 560px; overflow: hidden; padding: 16px 14px; border-radius: 31px; background: #F3F4F6; font: 11px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #0F172A; }
+.loy-rp-store { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.loy-rp-store > span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: #E6E8EE; font-size: 11px; font-weight: 800; color: #5B6577; }
+.loy-rp-store b { display: block; font-size: 11.5px; }
+.loy-rp-store small { font-size: 10px; color: #5B6577; }
+.loy-rp-card { display: flex; flex-direction: column; justify-content: space-between; aspect-ratio: 1.586; padding: 11px 12px; border-radius: 11px; background: var(--c); color: var(--k); box-shadow: 0 10px 18px -10px rgb(0 0 0 / .5); }
+.loy-rp-card em { font-size: 12px; font-style: normal; font-weight: 800; }
+.loy-rp-card small { display: block; font-size: 7px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; opacity: .8; }
+.loy-rp-card span b { font-size: 16px; font-weight: 800; }
+.loy-rp-card.is-formal { background: linear-gradient(135deg, color-mix(in srgb, var(--c) 78%, #000000), var(--c) 60%, color-mix(in srgb, var(--c) 80%, #FFFFFF)); }
+.loy-rp-card.is-formal em { font: 700 10.5px Georgia, "Times New Roman", serif; letter-spacing: .22em; text-transform: uppercase; }
+.loy-rp-card.is-formal span b { font: 600 13px ui-monospace, Consolas, monospace; letter-spacing: .14em; }
+.loy-rp-box { margin-top: 10px; padding: 12px; border-radius: 14px; background: #FFFFFF; }
+.loy-rp-box h4 { margin: 0 0 4px; font-size: 13px; font-weight: 800; color: #0F172A; }
+.loy-rp-lead { margin: 0; font-size: 11px; font-weight: 600; }
+.loy-rp-note { margin: 3px 0 0; font-size: 10px; color: #5B6577; }
+.loy-rp-fld { margin-top: 8px; }
+.loy-rp-fld span { display: block; margin-bottom: 3px; font-size: 9.5px; font-weight: 700; color: #5B6577; }
+.loy-rp-fld small { font-weight: 500; }
+.loy-rp-fld i { display: block; height: 28px; border-radius: 8px; background: #F6F7F9; }
+.loy-rp-agree { display: flex; gap: 6px; margin-top: 8px; font-size: 9px; line-height: 1.35; color: #5B6577; }
+.loy-rp-agree i { flex: none; width: 11px; height: 11px; margin-top: 1px; border: 1.5px solid #94A3B8; border-radius: 3px; }
+.loy-rp-go { margin-top: 10px; padding: 9px; border-radius: 10px; background: var(--c); font-size: 11.5px; font-weight: 800; text-align: center; color: var(--k); }
+.loy-rp-off { display: grid; place-content: center; gap: 4px; height: 200px; margin-top: 10px; border-radius: 14px; background: #FFFFFF; text-align: center; color: #5B6577; }
+.loy-rp-off b { font-size: 13px; color: #0F172A; }
 
 @media (max-width: 1099px) {
-    .loy-board.is-cards { grid-template-areas: 'types' 'side' 'list'; grid-template-columns: minmax(0, 1fr); }
+    .loy-board.is-pane-msgs { grid-template-areas: 'msgs' 'phone' 'detail'; grid-template-columns: minmax(0, 1fr); }
+    .loy-reg { grid-template-columns: minmax(0, 1fr); }
+    .loy-reg-side { position: static; }
 }
+
+@media (max-width: 900px) {
+    .loy-ptabs { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+    .loy-reg-tones { grid-template-columns: minmax(0, 1fr); }
+    .loy-reg-ask { grid-template-columns: minmax(0, 1fr); }
+    .loy-reg-q > p, .loy-reg-q > div { margin-left: 0; }
+}
+
+/*  Lealtad › Tarjetas: una sección debajo de otra, a todo lo ancho: «Tipos de
+    tarjeta» (la rejilla), «Crea un tipo nuevo», «Niveles y beneficios» y
+    «Tarjetas» (filtros y lista). El resumen va arriba, aparte. */
+.loy-board.is-cards { display: flex; flex-direction: column; align-items: stretch; gap: 32px; }
 
 /* «Ver tarjetas» lleva la vista a la lista y su filo se enciende un momento. */
 .loy-bx.is-focus { animation: loy-focus 1.4s var(--loy-ease) both; }
@@ -5539,53 +6640,10 @@ button.loy-act.is-strong:hover { background: rgb(var(--brand-600, 82 72 156) / .
     25%      { box-shadow: 0 0 0 3px rgb(var(--brand-600, 82 72 156) / .45), 0 14px 30px -18px rgb(30 20 80 / .28); }
 }
 
-/* El filtro de la galería en píldoras, con su cuenta; la marca blanca se desliza a la elegida. En teléfono baja a su propio renglón. */
-.loy-seg-wrap { flex: none; max-width: 100%; }
-
 @media (max-width: 640px) {
-    .loy-bx.is-types .loy-bx-h { flex-wrap: wrap; }
-    .loy-bx.is-types .loy-seg-wrap { order: 3; width: 100%; }
-    .loy-bx.is-types .loy-seg { display: flex; width: 100%; }
-    .loy-bx.is-types button.loy-seg-b { flex: 1 1 0; justify-content: center; padding: 0 6px; }
     .loy-kpis.is-wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .loy-kpis.is-wide .loy-kpi-v { font-size: 20px; }
 }
-.loy-seg { position: relative; display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: #F3F2F8; }
-
-.loy-seg-ind {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 0;
-    width: 0;
-    border-radius: 9px;
-    background: #FFFFFF;
-    box-shadow: 0 1px 3px rgb(30 20 80 / .14);
-    transition: transform .45s var(--loy-ease), width .45s var(--loy-ease);
-}
-
-.loy-seg-ind.is-now { transition: none; }
-
-button.loy-seg-b {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 9px;
-    background: transparent;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: rgb(var(--gray-500, 120 113 108));
-    transition: color .25s;
-}
-
-button.loy-seg-b em { min-width: 18px; padding: 0 5px; border-radius: 9px; background: rgb(0 0 0 / .06); font-size: 11px; font-style: normal; text-align: center; }
-button.loy-seg-b.is-on { color: rgb(var(--brand-600, 82 72 156)); }
-button.loy-seg-b.is-on em { background: rgb(var(--brand-600, 82 72 156) / .12); }
 
 /*  «Niveles y beneficios»: la escalera en tarjetitas del color de su tipo, con
     el degradado, el filo y el brillo de las de la galería (.loy-card). data-ink
@@ -5684,32 +6742,7 @@ button.loy-seg-b.is-on em { background: rgb(var(--brand-600, 82 72 156) / .12); 
     from { opacity: 0; transform: translateY(8px) scale(.96); }
 }
 
-.loy-dist { display: flex; gap: 2px; height: 8px; margin-top: 14px; overflow: hidden; border-radius: 6px; background: #ECEAF3; }
-.loy-dist i { display: block; width: 0; height: 100%; background: var(--c, #8373C5); transition: width 1.4s var(--loy-ease); }
-.loy-dist-l { margin: 8px 0 0; font-size: 11.5px; color: rgb(var(--gray-500, 120 113 108)); }
-
-/* «Mecánicas»: cada tipo con su punto de color, lo que da y su interruptor; entran uno tras otro. */
-.loy-mechs { display: flex; flex-direction: column; gap: 4px; }
-
-.loy-mech {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 7px 10px;
-    border-radius: 10px;
-    background: #F8F7FC;
-    animation: loy-tier-in .5s var(--loy-ease) calc(.4s + var(--k, 0) * 60ms) both;
-}
-
-.loy-mech-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c, #8373C5); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, #8373C5) 22%, transparent); }
-.loy-mech-t { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
-.loy-mech-t b { overflow: hidden; font-size: 12.5px; color: rgb(var(--gray-900, 28 25 23)); text-overflow: ellipsis; white-space: nowrap; }
-.loy-mech-t small { overflow: hidden; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); text-overflow: ellipsis; white-space: nowrap; }
-.loy-mech.is-off .loy-mech-dot { filter: grayscale(1); opacity: .5; }
-.loy-mech.is-off .loy-mech-t { opacity: .6; }
-
-.loy-board.is-still .loy-tier,
-.loy-board.is-still .loy-mech { animation: none; }
+.loy-board.is-still .loy-tier { animation: none; }
 
 @keyframes loy-bx-in {
     from { opacity: 0; transform: translateY(16px) scale(.985); }
@@ -6028,8 +7061,6 @@ button.loy-switch:focus-visible { outline: 2px solid rgb(var(--brand-600, 192 90
     .loy-msg,
     .loy-msg-ind,
     .loy-msg-icon,
-    .loy-seg-ind,
-    .loy-dist i,
     .loy-tier,
     button.loy-switch,
     button.loy-switch::after { transition: none; }
@@ -6040,7 +7071,6 @@ button.loy-switch:focus-visible { outline: 2px solid rgb(var(--brand-600, 192 90
     .loy-bx.is-focus,
     .loy-tier,
     .loy-tier:hover .loy-tier-sheen,
-    .loy-mech,
     .loy-chip.is-live::before,
     .loy-entry-qr::after,
     .loy-wa-bub,
@@ -6054,11 +7084,40 @@ button.loy-switch:focus-visible { outline: 2px solid rgb(var(--brand-600, 192 90
 .loy-prog-fact-text { font-size: 13.5px; font-weight: 600; line-height: 1.4; color: rgb(var(--gray-900, 28 25 23)); overflow-wrap: anywhere; }
 
 .loy-prog-note { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: #B45309; }
+
+/* Dentro de «Registro solo» (csModal): los dos grupos («Toda la empresa» / «Solo en …») y la nota de lo que pasa sin datos. */
+.loy-form-sec { margin: 8px 0 0; padding-top: 12px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-form-sec b { display: block; font-size: 13.5px; color: rgb(var(--gray-800, 41 37 36)); }
+#lp_sec_all .loy-form-sec { margin-top: 0; padding-top: 0; border-top: 0; }
+.loy-form-help { margin: 0; font-size: 12px; line-height: 1.4; color: rgb(var(--gray-400, 168 162 158)); }
+
+/*  «Tarjetas impresas» (csModal con body propio): entregar una, lote nuevo y
+    la lista de lotes. El body de csModal no trae margen: lo pone .loy-batch.
+    Altos y letra con !important: compact.css los pisa en input[type=text]. */
+.loy-batch { display: flex; flex-direction: column; gap: 18px; padding: 18px 24px 8px; }
+.loy-batch-sec { display: flex; flex-direction: column; gap: 4px; }
+.loy-batch-sec + .loy-batch-sec { padding-top: 16px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.loy-batch-sec > b { font-size: 14px; color: rgb(var(--gray-800, 41 37 36)); }
+.loy-batch-sec > small { font-size: 12px; line-height: 1.4; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-batch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+input.loy-batch-input { flex: 1 1 160px; min-width: 0; height: 40px !important; padding: 0 12px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 10px; background: #FFFFFF; font-size: 14px !important; font-variant-numeric: tabular-nums; color: rgb(var(--gray-900, 28 25 23)); }
+input.loy-batch-input:focus { outline: none; border-color: rgb(var(--brand-600, 82 72 156)); box-shadow: 0 0 0 3px rgb(var(--brand-600, 82 72 156) / .15); }
+input.loy-batch-input.is-phone { flex-basis: 140px; }
+input.loy-batch-input.is-qty { flex: 0 0 84px; text-align: right; font-weight: 700; }
+.loy-batch-unit { font-size: 13px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-batch-row button.loy-act { height: 40px; }
+.loy-batch-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+.loy-batch-item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgb(var(--gray-100, 245 244 250)); }
+.loy-batch-tx { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.loy-batch-tx b { font-size: 13.5px; color: rgb(var(--gray-800, 41 37 36)); }
+.loy-batch-tx small { font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-batch-item button.loy-act { height: 34px; padding: 0 10px; font-size: 12.5px; }
+.loy-batch-empty { font-size: 13px; color: rgb(var(--gray-500, 120 113 108)); }
 .loy-prog-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 a.loy-act { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; background: rgb(var(--gray-100, 245 244 250)); font-size: 12px; font-weight: 600; color: rgb(var(--gray-700, 68 64 60)); white-space: nowrap; text-decoration: none; }
 a.loy-act:hover { background: rgb(var(--gray-200, 231 229 228)); color: rgb(var(--gray-900, 28 25 23)); }
 
-/*  Ficha: las barras de avance (sellos hacia el premio, gasto hacia el siguiente
+/*  Ficha: las barras de avance (sellos hacia el premio, compras hacia el siguiente
     nivel). La barra lleva el color de la tarjeta (--loy-bar) y se llena al abrir. */
 .loy-progress { display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; border-radius: 12px; background: rgb(var(--gray-100, 245 244 250)); }
 .loy-progress-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; color: rgb(var(--gray-500, 120 113 108)); }
@@ -6072,6 +7131,27 @@ a.loy-act:hover { background: rgb(var(--gray-200, 231 229 228)); color: rgb(var(
 @media (prefers-reduced-motion: reduce) {
     .loy-progress-bar i { transition: none; }
 }
+
+/*  Regalos de nivel (cortesía o kit). En la ficha: cada regalo de la tarjeta;
+    el que falta canjear, con borde verde. En «Tipo de tarjeta»: los productos
+    del regalo, cada uno con sus piezas y su botón para quitarlo. */
+.loy-gifts { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: rgb(var(--gray-100, 245 244 250)); }
+.loy-gift { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: #FFFFFF; }
+.loy-gift.is-pending { border-color: #34D399; background: #ECFDF5; }
+.loy-gift-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.loy-gift-top b { font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-gift-top span { flex: none; font-size: 11.5px; font-weight: 600; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-gift.is-pending .loy-gift-top span { color: #047857; }
+.loy-gift p { margin: 0; font-size: 12.5px; color: rgb(var(--gray-700, 68 64 60)); }
+.loy-gift small { font-size: 11.5px; color: rgb(var(--gray-500, 120 113 108)); }
+
+.loy-gift-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.loy-gift-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 10px; background: rgb(var(--gray-100, 245 244 250)); font-size: 13px; }
+.loy-gift-list li b { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; color: rgb(var(--gray-900, 28 25 23)); }
+.loy-gift-list li span { flex: none; color: rgb(var(--gray-500, 120 113 108)); }
+.loy-gift-list .is-empty { justify-content: center; color: rgb(var(--gray-500, 120 113 108)); }
+button.loy-gift-del { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 8px; color: rgb(var(--gray-500, 120 113 108)); }
+button.loy-gift-del:hover { background: rgb(239 68 68 / .12); color: #DC2626; }
 
 /* Ficha: el cumpleaños del cliente, con «Cambiar» a la derecha. */
 .loy-bday { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgb(var(--gray-100, 245 244 250)); }
@@ -6149,28 +7229,120 @@ body.dark-mode .loy-avatar { background: rgb(var(--brand-600, 192 90 64) / .18);
 body.dark-mode .loy-avatar.is-empty { background: rgb(255 255 255 / .06); color: var(--dk-muted, #9CA3AF); }
 
 
-body.dark-mode .loy-menu-list { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); box-shadow: 0 12px 28px -10px rgb(0 0 0 / .6); }
-body.dark-mode button.loy-menu-item { color: var(--dk-text, #F3F4F6); }
-body.dark-mode button.loy-menu-item:hover,
-body.dark-mode button.loy-menu-item:focus-visible { background: rgb(255 255 255 / .08); color: #FFFFFF; }
-body.dark-mode button.loy-menu-item.is-danger:hover,
-body.dark-mode button.loy-menu-item.is-danger:focus-visible { background: rgb(239 68 68 / .22); color: #FCA5A5; }
+body.dark-mode .loy-tile-top b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-sec-empty,
+body.dark-mode .loy-tile-info > small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-filter { border-color: var(--dk-line, #374151) !important; background: var(--dk-card, #1F2A37); color: var(--dk-text, #F3F4F6); }
+body.dark-mode button.loy-filter:hover { border-color: var(--dk-line-hi, #4B5563) !important; color: #FFFFFF; }
+body.dark-mode button.loy-filter.is-on { border-color: #F3F4F6 !important; background: #F3F4F6; color: #111827; }
+body.dark-mode button.loy-filter em { background: rgb(255 255 255 / .1); }
+body.dark-mode button.loy-filter.is-on em { background: rgb(0 0 0 / .1); }
+body.dark-mode .loy-tile { background: var(--dk-card, #1F2A37); box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 14px 30px -18px rgb(0 0 0 / .7); }
+body.dark-mode .loy-tile-fig { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .32), rgb(225 29 72 / .14)); }
+body.dark-mode .loy-state { background: rgb(239 68 68 / .18); color: #FCA5A5; }
+body.dark-mode .loy-state.is-on { background: rgb(16 185 129 / .18); color: #6EE7B7; }
+body.dark-mode button.loy-tile-new { border-color: rgb(var(--brand-300, 196 181 253) / .4); background: rgb(255 255 255 / .03); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode button.loy-tile-new:hover { border-color: rgb(var(--brand-300, 196 181 253) / .7); background: rgb(255 255 255 / .06); }
 
-body.dark-mode .loy-goal-q,
-body.dark-mode button.loy-struct,
-body.dark-mode .loy-struct-facts p { color: var(--dk-text, #F3F4F6); }
-body.dark-mode button.loy-goal-chip,
-body.dark-mode button.loy-struct { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); }
-body.dark-mode button.loy-goal-chip { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode button.loy-goal-chip:hover { color: var(--dk-text, #F3F4F6); }
-body.dark-mode button.loy-goal-chip.is-on,
-body.dark-mode button.loy-struct.is-on { border-color: rgb(var(--brand-300, 232 166 143)); background: rgb(var(--brand-600, 192 90 64) / .18); color: rgb(var(--brand-300, 232 166 143)); }
-body.dark-mode button.loy-struct.is-on { color: var(--dk-text, #F3F4F6); }
-body.dark-mode .loy-struct-text,
-body.dark-mode .loy-struct-level,
-body.dark-mode .loy-struct-facts small { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode .loy-struct-level i:not(.is-on) { background: var(--dk-line, #374151); }
-body.dark-mode .loy-struct-detail { background: rgb(255 255 255 / .04); }
+/* Asistente de tipos en oscuro. */
+body.dark-mode .loy-wz { --wz-ink: var(--dk-text, #F3F4F6); background: var(--dk-bg, #111827); }
+body.dark-mode .loy-wz-bar { background: var(--dk-card, #1F2A37); box-shadow: 0 1px 0 var(--dk-line, #374151), 0 12px 28px -18px rgb(0 0 0 / .7); }
+body.dark-mode .loy-wz-dock { background: linear-gradient(rgb(17 24 39 / 0), var(--dk-bg, #111827) 22px); }
+body.dark-mode .loy-wz-id small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-back,
+body.dark-mode button.loy-wz-btn.is-soft { background: rgb(255 255 255 / .08); color: var(--dk-text, #F3F4F6); }
+body.dark-mode button.loy-wz-back:hover,
+body.dark-mode button.loy-wz-btn.is-soft:hover { background: rgb(255 255 255 / .16); color: #FFFFFF; }
+body.dark-mode .loy-wz-steps li + li::before { background: var(--dk-line-hi, #4B5563); }
+body.dark-mode button.loy-wz-step { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); color: var(--dk-text, #F3F4F6); }
+body.dark-mode button.loy-wz-step.is-on { border-color: transparent; background: var(--wz-grad); color: #FFFFFF; }
+body.dark-mode button.loy-wz-step.is-done { border-color: rgb(var(--brand-300, 196 181 253) / .45); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode button.loy-wz-step:disabled { background: transparent; color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-step:not(:disabled):not(.is-on):hover { border-color: rgb(var(--brand-300, 196 181 253) / .7); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-wz-step-n { background: rgb(255 255 255 / .08); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-save { border-color: rgb(var(--brand-300, 196 181 253)); background: transparent; color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode button.loy-wz-save:hover { background: rgb(var(--brand-600, 82 72 156)); color: #FFFFFF; }
+body.dark-mode .loy-wz-head { border-color: var(--dk-line, #374151); }
+body.dark-mode .loy-wz-aside { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .32), rgb(225 29 72 / .12)); }
+body.dark-mode .loy-wz-state,
+body.dark-mode .loy-wz-qr,
+body.dark-mode .loy-wz-gives { background: var(--dk-panel, #29374A); }
+body.dark-mode .loy-wz-phone { background: #05060A; box-shadow: inset 0 0 0 2px #23222F, 0 44px 80px -40px rgb(0 0 0 / .7); }
+body.dark-mode .loy-wz-phone::before { background: #23222F; }
+body.dark-mode .loy-wz-phone::after { background: linear-gradient(#23222F 0 32px, transparent 32px 64px, #23222F 64px 128px, transparent 128px 144px, #23222F 144px 208px); }
+body.dark-mode .loy-wz-glass { background: #0B1018; }
+body.dark-mode .loy-wz-island { background: #000000; }
+body.dark-mode .loy-wz-home { background: #E5E7EB; }
+body.dark-mode .loy-wz-qr p,
+body.dark-mode .loy-wz-gives p,
+body.dark-mode .loy-wz-store small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-wz-store-av { background: #1E2836; color: #9AA6B8; }
+body.dark-mode .loy-wz-gives b > i,
+body.dark-mode .loy-wz-gives b > svg,
+body.dark-mode .loy-wz-hero.is-slot > span { color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-wz-hero.is-slot { border-color: rgb(var(--brand-300, 196 181 253) / .4); background: rgb(255 255 255 / .03); }
+body.dark-mode .loy-wz-wait { background: rgb(245 158 11 / .16); color: #FCD34D; }
+body.dark-mode .loy-wz-kind-tag { background: rgb(var(--brand-600, 82 72 156) / .3); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-wz-q,
+body.dark-mode input.loy-wz-lv-name,
+body.dark-mode .loy-wz-row-tx b,
+body.dark-mode .loy-wz-lines li b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-wz-lead,
+body.dark-mode .loy-wz-kind-tx,
+body.dark-mode .loy-wz-label,
+body.dark-mode .loy-wz-lv-tx small,
+body.dark-mode .loy-wz-row-tx span,
+body.dark-mode .loy-wz-lines li { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-kind { background: var(--dk-card, #1F2A37); box-shadow: 0 0 0 1.5px var(--dk-line, #374151), 0 14px 30px -22px rgb(0 0 0 / .8); }
+body.dark-mode button.loy-wz-kind:hover { box-shadow: 0 0 0 1.5px rgb(var(--brand-300, 196 181 253) / .55), 0 22px 40px -22px rgb(0 0 0 / .9); }
+body.dark-mode button.loy-wz-kind.is-on { box-shadow: 0 0 0 3px rgb(var(--brand-300, 196 181 253)), 0 22px 40px -22px rgb(var(--brand-600, 82 72 156) / .9); }
+body.dark-mode .loy-wz-kind-fig { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .38), rgb(225 29 72 / .14)); }
+body.dark-mode button.loy-wz-kind.is-on .loy-wz-kind-fig { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .6), rgb(225 29 72 / .24)); }
+body.dark-mode button.loy-wz-kind > small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-wz-lv,
+body.dark-mode button.loy-wz-pct,
+body.dark-mode button.loy-wz-give-b,
+body.dark-mode button.loy-wz-chip { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-wz-lv.is-open { border-color: var(--c); }
+body.dark-mode button.loy-wz-opt,
+body.dark-mode .loy-wz-up.has-img { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); }
+body.dark-mode button.loy-wz-opt.is-on { border-color: rgb(var(--brand-300, 196 181 253)); box-shadow: 0 0 0 3px rgb(var(--brand-600, 82 72 156) / .35); }
+body.dark-mode .loy-wz-opt-fig { background: rgb(255 255 255 / .05); }
+body.dark-mode button.loy-wz-opt.is-on .loy-wz-opt-fig { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .45), rgb(225 29 72 / .18)); }
+body.dark-mode .loy-wz-opt-tx small,
+body.dark-mode .loy-wz-up-tx small,
+body.dark-mode .loy-wz-help { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-up-pick { border-color: rgb(var(--brand-300, 196 181 253) / .45); background: rgb(255 255 255 / .03); }
+body.dark-mode button.loy-wz-up-pick:hover,
+body.dark-mode .loy-wz-up.is-over button.loy-wz-up-pick { border-color: rgb(var(--brand-300, 196 181 253) / .8); background: rgb(var(--brand-600, 82 72 156) / .14); }
+body.dark-mode .loy-wz-up-ic { background: rgb(var(--brand-600, 82 72 156) / .25); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-wz-swatch.is-image:has(svg) { background: repeating-linear-gradient(45deg, #2B3546 0 6px, #232C3B 6px 12px); }
+body.dark-mode button.loy-wz-pct.is-on { border-color: rgb(var(--brand-300, 196 181 253)); background: rgb(var(--brand-600, 82 72 156) / .25); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode button.loy-wz-give-b.is-on { border-color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--dk-card, #1F2A37)); color: #FFFFFF; }
+body.dark-mode .loy-wz-lv + .loy-wz-lv::before { background: var(--dk-line, #374151); }
+body.dark-mode input.loy-wz-lv-name { border-color: var(--dk-line-hi, #4B5563); }
+body.dark-mode input.loy-wz-lv-name:hover,
+body.dark-mode input.loy-wz-lv-name:focus { background: var(--dk-panel, #29374A); }
+body.dark-mode .loy-wz-lv-bar > span { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode button.loy-wz-lv-more { background: rgb(255 255 255 / .08); color: var(--dk-text, #F3F4F6); }
+body.dark-mode button.loy-wz-lv-more:hover { background: rgb(255 255 255 / .16); }
+body.dark-mode .loy-wz-lv.is-open button.loy-wz-lv-more { background: color-mix(in srgb, var(--c) 26%, var(--dk-card, #1F2A37)); color: #FFFFFF; }
+body.dark-mode .loy-wz-unit > span,
+body.dark-mode .loy-wz-fixed,
+body.dark-mode .loy-wz-example { border-color: var(--dk-line, #374151); background: var(--dk-panel, #29374A); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-wz-lv-body > .loy-wz-example { background: none; color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-wz-lv-body button.loy-wz-pct.is-on { border-color: var(--c); background: color-mix(in srgb, var(--c) 22%, var(--dk-card, #1F2A37)); color: #FFFFFF; }
+body.dark-mode .loy-wz-lv-foot { border-color: var(--dk-line, #374151); }
+body.dark-mode .loy-wz-tip { background: rgb(var(--brand-600, 82 72 156) / .18); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-wz-tip.is-warn { background: rgb(245 158 11 / .14); color: #FCD34D; }
+body.dark-mode .loy-wz-sum,
+body.dark-mode .loy-wz-row + .loy-wz-row { border-color: var(--dk-line, #374151); }
+body.dark-mode .loy-wz-row-ic { background: rgb(var(--brand-600, 82 72 156) / .25); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-wz-error { background: rgb(239 68 68 / .14); color: #FCA5A5; }
+body.dark-mode .loy-wz .select2-container--default .select2-selection--single { border-color: var(--dk-line, #374151); background: var(--dk-panel, #29374A); }
+body.dark-mode .loy-wz .select2-container--default .select2-selection--single .select2-selection__rendered { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-wz .select2-dropdown,
+body.dark-mode .loy-wz .select2-search--dropdown .select2-search__field { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); color: var(--dk-text, #F3F4F6); }
 
 body.dark-mode .loy-detail-name,
 body.dark-mode .loy-detail-title { color: var(--dk-text, #F3F4F6); }
@@ -6180,6 +7352,8 @@ body.dark-mode button.loy-act:hover { background: rgb(255 255 255 / .16); color:
 body.dark-mode button.loy-act.is-danger:hover { background: rgb(239 68 68 / .22); color: #FCA5A5; }
 body.dark-mode button.loy-act.is-strong { background: rgb(var(--brand-600, 82 72 156) / .25); color: rgb(var(--brand-300, 196 181 253)); }
 body.dark-mode button.loy-act.is-strong:hover { background: rgb(var(--brand-600, 82 72 156) / .35); color: #FFFFFF; }
+body.dark-mode button.loy-act.is-main { background: rgb(var(--brand-600, 82 72 156)); color: #FFFFFF; }
+body.dark-mode button.loy-act.is-main:hover { background: rgb(var(--brand-500, 109 91 208)); color: #FFFFFF; }
 
 body.dark-mode #modalLoyDetail .cus-tile { background: var(--dk-panel, #29374A); }
 
@@ -6191,16 +7365,6 @@ body.dark-mode .loy-share-off { color: #FCD34D; }
 body.dark-mode .loy-share-link button.loy-act:not(:hover) { background: rgb(255 255 255 / .08); }
 
 body.dark-mode .loy-bx { background: var(--dk-card, #1F2A37); box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 14px 30px -18px rgb(0 0 0 / .7); }
-body.dark-mode .loy-seg,
-body.dark-mode .loy-mech,
-body.dark-mode .loy-dist { background: var(--dk-panel, #29374A); }
-body.dark-mode .loy-seg-ind { background: var(--dk-card, #1F2A37); box-shadow: inset 0 0 0 1px rgb(var(--brand-300, 196 181 253) / .45); }
-body.dark-mode button.loy-seg-b { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode button.loy-seg-b.is-on { color: rgb(var(--brand-300, 196 181 253)); }
-body.dark-mode button.loy-seg-b em { background: rgb(255 255 255 / .08); }
-body.dark-mode .loy-mech-t b { color: var(--dk-text, #F3F4F6); }
-body.dark-mode .loy-mech-t small,
-body.dark-mode .loy-dist-l { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .loy-prog-fact,
 body.dark-mode .loy-bx .loy-prog-fact,
 body.dark-mode .loy-kpi,
@@ -6228,6 +7392,59 @@ body.dark-mode .loy-msg-lead,
 body.dark-mode .loy-wa-cap,
 body.dark-mode .loy-prog-fact-label { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .loy-prog-note { color: #FCD34D; }
+body.dark-mode .loy-form-sec { border-color: var(--dk-line, #374151); color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-form-sec b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-batch-sec + .loy-batch-sec { border-color: var(--dk-line, #374151); }
+body.dark-mode .loy-batch-sec > b,
+body.dark-mode .loy-batch-tx b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-batch-sec > small,
+body.dark-mode .loy-batch-tx small,
+body.dark-mode .loy-batch-unit,
+body.dark-mode .loy-batch-empty { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode input.loy-batch-input { border-color: var(--dk-line, #374151); background: var(--dk-panel, #29374A); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-batch-item { background: rgb(255 255 255 / .05); }
+body.dark-mode button.loy-ptab,
+body.dark-mode button.loy-reg-card,
+body.dark-mode button.loy-reg-tone { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); }
+body.dark-mode button.loy-ptab { border-color: transparent; }
+body.dark-mode button.loy-ptab.is-on,
+body.dark-mode button.loy-reg-card.is-on,
+body.dark-mode button.loy-reg-tone.is-on { border-color: rgb(var(--brand-300, 196 181 253)); box-shadow: 0 0 0 4px rgb(var(--brand-600, 82 72 156) / .3); }
+body.dark-mode button.loy-ptab > svg,
+body.dark-mode .loy-reg-seg { background: rgb(255 255 255 / .08); }
+body.dark-mode .loy-ptab-tx b,
+body.dark-mode .loy-reg-qr-tx b,
+body.dark-mode .loy-reg-live b,
+body.dark-mode .loy-reg-q h3,
+body.dark-mode button.loy-reg-card strong,
+body.dark-mode button.loy-reg-tone b,
+body.dark-mode .loy-reg-ask b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-ptab-tx small,
+body.dark-mode .loy-reg-qr-tx small,
+body.dark-mode .loy-reg-live small,
+body.dark-mode .loy-reg-q > p,
+body.dark-mode button.loy-reg-card small,
+body.dark-mode button.loy-reg-tone small,
+body.dark-mode .loy-reg-ask small,
+body.dark-mode .loy-reg-hint,
+body.dark-mode .loy-reg-foot small { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-reg-qr,
+body.dark-mode .loy-reg-asks,
+body.dark-mode .loy-reg-ask + .loy-reg-ask { border-color: var(--dk-line, #374151); }
+body.dark-mode .loy-reg-live { background: rgb(34 197 94 / .12); }
+body.dark-mode .loy-reg-live.is-off { background: rgb(245 158 11 / .12); }
+body.dark-mode .loy-reg-seg button.is-on { background: var(--dk-panel, #29374A); color: rgb(var(--brand-300, 196 181 253)); }
+body.dark-mode .loy-reg-says { background: rgb(var(--brand-600, 82 72 156) / .2); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-reg-foot { border-color: var(--dk-line, #374151); background: var(--dk-panel, #29374A); }
+body.dark-mode .loy-reg-side { background: linear-gradient(160deg, rgb(var(--brand-600, 82 72 156) / .25), rgb(225 29 72 / .1)); }
+/* El teléfono enseña la página del cliente en claro (así la ve él): dark-mode.css no le pinta los títulos. */
+body.dark-mode .loy-reg-after { background: rgb(255 255 255 / .06); color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-rp-box h4,
+body.dark-mode .loy-rp-store b,
+body.dark-mode .loy-rp-off b { color: #0F172A; }
+body.dark-mode button.loy-reg-link,
+body.dark-mode button.loy-reg-tone em,
+body.dark-mode .loy-reg-tag { color: rgb(var(--brand-300, 196 181 253)); }
 body.dark-mode .loy-prog-acts button.loy-act:not(:hover),
 body.dark-mode a.loy-act { background: rgb(255 255 255 / .08); color: var(--dk-text, #F3F4F6); }
 body.dark-mode a.loy-act:hover { background: rgb(255 255 255 / .16); color: #FFFFFF; }
@@ -6241,6 +7458,19 @@ body.dark-mode .loy-progress-bar { background: rgb(255 255 255 / .1); }
 body.dark-mode .loy-bday-date { color: var(--dk-text, #F3F4F6); }
 body.dark-mode .loy-bday-sub { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .loy-bday button.loy-act:not(:hover) { background: rgb(255 255 255 / .08); }
+body.dark-mode .loy-gifts,
+body.dark-mode .loy-gift-list li { background: var(--dk-panel, #29374A); }
+body.dark-mode .loy-gift { background: var(--dk-card, #1F2A37); }
+body.dark-mode .loy-gift.is-pending { border-color: rgb(52 211 153 / .5); background: rgb(16 185 129 / .12); }
+body.dark-mode .loy-gift-top b,
+body.dark-mode .loy-gift-list li b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-gift p { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .loy-gift-top span,
+body.dark-mode .loy-gift small,
+body.dark-mode .loy-gift-list li span,
+body.dark-mode button.loy-gift-del { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .loy-gift.is-pending .loy-gift-top span { color: #6EE7B7; }
+body.dark-mode button.loy-gift-del:hover { background: rgb(239 68 68 / .22); color: #FCA5A5; }
 
 body.dark-mode .loy-wallet { color: var(--dk-muted, #9CA3AF); }
 
@@ -6716,14 +7946,17 @@ body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
 #modalOrderPay button.pa-bal-chip:hover { border-color: var(--pa-muted); }
 #modalOrderPay button.pa-bal-chip.is-on { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); color: var(--pa-brand-ink); }
 
-/* -- Cobro de Ventas: ¿A dónde entra el dinero? y Tip de caja (maqueta D:\desktop\server\index.html) --
+/* -- Cobro de Ventas y Pedidos: ¿A dónde entra el dinero? y Tip de caja (maqueta D:\desktop\server\index.html) --
    Debajo de las formas de pago, lo de la fila activa: la caja (efectivo) o las
    cuentas de la empresa en tarjetas que se tocan (tarjeta y transferencia).
    «Nueva cuenta» abre su forma encima del cobro, como la confirmación
    (.pa-confirm). Usa las variables --pa-* de pedido-cobro.css, que ya cambian
-   en oscuro. is-sale: la ventana es más alta que la de Pedidos. */
-#modalOrderPay.is-sale { --pa-h: 720px; }
-#modalOrderPay.is-sale.is-touch { --pa-h: 780px; }
+   en oscuro. is-sale (Ventas) y has-dest (Pedidos, con cuentas): la ventana
+   es más alta que la de Pedidos sin cuentas. */
+#modalOrderPay.is-sale,
+#modalOrderPay.has-dest { --pa-h: 720px; }
+#modalOrderPay.is-sale.is-touch,
+#modalOrderPay.has-dest.is-touch { --pa-h: 780px; }
 
 #modalOrderPay .pa-dest .pa-label { align-items: center; }
 #modalOrderPay .pa-dest .pa-label > span { display: inline-flex; align-items: center; gap: 5px; }
@@ -6775,15 +8008,6 @@ body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
 }
 #modalOrderPay .pa-acct-method input { width: 16px; height: 16px; accent-color: var(--pa-brand); }
 #modalOrderPay .pa-acct-method:has(input:checked) { border-color: var(--pa-brand-line); background: var(--pa-brand-bg); }
-
-/* Cajero sin cuentas para la forma elegida: no puede dar de alta una. */
-#modalOrderPay .pa-dest .pa-hint.is-bad {
-    padding: 8px 10px;
-    border: 1px solid var(--pa-bad-line);
-    border-radius: 10px;
-    background: var(--pa-bad-bg);
-    color: var(--pa-bad);
-}
 
 /* -- Vendido: apartados (plan-ventas-saldo.html, F4) --
    .his-off: en el Tipo «Apartados» el periodo no filtra (historial.js › paintKind).

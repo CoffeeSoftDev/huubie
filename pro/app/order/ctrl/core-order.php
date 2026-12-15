@@ -592,6 +592,105 @@ class core extends mdl {
         return round($total - $paid, 2) <= 0.005 ? self::PAID : self::PENDING;
     }
 
+    // -- Cuentas destino (¿A dónde entra el dinero?) --
+
+    // Las cuentas activas que ve la sucursal, como las pinta el cobro (id, banco, 4 dígitos, alias, formas).
+    protected function bankAccountsOf($branchId) {
+        return array_map(fn ($a) => $this->bankAccountView($a), $this->qBankAccounts($this->companyId(), $branchId));
+    }
+
+    // «Nueva cuenta» del cobro: solo con la casilla de pos-ventas (Dueño y Supervisor), en Ventas y en Pedidos.
+    protected function canAddBankAccount() {
+        return Permission::can('pos-ventas', self::BANK_ACCOUNT);
+    }
+
+    /*  Nueva cuenta bancaria desde el cobro (Ventas y Pedidos): banco, últimos 4
+        dígitos, alias opcional, sus formas de pago (methods: ids de las formas con
+        cuenta de $branchId, al menos una) y su alcance (scope: 'company' toda la
+        empresa, 'branch' solo $branchId). Quien llama revisa el permiso.
+        Dentro de transaction(): fuera, _CUD cierra la conexión y qLastInsertId
+        da 0 (la cuenta se guardaba y el cobro decía que no). */
+    protected function bankAccountCreate($branchId) {
+        $bank   = strtolower(trim($this->post('bank')));
+        $last4  = trim($this->post('last4'));
+        $alias  = trim((string) preg_replace('/\s+/u', ' ', $this->post('alias')));
+        $branch = $this->bankAccountScopeInput($this->post('scope'), $branchId);
+
+        $problem = $this->bankAccountProblem($bank, $last4, $alias);
+        if ($problem !== '') return $this->fail(422, $problem);
+
+        $scope = [];
+
+        foreach ($this->qPaymentMethods($branchId) as $method) {
+            if ($this->needsAccount($method)) $scope[] = (int) $method['id'];
+        }
+
+        $methods = $this->bankAccountMethodsInput($this->post('methods'), $scope);
+
+        if ($methods === null) return $this->fail(422, 'Una de las formas de pago ya no está disponible. Cierra el cobro y vuelve a abrirlo.');
+        if (!$methods)         return $this->fail(422, 'Marca al menos una forma de pago de la cuenta.');
+
+        return $this->attempt(function () use ($bank, $last4, $alias, $branch, $branchId, $scope, $methods) {
+            return $this->transaction(function () use ($bank, $last4, $alias, $branch, $branchId, $scope, $methods) {
+                $twin = $this->qBankAccountTwin($this->companyId(), $bank, $last4);
+
+                if ($twin) return $this->fail(409, $this->bankAccountTwinText($twin, $branchId));
+
+                $this->must($this->qCreateBankAccount([
+                    'values' => ['company_id', 'branch_id', 'bank', 'last4', 'alias', 'user_id', 'active'],
+                    'data'   => [$this->companyId(), $branch, $bank, $last4, $alias === '' ? null : $alias, $this->userId() ?: null, 1]
+                ]), 'addBankAccount');
+
+                $id = $this->qLastInsertId();
+
+                if ($id <= 0) throw new RuntimeException('addBankAccount: sin id');
+
+                $this->must($this->qSetBankAccountMethods($id, $scope, $methods), 'addBankAccount formas');
+
+                return [
+                    'status'  => 200,
+                    'message' => 'Cuenta guardada.',
+                    'account' => $this->bankAccountView([
+                        'id' => $id, 'branch_id' => $branch, 'bank' => $bank, 'last4' => $last4, 'alias' => $alias, 'methods' => $methods
+                    ])
+                ];
+            });
+        }, 'No se pudo guardar la cuenta.');
+    }
+
+    /*  La cuenta a donde entra un pago: tarjeta o transferencia (accountKinds)
+        con al menos una cuenta dada de alta para esa forma en la sucursal que
+        cobra. Sin ninguna, el pago va sin cuenta (NULL, 09/12/2026). El
+        efectivo va a caja (NULL). Devuelve la fila de la cuenta, null si no
+        lleva, o la respuesta 422 si le falta. $accounts = bankAccountsFor(). */
+    protected function paymentAccount(array $payment, array $method, array $accounts) {
+        $covered = false;
+
+        foreach ($accounts as $a) {
+            if (in_array((int) $payment['method_id'], $a['method_ids'], true)) $covered = true;
+        }
+
+        if (!$this->needsAccount($method) || !$covered) return null;
+
+        $account = isset($accounts[$payment['account_id'] ?? 0]) ? $accounts[$payment['account_id']] : null;
+
+        // La cuenta tiene que ser de esa forma de pago (Catálogo › Cuentas bancarias).
+        if ($account && !in_array((int) $payment['method_id'], $account['method_ids'], true)) $account = null;
+
+        return $account ?: $this->fail(422, "Elige a qué cuenta entra el pago con {$method['name']}.");
+    }
+
+    // Las cuentas que ve la sucursal por id, con sus formas de pago (method_ids).
+    protected function bankAccountsFor($branchId) {
+        $list = [];
+
+        foreach ($this->qBankAccounts($this->companyId(), $branchId) as $a) {
+            $list[(int) $a['id']] = $a + ['method_ids' => $this->bankAccountView($a)['methods']];
+        }
+
+        return $list;
+    }
+
     // -- Corte cerrado --
 
     // '' = el pedido no cuenta en un corte cerrado. Si no, en cuál, para armar la frase.

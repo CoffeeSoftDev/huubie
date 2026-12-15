@@ -4,9 +4,14 @@
 
       registro.php?t=<token de 32 caracteres>   (loyalty_signup.token, uno por sucursal)
 
-    El cliente escribe su nombre, su WhatsApp (10 digitos) y, si quiere, su
-    cumpleaños (dia y mes). Recibe el tipo «de bienvenida» de Lealtad › Programa
-    con un numero de 8 digitos al azar.
+    Lo que pide lo elige cada sucursal (loyalty_signup, en Lealtad › Programa ›
+    Configurar; 2026-12-13_registro-discreto.sql): nombre y WhatsApp (10
+    digitos) no / opcional / obligatorio y el cumpleaños no / opcional. De
+    fabrica: nombre y WhatsApp obligatorios y cumpleaños si quiere. Estilo
+    «discreto» (un hotel): de usted, sobrio, y sin datos el cliente queda
+    como «Cliente 4821 7730». Recibe la tarjeta de la sucursal o, sin ella,
+    la «de bienvenida» de la empresa, con un numero de 8 digitos al azar.
+    Sin WhatsApp siempre es cliente nuevo y ve su tarjeta en pantalla.
 
     Reglas que no se ven en el codigo de un vistazo:
       - WhatsApp nuevo en la empresa: se crea el cliente y su tarjeta, y la
@@ -37,10 +42,11 @@ require_once __DIR__ . '/../order/mdl/mdl-whatsapp-agente.php';
 require_once __DIR__ . '/../order/mdl/mdl-whatsapp-recordatorios.php';
 require_once __DIR__ . '/../../core/helpers/_WhatsAppMeta.php';
 require_once __DIR__ . '/../order/mdl/mdl-lealtad-whatsapp.php';
+require_once __DIR__ . '/../order/mdl/mdl-lealtad-niveles.php';
 
 class PublicSignupPage extends mdl {
 
-    use LoyaltyCards, WhatsAppInbox, WhatsAppAgentFlow, WhatsAppReminders, LoyaltyWhatsApp, LoyaltyProgram;
+    use LoyaltyCards, WhatsAppInbox, WhatsAppAgentFlow, WhatsAppReminders, LoyaltyWhatsApp, LoyaltyProgram, LoyaltyLevels;
 
     const PER_IP    = 5;     // registros por hora desde una conexion
     const AGAIN_MIN = 10;    // minutos en que un telefono no recibe otra vez su tarjeta
@@ -55,6 +61,9 @@ class PublicSignupPage extends mdl {
         if (!preg_match('/^[a-f0-9]{32}$/', $token)) return null;
 
         $this->link = $this->qSignupByToken($token);
+
+        // Cómo se ve la tarjeta de bienvenida: el diseño de su tipo. 3 = de lealtad/ a pro/.
+        if ($this->link) $this->link['look'] = $this->loyaltyLook($this->link, 3);
 
         return $this->link;
     }
@@ -121,35 +130,42 @@ class PublicSignupPage extends mdl {
             return ['go' => 'wa'];
         }
 
-        $name   = trim((string) preg_replace('/\s+/u', ' ', (string) ($in['name'] ?? '')));
-        $phone  = $this->loyaltyPhone($in['phone'] ?? '');
-        $day    = (int) ($in['day'] ?? 0);
-        $month  = (int) ($in['month'] ?? 0);
-        $agree  = (string) ($in['agree'] ?? '') === '1';
-        $errors = [];
+        // Lo que pide esta sucursal (loyalty_signup): nombre y teléfono 0 no / 1 opcional / 2 obligatorio; cumpleaños 0 / 1. Lo que no pide no se lee.
+        $ask      = self::asks($this->link);
+        $you      = $this->link['style'] === 'discreet' ? 'su' : 'tu';
+        $name     = $ask['name'] ? trim((string) preg_replace('/\s+/u', ' ', (string) ($in['name'] ?? ''))) : '';
+        $rawPhone = $ask['phone'] ? trim((string) ($in['phone'] ?? '')) : '';
+        $phone    = $rawPhone !== '' ? $this->loyaltyPhone($rawPhone) : '';
+        $day      = $ask['birthday'] ? (int) ($in['day'] ?? 0) : 0;
+        $month    = $ask['birthday'] ? (int) ($in['month'] ?? 0) : 0;
+        $agree    = $phone !== '' && (string) ($in['agree'] ?? '') === '1';
+        $errors   = [];
 
-        if (mb_strlen($name, 'UTF-8') < 2 || !preg_match('/\p{L}/u', $name)) $errors['name'] = 'Escribe tu nombre.';
-        elseif (mb_strlen($name, 'UTF-8') > self::MAX_NAME)                  $errors['name'] = 'Tu nombre es muy largo: usa hasta ' . self::MAX_NAME . ' letras.';
+        if ($ask['name'] === 2 || $name !== '') {
+            if (mb_strlen($name, 'UTF-8') < 2 || !preg_match('/\p{L}/u', $name)) $errors['name'] = $ask['name'] === 2 ? ($you === 'su' ? 'Escriba su nombre.' : 'Escribe tu nombre.') : 'Revisa el nombre: al menos 2 letras, o déjalo vacío.';
+            elseif (mb_strlen($name, 'UTF-8') > self::MAX_NAME)                  $errors['name'] = 'El nombre es muy largo: usa hasta ' . self::MAX_NAME . ' letras.';
+        }
 
-        if ($phone === '') $errors['phone'] = 'Escribe tu WhatsApp: 10 dígitos.';
+        if ($ask['phone'] === 2 && $phone === '')     $errors['phone'] = $rawPhone === '' ? ($you === 'su' ? 'Escriba su WhatsApp: 10 dígitos.' : 'Escribe tu WhatsApp: 10 dígitos.') : 'Revisa el WhatsApp: 10 dígitos.';
+        elseif ($rawPhone !== '' && $phone === '')    $errors['phone'] = 'Revisa el WhatsApp: 10 dígitos, o déjalo vacío.';
 
         if (($day || $month) && !($day && $month && checkdate($month, $day, 2000))) $errors['birthday'] = 'Esa fecha no existe: revisa el día y el mes.';
 
         if ($errors) return ['errors' => $errors];
 
         // «mariana lópez» o «MARIANA LÓPEZ» → «Mariana López». Si ya trae mayúsculas y minúsculas, se respeta.
-        if ($name === mb_strtolower($name, 'UTF-8') || $name === mb_strtoupper($name, 'UTF-8')) {
+        if ($name !== '' && ($name === mb_strtolower($name, 'UTF-8') || $name === mb_strtoupper($name, 'UTF-8'))) {
             $name = mb_convert_case(mb_strtolower($name, 'UTF-8'), MB_CASE_TITLE, 'UTF-8');
         }
 
         if ($this->qSignupAttempts($ip, date('Y-m-d H:i:s', strtotime('-1 hour'))) >= self::PER_IP) {
             $this->qLogSignup($branchId, $ip, $phone, null, null, 'tope');
 
-            return ['errors' => ['form' => 'Recibimos muchos registros desde tu conexión en la última hora. Intenta más tarde o pide tu tarjeta en caja.']];
+            return ['errors' => ['form' => 'Recibimos muchos registros desde esta conexión en la última hora. Intenta más tarde o pide la tarjeta en caja.']];
         }
 
         // El mismo telefono otra vez en 10 minutos (doble clic, o alguien probando): no se le vuelve a mandar.
-        if ($this->qSignupPhoneRecent($phone, date('Y-m-d H:i:s', strtotime('-' . self::AGAIN_MIN . ' minutes')))) return ['go' => 'wa'];
+        if ($phone !== '' && $this->qSignupPhoneRecent($phone, date('Y-m-d H:i:s', strtotime('-' . self::AGAIN_MIN . ' minutes')))) return ['go' => 'wa'];
 
         $birthday = $day && $month ? sprintf('2000-%02d-%02d', $month, $day) : null;
         $typeId   = (int) $this->link['signup_type_id'];
@@ -157,7 +173,7 @@ class PublicSignupPage extends mdl {
         $done = $this->transaction(function () use ($branchId, $typeId, $name, $phone, $birthday, $agree, $ip) {
             $this->qLockSignup($branchId);
 
-            $found = $this->qSignupCustomer($branchId, $phone);
+            $found = $phone !== '' ? $this->qSignupCustomer($branchId, $phone) : null;
 
             if ($found) {
                 $customerId = (int) $found['id'];
@@ -174,26 +190,29 @@ class PublicSignupPage extends mdl {
                 return ['card_id' => $cardId, 'fresh' => false];
             }
 
+            // Sin nombre (no lo pide o no lo dio), el cliente queda como «Cliente 4821 7730», con el número de su tarjeta.
+            $number = $this->loyaltyFreshNumber($branchId);
+
             $this->must($this->qCreateCustomer([
                 'values' => ['name', 'phone', 'birthday', 'whatsapp_optin_at', 'branch_id', 'active'],
-                'data'   => [$name, $phone, $birthday, $agree ? date('Y-m-d H:i:s') : null, $branchId, 1]
+                'data'   => [$name !== '' ? $name : 'Cliente ' . self::spaced($number), $phone !== '' ? $phone : null, $birthday, $agree ? date('Y-m-d H:i:s') : null, $branchId, 1]
             ]), 'registro cliente');
 
             $customerId = $this->qLastInsertId();
             if ($customerId <= 0) throw new RuntimeException('registro: cliente sin id');
 
-            $cardId = $this->signupCard($customerId, $name, $typeId, $branchId);
+            $cardId = $this->signupCard($customerId, $name, $typeId, $branchId, $number);
 
             $this->must($this->qLogSignup($branchId, $ip, $phone, $customerId, $cardId, 'nueva'), 'registro bitacora');
 
             return ['card_id' => $cardId, 'fresh' => true];
         });
 
-        // La tarjeta ya quedo guardada: el WhatsApp va aparte y, si falla, la pagina sigue.
+        // La tarjeta ya quedo guardada: el WhatsApp va aparte (solo si dejó su número) y, si falla, la pagina sigue.
         $wa = false;
 
         try {
-            $card = $this->qCard($done['card_id'], $branchId);
+            $card = $phone !== '' ? $this->qCard($done['card_id'], $branchId) : null;
             $sent = $card ? $this->loyaltySendCard($card, $phone) : ['status' => 'skip'];
             $wa   = in_array($sent['status'], ['sent', 'simulated'], true);
         } catch (Throwable $e) {
@@ -205,18 +224,36 @@ class PublicSignupPage extends mdl {
         return ['go' => 'tarjeta.php?t=' . rawurlencode($this->loyaltyCardToken($done['card_id'])) . '&nueva=' . ($wa ? 'wa' : '1')];
     }
 
-    // La tarjeta de bienvenida: 8 digitos al azar y su enlace desde ya.
-    private function signupCard($customerId, $holder, $typeId, $branchId) {
-        $number = $this->loyaltyFreshNumber($branchId);
+    /*  Lo que pide el registro de la sucursal, ya acotado: name y phone 0 no /
+        1 opcional / 2 obligatorio; birthday 0 / 1. */
+    public static function asks($link) {
+        return [
+            'name'     => $link ? max(0, min(2, (int) $link['ask_name'])) : 2,
+            'phone'    => $link ? max(0, min(2, (int) $link['ask_phone'])) : 2,
+            'birthday' => $link ? min(1, max(0, (int) $link['ask_birthday'])) : 1
+        ];
+    }
+
+    // «48217730» → «4821 7730»: como se lee en la tarjeta formal.
+    public static function spaced($number) {
+        return trim(chunk_split((string) $number, 4, ' '));
+    }
+
+    // La tarjeta de bienvenida: 8 digitos al azar (o el que ya se apartó, $number) y su enlace desde ya.
+    private function signupCard($customerId, $holder, $typeId, $branchId, $number = '') {
+        $number = $number !== '' ? $number : $this->loyaltyFreshNumber($branchId);
         $token  = $this->loyaltyFreshToken();
 
         $this->must($this->qCreateCard([
             'values' => ['number', 'token', 'holder', 'branch_id', 'card_type_id', 'customer_id', 'active'],
-            'data'   => [$number, $token, mb_substr($holder, 0, self::MAX_NAME, 'UTF-8'), $branchId, $typeId, $customerId, 1]
+            'data'   => [$number, $token, $holder !== '' ? mb_substr($holder, 0, self::MAX_NAME, 'UTF-8') : null, $branchId, $typeId, $customerId, 1]
         ]), 'registro tarjeta');
 
         $id = $this->qLastInsertId();
         if ($id <= 0) throw new RuntimeException('registro: tarjeta sin id');
+
+        // Si el tipo de bienvenida tiene niveles, nace en el que le tocan sus compras; si ese da regalo, ya lo ganó (se canjea en caja).
+        $this->loyaltyPlaceCard($branchId, $id);
 
         return $id;
     }
@@ -324,6 +361,19 @@ $light = $lum > 0.55;
 $glow  = !$light && $lum > 0.24;
 $ink   = $light ? "color-mix(in srgb, {$color} 22%, #0F172A)" : '#FFFFFF';
 
+/*  El diseño de su tipo (sólido, degradado o imagen; horizontal o vertical; su
+    logo). Con imagen la letra de la tarjeta es blanca con sombra: $cl, $cInk y
+    $cGlow solo valen para la tarjeta. $bgCss: la imagen, sin nada que rompa el CSS. */
+$look     = $link && isset($link['look']) ? $link['look'] : ['design' => 'solid', 'orientation' => 'horizontal', 'face' => 'full', 'code' => 'qr', 'bg' => '', 'logo' => '', 'header' => ''];
+$design   = $look['design'];
+$vertical = $look['orientation'] === 'vertical';
+$formal   = ($look['face'] ?? 'full') === 'formal';   // la cara formal: solo la marca y el número
+$cl       = $light && $design !== 'image';
+$cInk     = $design === 'image' ? '#FFFFFF' : $ink;
+$cGlow    = $design === 'image' ? true : $glow;
+$bgCss    = preg_replace('/["\'\\\\<>\s]/', '', (string) $look['bg']);
+$heroCss  = preg_replace('/["\'\\\\<>\s]/', '', (string) ($look['header'] ?? ''));
+
 $store = '';
 $logo  = '';
 $perk  = '';
@@ -340,6 +390,17 @@ if ($link) {
     if ($goal > 0)                                 $perk = '1 sello por cada ' . $short($link['stamp_amount']) . ' que pagas. Con ' . $goal . ' sellos: ' . trim((string) $link['reward_name']) . '.';
     elseif ((float) $link['discount_percent'] > 0) $perk = $pct($link['discount_percent']) . ' de descuento en cada compra.';
     elseif ((float) $link['points_percent'] > 0)   $perk = $pct($link['points_percent']) . ' de lo que pagas regresa a tu monedero.';
+    elseif (trim((string) $link['gift_name']) !== '') $perk = trim((string) $link['gift_name']) . ' de regalo.';
+
+    // Con niveles, nace en el primero (qSignupByToken ya trae lo que da) o llega a él con las compras que pida, y sube con sus compras.
+    if (trim((string) $link['level']) !== '') {
+        // Lo que pide el primero, en la medida de la tarjeta (como LoyaltyLevels::levelGoalText): «3 compras», «1 visita», «$500».
+        $min    = (int) $link['level_min'];
+        $metric = (string) $link['level_metric'];
+        $need   = $metric === 'spend' ? '$' . number_format($min) : $min . ($metric === 'visits' ? ($min === 1 ? ' visita' : ' visitas') : ($min === 1 ? ' compra' : ' compras'));
+        $first  = $min > 0 ? 'Con ' . $need . ' llegas a Nivel ' : 'Nivel ';
+        $perk   = $first . trim((string) $link['level']) . ($perk !== '' ? ': ' . $perk : '.') . ' Sube de nivel ' . (['visits' => 'con tus visitas', 'spend' => 'con lo que compras'][$metric] ?? 'con tus compras') . '.';
+    }
 
     if ($goal > 0)                                 $cardValue = ['Sellos', (string) $goal];
     elseif ((float) $link['discount_percent'] > 0) $cardValue = ['Descuento', $pct($link['discount_percent'])];
@@ -348,7 +409,63 @@ if ($link) {
 
 $months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-$title = $view === 'gone' ? 'Registro no disponible' : $store . ' · Tu tarjeta de cliente';
+/*  Qué pide esta sucursal y con qué tono. Completo (full): de tú, como
+    siempre. Discreto: de usted, sobrio, sin «gratis» y sin decir «caja»
+    (en un hotel es recepción): «solicítela al personal». */
+$ask      = PublicSignupPage::asks($link);
+$discreet = $link && ($link['style'] ?? '') === 'discreet';
+$asksAny  = $ask['name'] > 0 || $ask['phone'] > 0 || $ask['birthday'] > 0;
+$needs    = $ask['name'] === 2 || $ask['phone'] === 2;
+
+$tx = $discreet ? [
+    'sub'      => 'Tarjeta de cliente',
+    'title'    => 'Obtenga su tarjeta',
+    'note'     => ($needs ? '' : 'No le pedimos datos personales. ') . 'Guárdela en su celular y preséntela al pagar.',
+    'name'     => '¿Cómo le llamamos?',
+    'phone'    => 'WhatsApp',
+    'nameOpt'  => '(opcional)',
+    'phoneOpt' => '(opcional, para recuperarla)',
+    'bday'     => 'Cumpleaños',
+    'bdayOpt'  => '(opcional)',
+    'agree'    => 'Acepto que ' . $store . ' me escriba por WhatsApp sobre mi tarjeta y sus promociones. Me doy de baja respondiendo BAJA.',
+    'go'       => 'Obtener mi tarjeta',
+    'fine'     => $asksAny ? 'Sus datos solo los usa ' . $store . ' para su tarjeta.' : 'Sin datos personales.',
+    'cardTag'  => 'Miembro',
+    'cardBig'  => '•••• ••••',
+    'offH'     => 'Solicite su tarjeta al personal',
+    'offP'     => 'Por ahora el registro desde el celular está en pausa.',
+    'waH'      => 'Revise su WhatsApp',
+    'waP'      => 'Ese número ya tiene tarjeta en ' . $store . ': se la enviamos por WhatsApp. ¿No le llegó? Solicítela al personal con su número.',
+    'cajaH'    => 'Ya tiene su tarjeta',
+    'cajaP'    => 'Ese número ya tiene tarjeta en ' . $store . '. Solicítela al personal con su número.',
+    'og'       => 'Tarjeta de cliente.',
+    'tab'      => 'Su tarjeta'
+] : [
+    'sub'      => 'Tu tarjeta de cliente',
+    'title'    => 'Regístrate y recibe tu tarjeta',
+    'note'     => 'La abres en tu teléfono y la enseñas en caja al pagar.',
+    'name'     => 'Tu nombre',
+    'phone'    => 'Tu WhatsApp',
+    'nameOpt'  => '(si quieres)',
+    'phoneOpt' => '(si quieres, para recuperarla)',
+    'bday'     => 'Tu cumpleaños',
+    'bdayOpt'  => '(si quieres, para felicitarte)',
+    'agree'    => 'Acepto que ' . $store . ' me escriba por WhatsApp: mi tarjeta, mis premios y promociones. Me doy de baja cuando quiera respondiendo BAJA.',
+    'go'       => 'Quiero mi tarjeta',
+    'fine'     => $asksAny ? 'Tus datos solo los usa ' . $store . ' para tu tarjeta.' : 'No te pedimos datos personales.',
+    'cardTag'  => 'Gratis',
+    'cardBig'  => 'Es tuya en un minuto',
+    'offH'     => 'Pide tu tarjeta en caja',
+    'offP'     => 'Por ahora el registro desde el teléfono está en pausa. En caja te la damos en un momento.',
+    'waH'      => 'Revisa tu WhatsApp',
+    'waP'      => 'Ese número ya era cliente de ' . $store . ': te mandamos tu tarjeta por WhatsApp. ¿No te llegó? Pídela en caja dando tu número.',
+    'cajaH'    => 'Ya tienes tu tarjeta',
+    'cajaP'    => 'Ese número ya es cliente de ' . $store . '. Pide tu tarjeta en caja dando tu número.',
+    'og'       => 'Tu tarjeta de cliente, gratis y en tu teléfono.',
+    'tab'      => 'Tu tarjeta de cliente'
+];
+
+$title = $view === 'gone' ? 'Registro no disponible' : $store . ' · ' . $tx['tab'];
 
 $icons = [
     'card'  => '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>',
@@ -383,7 +500,7 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
 <?php if ($link): ?>
     <meta property="og:type" content="website">
     <meta property="og:title" content="<?= $h($store) ?>">
-    <meta property="og:description" content="Tu tarjeta de cliente, gratis y en tu teléfono.">
+    <meta property="og:description" content="<?= $h($tx['og']) ?>">
     <script>
         /* Logo que no carga: un intento contra huubie.com.mx (las fotos viven alla) y luego las iniciales. */
         document.addEventListener('error', function (e) {
@@ -444,6 +561,10 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
         svg { flex: none; }
         .wrap { width: 100%; max-width: 460px; margin: 0 auto; padding: 18px 16px 8px; display: grid; gap: 14px; }
 
+        /* -- Encabezado del tipo que se regala (si subió uno): a todo lo ancho, arriba de la tienda -- */
+        .hero { height: 150px; margin: -18px -16px 0; background: center / cover no-repeat var(--chip); }
+        @media (min-width: 461px) { .hero { border-radius: 0 0 var(--radius) var(--radius); } }
+
         /* -- Tienda -- */
         .store { display: flex; align-items: center; gap: 12px; padding: 2px 2px 4px; }
         .logo { width: 40px; height: 40px; flex: none; border-radius: 12px; overflow: hidden; background: var(--chip); display: grid; place-items: center; }
@@ -454,10 +575,12 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
 
         /*  -- La tarjeta que va a recibir: la misma de Lealtad › Tarjetas, de Vender
             y de tarjeta.php (.loy-card en order/src/css/order.css), con sus
-            medidas: 340 px de ancho, apaisada como una de plástico (1.586),
-            degradado del color de su tipo con un brillo encima. -- */
+            medidas: 340 px de ancho, apaisada como una de plástico (1.586), o
+            parada (is-vertical, 214 × 340); del color de su tipo con el estilo
+            que eligió: sólido, degradado con brillo (is-gradient) o su imagen
+            con un velo (is-image). -- */
         .card {
-            --c-chip: <?= $light ? 'rgba(15, 23, 42, .08)' : 'rgba(255, 255, 255, .22)' ?>;
+            --c-chip: <?= $cl ? 'rgba(15, 23, 42, .08)' : 'rgba(255, 255, 255, .22)' ?>;
             position: relative;
             isolation: isolate;
             overflow: hidden;
@@ -468,13 +591,26 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
             aspect-ratio: 1.586;
             margin: 0 auto;
             border-radius: 14px;
-            color: <?= $ink ?>;
+            color: <?= $cInk ?>;
             background: var(--card);
+            box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .1), 0 12px 24px -12px rgba(24, 12, 60, .5), 0 2px 4px rgba(24, 12, 60, .1);
+            <?= !$cl ? ($cGlow ? 'text-shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 0 1px rgba(0, 0, 0, .35);' : 'text-shadow: 0 1px 1px rgba(0, 0, 0, .16);') : '' ?>
+        }
+        .card.is-gradient {
             background: linear-gradient(135deg, color-mix(in srgb, var(--card) <?= $light ? '88%' : '70%' ?>, #000) 0%, var(--card) 58%, color-mix(in srgb, var(--card) <?= $light ? '70%' : '78%' ?>, #FFF) 100%);
             box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 0 0 .5px rgba(0, 0, 0, .1), 0 12px 24px -12px rgba(24, 12, 60, .5), 0 2px 4px rgba(24, 12, 60, .1);
-            <?= !$light ? ($glow ? 'text-shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 0 1px rgba(0, 0, 0, .35);' : 'text-shadow: 0 1px 1px rgba(0, 0, 0, .16);') : '' ?>
         }
-        .card::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; background: linear-gradient(125deg, rgba(255, 255, 255, .2) 0%, rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, .08) 100%); }
+        .card.is-gradient::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; background: linear-gradient(125deg, rgba(255, 255, 255, .2) 0%, rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, .08) 100%); }
+<?php if ($design === 'image' && $bgCss !== ''): ?>
+        .card.is-image { background: linear-gradient(160deg, color-mix(in srgb, var(--card) 58%, transparent) 0%, rgba(0, 0, 0, .3) 52%, rgba(0, 0, 0, .58) 100%), url("<?= $bgCss ?>") center / cover no-repeat, var(--card); }
+<?php endif; ?>
+        .card-logo.is-img { width: auto; min-width: 30px; max-width: 42%; overflow: hidden; border-radius: 8px; background: none; }
+        .card-logo.is-img img { width: auto; max-width: 100%; height: 30px; object-fit: contain; }
+        /* Parada: arriba el logo y la cifra; el nombre a todo lo ancho. */
+        .card.is-vertical { width: 214px; aspect-ratio: 214 / 340; }
+        .card.is-vertical .card-head { flex-wrap: wrap; row-gap: 12px; padding-top: 14px; }
+        .card.is-vertical .card-name { order: 3; flex: 1 0 100%; }
+        .card.is-vertical .card-value { margin-left: auto; }
         .card-head { display: flex; align-items: center; gap: 9px; padding: 12px 14px 0; }
         .card-logo { width: 30px; height: 30px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--c-chip); }
         .card-logo svg { width: 17px; height: 17px; }
@@ -486,6 +622,11 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
         .card-label { display: block; margin-bottom: 4px; font-size: 8px; font-weight: 700; letter-spacing: .09em; line-height: 1; text-transform: uppercase; opacity: .8; }
         .card-body { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; padding: 12px 14px 14px; }
         .card-free { font-size: 22px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; }
+        /* Formal: la marca arriba y el número abajo, nada más (como tarjeta.php). */
+        .card.is-formal .card-head { padding: 16px 18px 0; }
+        .card.is-formal .card-body { justify-content: flex-end; padding: 0 18px 16px; }
+        .card-mark { overflow: hidden; font: 700 13px/1.2 Georgia, "Times New Roman", serif; letter-spacing: .2em; text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap; }
+        .card-num { font: 600 21px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: .14em; font-variant-numeric: tabular-nums; }
 
         /* -- Cajas -- */
         .box { background: var(--paper); border-radius: var(--radius); padding: 18px; }
@@ -522,6 +663,8 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
         }
         button.go:disabled { opacity: .6; cursor: progress; }
         .fine { margin: 0; font-size: 12px; color: var(--faint); text-align: center; }
+        .mine { display: block; margin-top: 4px; font-size: 14px; font-weight: 700; color: var(--ink); text-align: center; text-decoration: underline; text-underline-offset: 3px; }
+        .done-card .mine { margin-top: 16px; }
 
         /* -- Listo / no disponible -- */
         .done { min-height: 70vh; display: grid; place-items: center; }
@@ -548,6 +691,9 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
 </html>
 <?php exit; endif; ?>
     <main class="wrap">
+<?php if ($heroCss !== ''): ?>
+        <div class="hero" style="background-image: url('<?= $h($heroCss) ?>')" aria-hidden="true"></div>
+<?php endif; ?>
         <header class="store">
             <div class="logo<?= $logo === '' ? ' is-empty' : '' ?>">
 <?php if ($logo !== ''): ?>
@@ -558,37 +704,58 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
             </div>
             <div>
                 <b><?= $h($store) ?></b>
-                <small>Tu tarjeta de cliente</small>
+                <small><?= $h($tx['sub']) ?></small>
             </div>
         </header>
 <?php if ($view === 'off'): ?>
         <section class="done">
             <div class="done-card">
                 <div class="ic"><?= $svg('store', 28) ?></div>
-                <h1>Pide tu tarjeta en caja</h1>
-                <p>Por ahora el registro desde el teléfono está en pausa. En caja te la damos en un momento.</p>
+                <h1><?= $h($tx['offH']) ?></h1>
+                <p><?= $h($tx['offP']) ?></p>
+                <a class="mine" href="beneficios.php?t=<?= $h(rawurlencode($token)) ?>"><?= $discreet ? '¿Ya tiene tarjeta? Consulte sus beneficios' : '¿Ya tienes tarjeta? Consulta tus beneficios' ?></a>
             </div>
         </section>
 <?php elseif ($view === 'wa'): ?>
         <section class="done">
             <div class="done-card">
                 <div class="ic is-ok"><?= $svg('chat', 28) ?></div>
-                <h1>Revisa tu WhatsApp</h1>
-                <p>Ese número ya era cliente de <?= $h($store) ?>: te mandamos tu tarjeta por WhatsApp. ¿No te llegó? Pídela en caja dando tu número.</p>
+                <h1><?= $h($tx['waH']) ?></h1>
+                <p><?= $h($tx['waP']) ?></p>
             </div>
         </section>
 <?php elseif ($view === 'caja'): ?>
         <section class="done">
             <div class="done-card">
                 <div class="ic"><?= $svg('store', 28) ?></div>
-                <h1>Ya tienes tu tarjeta</h1>
-                <p>Ese número ya es cliente de <?= $h($store) ?>. Pide tu tarjeta en caja dando tu número.</p>
+                <h1><?= $h($tx['cajaH']) ?></h1>
+                <p><?= $h($tx['cajaP']) ?></p>
+                <a class="mine" href="beneficios.php?t=<?= $h(rawurlencode($token)) ?>"><?= $discreet ? 'Consulte sus beneficios con su número' : 'Consulta tus beneficios con tu número' ?></a>
             </div>
         </section>
 <?php else: ?>
-        <section class="card" aria-label="Tarjeta <?= $h($link['type']) ?>">
+<?php if ($formal): ?>
+        <section class="card is-formal is-<?= $h($design) ?><?= $vertical ? ' is-vertical' : '' ?>" aria-label="Tarjeta <?= $h($link['type']) ?>">
             <div class="card-head">
+<?php if ($look['logo'] !== ''): ?>
+                <span class="card-logo is-img" aria-hidden="true"><img src="<?= $h($look['logo']) ?>" alt=""></span>
+<?php else: ?>
+                <span class="card-mark"><?= $h($store) ?></span>
+<?php endif; ?>
+            </div>
+            <div class="card-body">
+                <span class="card-label"><?= $h($tx['cardTag']) ?></span>
+                <span class="card-num">•••• ••••</span>
+            </div>
+        </section>
+<?php else: ?>
+        <section class="card is-<?= $h($design) ?><?= $vertical ? ' is-vertical' : '' ?>" aria-label="Tarjeta <?= $h($link['type']) ?>">
+            <div class="card-head">
+<?php if ($look['logo'] !== ''): ?>
+                <span class="card-logo is-img" aria-hidden="true"><img src="<?= $h($look['logo']) ?>" alt=""></span>
+<?php else: ?>
                 <span class="card-logo" aria-hidden="true"><?= $svg($goal > 0 ? 'gift' : 'card', 17) ?></span>
+<?php endif; ?>
                 <div class="card-name">
                     <span class="card-type"><?= $h($link['type']) ?></span>
                     <span class="card-brand"><?= $h($store) ?></span>
@@ -598,36 +765,42 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
 <?php endif; ?>
             </div>
             <div class="card-body">
-                <span class="card-label">Gratis</span>
-                <span class="card-free">Es tuya en un minuto</span>
+                <span class="card-label"><?= $h($tx['cardTag']) ?></span>
+                <span class="card-free"><?= $h($tx['cardBig']) ?></span>
             </div>
         </section>
+<?php endif; ?>
 
         <section class="box">
-            <h1>Regístrate y recibe tu tarjeta</h1>
+            <h1><?= $h($tx['title']) ?></h1>
 <?php if ($perk !== ''): ?>
             <p class="lead"><?= $h($perk) ?></p>
 <?php endif; ?>
-            <p class="note">La abres en tu teléfono y la enseñas en caja al pagar.</p>
+            <p class="note"><?= $h($tx['note']) ?></p>
 
             <form method="post" action="registro.php?t=<?= $h(rawurlencode($token)) ?>" novalidate autocomplete="on" id="signup">
 <?php if (isset($errors['form'])): ?>
                 <p class="form-err" role="alert"><?= $h($errors['form']) ?></p>
 <?php endif; ?>
+<?php if ($ask['name'] > 0): ?>
                 <label class="field<?= isset($errors['name']) ? ' is-bad' : '' ?>">
-                    <span>Tu nombre</span>
-                    <input type="text" name="name" value="<?= $h($old['name']) ?>" maxlength="150" autocomplete="name" autocapitalize="words" required<?= isset($errors['name']) ? ' aria-invalid="true" aria-describedby="err-name"' : '' ?>>
+                    <span><?= $h($tx['name']) ?><?= $ask['name'] === 1 ? ' <small>' . $h($tx['nameOpt']) . '</small>' : '' ?></span>
+                    <input type="text" name="name" value="<?= $h($old['name']) ?>" maxlength="150" autocomplete="<?= $discreet ? 'nickname' : 'name' ?>" autocapitalize="words"<?= $ask['name'] === 2 ? ' required' : '' ?><?= isset($errors['name']) ? ' aria-invalid="true" aria-describedby="err-name"' : '' ?>>
                     <?= $err('name') ?>
                 </label>
+<?php endif; ?>
+<?php if ($ask['phone'] > 0): ?>
 
                 <label class="field<?= isset($errors['phone']) ? ' is-bad' : '' ?>">
-                    <span>Tu WhatsApp</span>
-                    <input type="tel" name="phone" value="<?= $h($old['phone']) ?>" maxlength="20" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" required<?= isset($errors['phone']) ? ' aria-invalid="true" aria-describedby="err-phone"' : '' ?>>
+                    <span><?= $h($tx['phone']) ?><?= $ask['phone'] === 1 ? ' <small>' . $h($tx['phoneOpt']) . '</small>' : '' ?></span>
+                    <input type="tel" name="phone" value="<?= $h($old['phone']) ?>" maxlength="20" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos"<?= $ask['phone'] === 2 ? ' required' : '' ?><?= isset($errors['phone']) ? ' aria-invalid="true" aria-describedby="err-phone"' : '' ?>>
                     <?= $err('phone') ?>
                 </label>
+<?php endif; ?>
+<?php if ($ask['birthday'] > 0): ?>
 
                 <fieldset class="<?= isset($errors['birthday']) ? 'is-bad' : '' ?>">
-                    <legend>Tu cumpleaños <small>(si quieres, para felicitarte)</small></legend>
+                    <legend><?= $h($tx['bday']) ?> <small><?= $h($tx['bdayOpt']) ?></small></legend>
                     <div class="pair">
                         <select name="day" aria-label="Día">
                             <option value="0">Día</option>
@@ -644,19 +817,23 @@ $err = fn ($key) => isset($errors[$key]) ? '<p class="err" id="err-' . $key . '"
                     </div>
                     <?= $err('birthday') ?>
                 </fieldset>
+<?php endif; ?>
+<?php if ($ask['phone'] > 0): ?>
 
                 <label class="agree">
                     <input type="checkbox" name="agree" value="1"<?= $old['agree'] ? ' checked' : '' ?>>
-                    <span>Acepto que <?= $h($store) ?> me escriba por WhatsApp: mi tarjeta, mis premios y promociones. Me doy de baja cuando quiera respondiendo BAJA.</span>
+                    <span><?= $h($tx['agree']) ?></span>
                 </label>
+<?php endif; ?>
 
                 <!-- Campo trampa: las personas no lo ven; los robots lo llenan. -->
                 <div class="trap" aria-hidden="true">
                     <label>No llenar <input type="text" name="website" value="" tabindex="-1" autocomplete="off"></label>
                 </div>
 
-                <button type="submit" class="go">Quiero mi tarjeta</button>
-                <p class="fine">Tus datos solo los usa <?= $h($store) ?> para tu tarjeta.</p>
+                <button type="submit" class="go"><?= $h($tx['go']) ?></button>
+                <p class="fine"><?= $h($tx['fine']) ?></p>
+                <a class="mine" href="beneficios.php?t=<?= $h(rawurlencode($token)) ?>"><?= $discreet ? '¿Ya tiene tarjeta? Consulte sus beneficios' : '¿Ya tienes tarjeta? Consulta tus beneficios' ?></a>
             </form>
         </section>
 <?php endif; ?>

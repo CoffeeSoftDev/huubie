@@ -72,6 +72,7 @@ class SaleHistory extends Templates {
             turn_id:   $('#his_turn').val() || 0,
             method_id: $('#his_method').val() || 0,
             kind:      $('#his_kind').val() || 'all',
+            status_id: $('#his_status').val() || 0,
             all:       this.all ? 1 : 0
         };
     }
@@ -137,13 +138,14 @@ class SaleHistory extends Templates {
         });
     }
 
-    /*  Periodo, Turno, Método de pago y Tipo con los anchos de Tickets/Cierre
-        (cortes.js › filterBar): uno por renglón en el celular, dos en tableta,
-        tres desde 1024 px y los cuatro desde 1280. Buscar va en el DataTable
-        de la lista (lsOrders), no aquí. En «Rango» el periodo toma una columna
-        más por las dos fechas (order.css). */
+    /*  Periodo, Turno, Método de pago, Tipo y Estado: uno por renglón en el
+        celular, dos en tableta, tres desde 1024 px y los cinco desde 1280
+        (Periodo y Turno más anchos). Buscar va en el DataTable de la lista
+        (lsOrders), no aquí. En «Rango» el periodo toma una columna más por las
+        dos fechas (order.css). */
     filterBar() {
-        const col = 'col-12 col-sm-6 col-lg-4 col-xl-3';
+        const col   = 'col-12 col-sm-6 col-lg-4 col-xl-3';
+        const small = 'col-12 col-sm-6 col-lg-4 col-xl-2';
 
         this.createfilterBar({
             parent:     `filterBar${this.PROJECT_NAME}`,
@@ -172,7 +174,7 @@ class SaleHistory extends Templates {
                     id:       'method',
                     lbl:      'Método de pago',
                     required: false,
-                    class:    col,
+                    class:    small,
                     data:     [{ id: '', valor: 'Todos' }, ...(dataInit.methods || [])],
                     onchange: 'saleHistory.lsOrders()'
                 },
@@ -181,8 +183,17 @@ class SaleHistory extends Templates {
                     id:       'kind',
                     lbl:      'Tipo',
                     required: false,
-                    class:    col,
+                    class:    small,
                     data:     this.kinds,
+                    onchange: 'saleHistory.lsOrders()'
+                },
+                {
+                    opc:      'select',
+                    id:       'status',
+                    lbl:      'Estado',
+                    required: false,
+                    class:    small,
+                    data:     [{ id: '', valor: 'Todos' }, ...(dataInit.statuses || [])],
                     onchange: 'saleHistory.lsOrders()'
                 }
             ]
@@ -1491,6 +1502,100 @@ class SaleDetail extends OrderDetail {
         alert({ icon: 'success', title: mode.layaway ? 'Apartado cancelado' : 'Venta cancelada', text: data.message, btn1: true, btn1Text: 'Entendido' });
     }
 
+    // -- Eliminar --
+
+    /*  Una venta ya cancelada: solo el Dueño o root, con motivo y su contraseña
+        (como «Eliminar» de Pedidos). data.can.delete_reason dice por qué no
+        (no está cancelada o tiene pagos que siguen en un corte). El ctrl
+        (deleteSale) lo vuelve a revisar. */
+    async deleteSale(id) {
+        $('ul.ct3-dropdown-menu').addClass('hidden');
+
+        if (this.busy) return;
+
+        this.kind = 'sale';
+
+        const data = await this.fetchOrder(id);
+        if (!data) return;
+
+        const o   = data.order;
+        const can = data.can || {};
+
+        if (!can.delete) {
+            alert({ icon: 'info', title: 'No se puede eliminar', text: can.delete_reason || 'Solo el Dueño elimina ventas canceladas.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        this.csModal({
+            id:         'modalSaleRemove',
+            title:      `Eliminar venta V${o.folio || o.id}`,
+            subtitle:   `${o.customer || 'Público en general'} · Total ${money(o.due)}`,
+            lucideIcon: 'trash-2',
+            width:      'max-w-lg',
+            saveText:   'Eliminar venta',
+            cancelText: 'Volver',
+            info:       'Es permanente: la venta sale de la lista y no se puede recuperar.',
+            json: [
+                { id: 'sr_reason', lbl: 'Motivo de la eliminación', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. Venta de prueba', class: 'w-full' },
+                { id: 'sr_key', lbl: 'Tu contraseña', tipo: 'text', required: true, class: 'w-full', help: 'La misma con la que entras a Huubie.' }
+            ],
+            onSave: (values, close) => this.saveDelete(o, values, close)
+        });
+
+        // Mismo trato que al cancelar: se oculta lo escrito y el navegador no la rellena.
+        $('#sr_key')
+            .attr({ type: 'password', autocomplete: 'one-time-code', spellcheck: 'false' })
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalSaleRemove .cs-modal-save').trigger('click');
+            });
+
+        $('#sr_reason').trigger('focus');
+    }
+
+    // Si la contraseña falla (data.key) la ventana sigue abierta y lo dice bajo el campo.
+    async saveDelete(o, values, close) {
+        if (this.busy) return;
+
+        const reason = String(values.sr_reason || '').trim();
+        const key    = String(values.sr_key || '');
+        const field  = $('#sr_key');
+        const wrong  = (text) => {
+            field.next('p').removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
+            field.val('').trigger('focus');
+        };
+
+        if (reason.length < 5) {
+            alert({ icon: 'warning', title: 'Falta el motivo', text: 'Escribe el motivo de la eliminación (mínimo 5 caracteres).', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        if (!key) return wrong('Escribe tu contraseña para eliminar.');
+
+        this.busy = true;
+
+        const button = $('#modalSaleRemove .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: this._link, data: { opc: 'deleteSale', id: o.id, reason: reason, key: key } });
+
+        this.busy = false;
+        button.prop('disabled', false);
+
+        if (data && data.key) return wrong(data.message || 'Contraseña incorrecta.');
+
+        if (!data || data.status != 200) {
+            alert({ icon: data && data.status && data.status < 500 ? 'warning' : 'error', title: 'No se eliminó la venta', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        close();
+
+        orders.lsOrders();
+
+        alert({ icon: 'success', title: data.message, timer: 1600 });
+    }
+
     // -- Apartado: entregar y cambiar la fecha --
 
     /*  La ventana de Entregar de Pedidos con lo del apartado. Pide la venta
@@ -1754,6 +1859,7 @@ class SalePayments extends OrderPay {
     keyOnSettled() { return false; }
     fillsBalance() { return true; }
     originLabel()  { return 'Origen de la venta'; }
+    toastOnPay()   { return false; }   // el abono de una venta se avisa con su ventana («Imprimir ticket» · «Listo»), no con el aviso negro
 
     // Bajo el Total: la propina que trae (sola, o después del total tachado).
     totalExtra(after) {

@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../order/mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../../order/mdl/mdl-whatsapp-agente.php';
 require_once __DIR__ . '/../../order/mdl/mdl-whatsapp-recordatorios.php';
 require_once __DIR__ . '/../../../core/helpers/_WhatsAppMeta.php';
+require_once __DIR__ . '/../../../core/helpers/_GoogleWallet.php';
 require_once __DIR__ . '/../../order/mdl/mdl-lealtad-programa.php';
 require_once __DIR__ . '/../../order/mdl/mdl-lealtad-whatsapp.php';
 require_once __DIR__ . '/../../order/mdl/mdl-lealtad-cumple.php';
@@ -31,9 +32,18 @@ require_once __DIR__ . '/../../order/mdl/mdl-lealtad-niveles.php';
         se usan en cualquier sucursal. branch_id solo dice donde se dieron de alta.
       - El numero es la llave: mayusculas, sin espacios, unico en la empresa
         (cuentan tambien las inactivas, asi reactivar nunca choca).
-      - El tipo da UN beneficio: descuento, puntos o sellos (typeFields rechaza
-        dos). Un tipo guardado antes de esta regla puede traer descuento y
-        puntos: se sigue leyendo, y al editarlo hay que dejarle uno.
+      - El tipo da UN beneficio: descuento, puntos, sellos o niveles (typeFields
+        rechaza dos). Un tipo guardado antes de esta regla puede traer descuento
+        y puntos: se sigue leyendo, y al editarlo hay que dejarle uno.
+      - Niveles VIP: el tipo trae su escalera (card_level, de 2 a MAX_LEVELS
+        niveles; el primero en 0 compras = al darse de alta, o con las que pida:
+        antes la tarjeta queda sin nivel y no da nada). Cada nivel tiene nombre, color y da
+        UNA cosa: descuento, puntos o un regalo (gift_name y sus productos en
+        card_level_gift; 1 = cortesia, varios = kit). El regalo se gana al
+        llegar a ese nivel y se canjea en Vender (LoyaltyCards::loyaltyGrantGift).
+        Al guardar el tipo, sus niveles se guardan por id (los que ya no vienen
+        se apagan) y sus tarjetas se acomodan (LoyaltyLevels::loyaltyPlaceType).
+        El color del tipo es el de su primer nivel.
       - Sellos (docs/plan-sellos.html): 1 sello por cada stamp_amount pagados;
         con stamp_goal sellos, el premio reward_name descuenta hasta
         reward_value. Se ganan y se canjean en Vender (etapas S2 y S3).
@@ -73,19 +83,30 @@ require_once __DIR__ . '/../../order/mdl/mdl-lealtad-niveles.php';
       - Te extrañamos (mdl-lealtad-regreso.php): a quien lleva winback_days dias
         sin comprar, con su motivo para volver; una vez cada winback_days dias y
         con tope diario. Igual: la tarea de cada hora, o «Mandar los de hoy» (sendWinbacks).
-      - Niveles (mdl-lealtad-niveles.php): tipos con level_min_spend forman la
-        escalera. Sube al cobrar (Vender, por LoyaltyNotifier); la revision del
-        mes (la tarea de cada hora, desde el dia 1, o «Revisar niveles» con
-        applyLevels) sube y baja a todas. Un tipo de sellos no es nivel.
+      - Niveles (mdl-lealtad-niveles.php): cada tipo con niveles tiene su
+        escalera y la tarjeta sube dentro de su tipo. Sube al cobrar (Vender,
+        por LoyaltyNotifier); la revision del mes (la tarea de cada hora, desde
+        el dia 1, o «Revisar niveles» con applyLevels) acomoda a todas. Un tipo
+        de sellos no tiene niveles.
       - El Programa es su propia seccion (lealtad-programa, programa.php). Sus
         opc siguen aqui; ctrl-programa.php hereda esta clase, deja pasar solo
         las suyas y cambia PAGE: con eso init, needPoints y programReply
-        miran el permiso de Programa y no el de Tarjetas. */
+        miran el permiso de Programa y no el de Tarjetas.
+      - Igual Clientes (lealtad-clientes, clientes.php, desde el 13/12/2026):
+        la lista de tarjetas, su ficha y la tarjeta digital; ctrl-clientes.php
+        la hereda. La pagina de esta seccion (pos-puntos) se llama «Mis
+        tarjetas» y solo enseña los tipos.
+      - Igual Tipos de tarjeta (lealtad-tipos, tipos.php, 13/12/2026): los
+        moldes (card_template) con que nace una tarjeta en «Nueva tarjeta».
+        En pantalla, card_type es «la tarjeta» (Vip Club) y card_template es
+        «el tipo» (Empleados, Cliente VIP). Su alta, cambio, estado y borrado
+        son protected aqui: solo ctrl-tipos.php los despacha. */
 class ctrl extends core {
 
     use LoyaltyCards, WhatsAppInbox, WhatsAppAgentFlow, WhatsAppReminders, LoyaltyWhatsApp, LoyaltyProgram, LoyaltyBirthday, LoyaltyWinback, LoyaltyLevels;
 
     const POINTS     = 'pos-puntos';
+    const TEMPLATES  = 'lealtad-tipos'; // Lealtad › Tipos de tarjeta (ctrl-tipos.php)
     const PAGE       = 'pos-puntos'; // la sección que pide permiso (ctrl-programa.php la cambia; se lee con static::). No es core::SECTION (Pedidos).
     const MAX_NUMBER = 40;
     const MAX_HOLDER = 150;
@@ -102,7 +123,16 @@ class ctrl extends core {
     const WB_RUN     = 100;      // «te extrañamos» por clic (además del tope diario)
     const WB_LIST    = 300;      // renglones de la lista de te extrañamos
     const LEVEL_RUN  = 100;      // cambios de nivel por clic (cada aviso tarda)
-    const MAX_LEVEL  = 10000000; // $ de gasto mínimo de un nivel
+    const MAX_SALES  = 9999;     // compras o visitas para llegar a un nivel
+    const MAX_SPEND  = 9999999;  // pesos para llegar a un nivel (si sube por lo que gasta)
+    const MAX_BATCH  = 500;      // tarjetas por lote de imprenta
+    const METRICS    = ['sales', 'visits', 'spend']; // con qué sube de nivel (card_type.level_metric)
+    const MIN_LEVELS = 2;        // niveles de la escalera de un tipo
+    const MAX_LEVELS = 8;
+    const GIFT_LINES = 10;       // productos distintos en un regalo de nivel
+    const GIFT_QTY   = 20;       // piezas de un mismo producto en el regalo
+    const IMAGE_MAX  = 2097152;  // 2 MB por imagen del diseño (fondo, logo o encabezado); el asistente ya las achica
+    const IMAGE_TYPES = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
 
     // -- Arranque --
 
@@ -114,6 +144,11 @@ class ctrl extends core {
             'status'    => 200,
             'scope'     => ['company' => $scope['company'], 'branch' => $scope['branch']],
             'points'    => Permission::actions(static::PAGE),
+            // Mis tarjetas lleva a Clientes («Ver clientes» de cada tipo) solo si el rol puede abrirla; Clientes manda a crear un tipo solo si puede.
+            'clients'   => Permission::actions('lealtad-clientes'),
+            'types'     => Permission::actions(self::POINTS),
+            // «Nueva tarjeta» lleva a Tipos de tarjeta (administrar los tipos) solo si el rol puede abrirla.
+            'templates' => Permission::actions(self::TEMPLATES),
             'cardColor' => self::CARD_COLOR,
             'whatsapp'  => $this->loyaltyWaState()
         ];
@@ -207,7 +242,7 @@ class ctrl extends core {
         $typeId = $this->typeFilter();
 
         return $this->attempt(function () use ($active, $typeId) {
-            $canEdit = Permission::can(self::POINTS, 'update');
+            $canEdit = Permission::can(static::PAGE, 'update');
             $types   = $this->qCardTypes($this->branchId());
             $rows    = [];
 
@@ -272,6 +307,7 @@ class ctrl extends core {
                 'status'   => 200,
                 'birthday' => $card['owner_id'] !== null ? $this->detailBirthday((int) $card['owner_id']) : null,
                 'level'    => $this->detailLevel($card),
+                'gifts'    => $this->detailGifts($id),
                 'card'     => $this->detailCard($card, $type) + ['stamps' => $have],
                 'totals'   => $this->detailTotals($totals, $wallet, $stamps),
                 'moves'    => array_map(fn ($m) => $this->moveRow($m), $moves),
@@ -329,7 +365,10 @@ class ctrl extends core {
                 $id = $this->qLastInsertId();
                 if ($id <= 0) throw new RuntimeException('addCard: sin id');
 
-                return $this->ok('Tarjeta agregada.', ['id' => $id]);
+                // Si su tipo tiene niveles, nace en el que le tocan las compras de su cliente; si ese da regalo, lo gana desde ya.
+                $gift = $this->loyaltyPlaceCard($this->branchId(), $id);
+
+                return $this->ok($gift > 0 ? 'Tarjeta agregada. Ganó el regalo de su nivel: se canjea en Vender.' : 'Tarjeta agregada.', ['id' => $id]);
             });
 
             // La tarjeta ya quedó guardada: el WhatsApp va aparte y, si falla, solo se avisa.
@@ -361,13 +400,18 @@ class ctrl extends core {
 
                 if ($taken) return $this->fail(409, $this->takenText($taken));
 
+                $this->qLockCard($id);
+
                 $this->must($this->qUpdateCard([
                     'values' => ['number', 'holder', 'card_type_id', 'customer_id', 'updated_at = NOW()'],
                     'where'  => ['id'],
                     'data'   => [$number, $holder, $typeId, $customerId, $id]
                 ]), 'editCard');
 
-                return $this->ok('Tarjeta actualizada.', ['id' => $id]);
+                // Cambió de tipo: queda en el nivel que le toca del nuevo (o sin nivel); si ese da un regalo que no había ganado, lo gana.
+                $gift = (int) $card['card_type_id'] !== $typeId ? $this->loyaltyPlaceCard($this->branchId(), $id) : 0;
+
+                return $this->ok($gift > 0 ? 'Tarjeta actualizada. Ganó el regalo de su nivel: se canjea en Vender.' : 'Tarjeta actualizada.', ['id' => $id]);
             });
         }, 'No se pudo guardar la tarjeta.');
     }
@@ -464,7 +508,7 @@ class ctrl extends core {
 
             if (!$card) return $this->fail(404, 'Esa tarjeta no es de esta empresa o ya no existe.');
 
-            if ($this->qCardLinkToken($id) === '' && !Permission::can(self::POINTS, 'update')) {
+            if ($this->qCardLinkToken($id) === '' && !Permission::can(static::PAGE, 'update')) {
                 return $this->fail(403, 'Esta tarjeta aún no tiene tarjeta digital. Pide a quien administra las tarjetas que la cree.');
             }
 
@@ -536,30 +580,57 @@ class ctrl extends core {
     }
 
     /*  Encender o apagar el registro y elegir la tarjeta de bienvenida (un tipo
-        activo de la empresa). Pide 'update'. */
+        activo de la empresa), y qué pide el registro de ESTA sucursal: estilo
+        (full | discreet), nombre y teléfono (0 no / 1 opcional / 2
+        obligatorio), cumpleaños (0 / 1) y su propia tarjeta (branch_type_id;
+        0 = la de bienvenida de la empresa). Pide 'update'. */
     public function saveSignup() {
         $fail = $this->needPoints('update') ?: $this->needBranch();
         if ($fail) return $fail;
 
         $enabled = $this->post('signup_enabled') === '1' ? 1 : 0;
         $typeId  = $this->postId('signup_type_id');
+        $form    = [
+            'style'        => $this->post('style', 'full'),
+            'ask_name'     => (int) $this->post('ask_name', '2'),
+            'ask_phone'    => (int) $this->post('ask_phone', '2'),
+            'ask_birthday' => (int) $this->post('ask_birthday', '1'),
+            'card_type_id' => $this->postId('branch_type_id')
+        ];
 
-        if ($enabled === 1 && $typeId <= 0) return $this->fail(422, 'Elige la tarjeta que recibe quien se registra.');
+        if ($enabled === 1 && $typeId <= 0 && $form['card_type_id'] <= 0) return $this->fail(422, 'Elige la tarjeta que recibe quien se registra.');
 
-        return $this->attempt(function () use ($enabled, $typeId) {
-            $type = $typeId > 0 ? $this->qCardType($typeId, $this->branchId()) : null;
+        if (!in_array($form['style'], ['full', 'discreet'], true))                                   return $this->fail(422, 'Elige el estilo del registro: completo o discreto.');
+        if (!in_array($form['ask_name'], [0, 1, 2], true) || !in_array($form['ask_phone'], [0, 1, 2], true)) return $this->fail(422, 'Elige si el registro pide el nombre y el teléfono.');
+        if (!in_array($form['ask_birthday'], [0, 1], true))                                         return $this->fail(422, 'Elige si el registro pide el cumpleaños.');
 
-            if ($typeId > 0 && !$type) return $this->fail(404, 'Ese tipo de tarjeta no es de esta empresa o ya no existe.');
-            if ($type && (int) $type['active'] !== 1) return $this->fail(409, 'Ese tipo de tarjeta está inactivo: actívalo o elige otro.');
+        return $this->attempt(function () use ($enabled, $typeId, $form) {
+            // La de la empresa que ya estaba guardada puede seguir aunque esté inactiva (guardar lo de una sucursal no obliga a cambiarla).
+            $saved = (int) $this->qLoyaltySetting($this->companyId())['signup_type_id'];
 
-            $this->transaction(function () use ($enabled, $typeId) {
+            foreach ([[$typeId, 'La tarjeta de la empresa', $saved], [$form['card_type_id'], 'La tarjeta de esta sucursal', 0]] as [$id, $what, $keep]) {
+                if ($id <= 0) continue;
+
+                $type = $this->qCardType($id, $this->branchId());
+
+                if (!$type)                                         return $this->fail(404, "{$what} no es de esta empresa o ya no existe.");
+                if ((int) $type['active'] !== 1 && $id !== $keep)   return $this->fail(409, "{$what} está inactiva: actívala o elige otra.");
+            }
+
+            $branchId = $this->branchId();
+
+            $this->transaction(function () use ($enabled, $typeId, $form, $branchId) {
                 $this->must($this->qSaveLoyaltySetting($this->companyId(), [
                     'signup_enabled' => $enabled,
                     'signup_type_id' => $typeId > 0 ? $typeId : null
                 ], $this->userId()), 'saveSignup');
+
+                if (!$this->qSignupLink($branchId)) $this->must($this->qCreateSignupLink($branchId, $this->loyaltySignupToken()), 'saveSignup enlace');
+
+                $this->must($this->qSaveSignupForm($branchId, $form), 'saveSignup sucursal');
             });
 
-            return $this->ok($enabled === 1 ? 'Registro encendido. El QR ya da tarjetas.' : 'Registro apagado. El QR ya no da tarjetas.', $this->programReply());
+            return $this->ok($enabled === 1 ? 'Registro guardado. El QR ya da tarjetas.' : 'Registro apagado. El QR ya no da tarjetas.', $this->programReply());
         }, 'No se pudo guardar el registro.');
     }
 
@@ -812,7 +883,7 @@ class ctrl extends core {
         }, 'No se pudo guardar Niveles.');
     }
 
-    // Lo que haría la revisión: cada tarjeta que cambia, su gasto y de qué nivel a cuál. Solo lee.
+    // Lo que haría la revisión: cada tarjeta que cambia, sus compras y de qué nivel a cuál. Solo lee.
     public function lsLevelChanges() {
         $fail = $this->needPoints('show') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -828,8 +899,8 @@ class ctrl extends core {
                 $rows[] = [
                     'id'              => (int) $r['id'],
                     'Tarjeta'         => '<div class="font-semibold text-gray-800">' . h($name) . '</div><div class="ord-sub">' . h($r['number']) . '</div>',
-                    'Gasto 12 meses'  => money($r['spend']),
-                    'Nivel hoy'       => h($r['type']),
+                    'Lleva'           => h($this->levelGoalText($r['sales'], $r['metric'])),
+                    'Nivel hoy'       => h($r['level'] !== '' ? $r['level'] : 'Sin nivel') . '<div class="ord-sub">' . h($r['type']) . '</div>',
                     'Nivel nuevo'     => '<span class="font-semibold text-gray-800">' . h($p['target']['name']) . '</span>',
                     'Cambio'          => '<span class="ord-pill ' . ($up ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700') . '">' . ($up ? 'Sube' : 'Baja') . '</span>'
                 ];
@@ -861,45 +932,55 @@ class ctrl extends core {
         }, 'No se pudieron revisar los niveles.');
     }
 
-    /*  Para la ficha: en qué nivel está, cuánto gastó en 12 meses y cuánto le
-        falta para el siguiente. null = su tipo no está en la escalera. */
+    /*  Para la ficha: en qué nivel de su tipo está, cuántas compras lleva y
+        cuántas le faltan para el siguiente (y qué da ese). Sin nivel todavía
+        (el primero pide compras): cuántas le faltan para el primero. null = su
+        tipo no tiene niveles o su nivel ya se quitó. */
     private function detailLevel($card) {
         if ((int) $card['active'] !== 1) return null;
 
-        $levels = $this->qLevels($this->branchId());
-        $place  = $this->levelPlace($levels, (int) $card['card_type_id']);
+        $levels = $this->qTypeLevels($this->branchId(), [(int) $card['card_type_id']]);
+        $none   = $card['card_level_id'] === null;
+        $place  = $none ? 0 : $this->levelPlace($levels, (int) $card['card_level_id']);
 
-        if (!$place || count($levels) < 2) return null;
+        if (!$levels || (!$none && !$place)) return null;
 
-        $row   = $this->qLevelCards($this->branchId(), $this->levelSince(), (int) $card['id'])[0] ?? null;
-        $spend = $row ? (float) $row['spend'] : 0.0;
-        $above = $this->levelAbove($levels, (int) $card['card_type_id']);
-        $text  = money($spend) . ' en 12 meses';
-        $from  = 0.0;
+        $row    = $this->qLevelCards($this->branchId(), (int) $card['id'], false)[0] ?? null;
+        $sales  = $row ? (int) $row['sales'] : 0;
+        $metric = $row ? (string) $row['metric'] : 'sales';
+        $above  = $none ? $levels[0] : $this->levelAbove($levels, (int) $card['card_level_id']);
+        $from   = $none ? 0 : (int) $levels[$place - 1]['min_sales'];
+        $show   = fn ($n) => $metric === 'spend' ? $this->levelGoalText($n, 'spend') : (string) $n;
 
-        foreach ($levels as $l) {
-            if ((int) $l['id'] === (int) $card['card_type_id']) $from = (float) $l['level_min_spend'];
-        }
-
-        // La barra va del mínimo de su nivel al del siguiente; en el más alto, llena.
-        $goal = $above ? (float) $above['level_min_spend'] : $spend;
-        $pct  = $above && $goal > $from ? max(0, min(1, ($spend - $from) / ($goal - $from))) : 1;
-
-        if (!$above)                     $text .= ' · es el nivel más alto';
-        elseif ($spend + 0.005 >= $goal) $text .= " · ya alcanza {$above['name']}: sube en su próxima compra o en la revisión";
-        else                             $text .= ' · le faltan ' . money($goal - $spend) . " para {$above['name']}";
+        // La barra va de lo que pide su nivel a lo que pide el siguiente (compras, visitas o pesos); en el más alto, llena.
+        $goal  = $above ? (int) $above['min_sales'] : $sales;
+        $pct   = $above && $goal > $from ? max(0, min(1, ($sales - $from) / ($goal - $from))) : 1;
+        $perk  = $above ? $this->levelPerk($above) : '';
 
         return [
-            'title' => "Nivel {$card['type']} · {$place} de " . count($levels),
-            'text'  => $text,
+            'title' => $none ? 'Aún sin nivel · 0 de ' . count($levels) : "Nivel {$card['level']} · {$place} de " . count($levels),
             'note'  => (int) $this->qLoyaltySetting($this->companyId())['levels_enabled'] === 1 ? '' : 'Niveles está apagado: no sube ni baja.',
+            'next'  => $above && $perk !== '' ? "{$above['name']}: {$perk}." : '',
             'bar'   => [
-                'head'  => !$above ? 'Está en el nivel más alto' : ($spend + 0.005 >= $goal ? "Ya alcanza {$above['name']}" : 'Faltan ' . $this->moneyShort($goal - $spend) . " para {$above['name']}"),
-                'side'  => $above ? $this->moneyShort($spend) . ' de ' . $this->moneyShort($goal) : $this->moneyShort($spend),
+                'head'  => !$above ? 'Está en el nivel más alto' : ($sales >= $goal ? "Ya alcanza {$above['name']}" : 'Le faltan ' . $this->levelGoalText($goal - $sales, $metric) . " para {$above['name']}"),
+                'side'  => $above ? $show($sales) . ' de ' . $show($goal) : $this->levelGoalText($sales, $metric),
                 'pct'   => round($pct * 100, 1),
                 'top'   => !$above
             ]
         ];
+    }
+
+    /*  Para la ficha: los regalos de nivel de la tarjeta, el más nuevo primero.
+        Cada uno: nombre, sus productos en texto, el nivel que lo dio y si ya se
+        canjeó (con su venta y fecha). [] = ninguno. */
+    private function detailGifts($cardId) {
+        return array_map(fn ($g) => [
+            'name'    => (string) $g['name'],
+            'items'   => $this->giftItemsText($g['items']),
+            'level'   => (string) $g['level'],
+            'pending' => $g['status'] === 'pending',
+            'when'    => $g['status'] === 'pending' ? 'Ganado el ' . dmy($g['created_at']) : 'Canjeado el ' . dmy($g['redeemed_at']) . ($g['sale_id'] ? ' · V' . (int) $g['sale_id'] : '')
+        ], $this->qCardGifts($cardId));
     }
 
     // «Hoy», «Mañana», «En 3 días», «Hace 2 días».
@@ -980,36 +1061,60 @@ class ctrl extends core {
         $type   = $typeId > 0 ? $this->qCardType($typeId, $branchId) : null;
         $types  = [];
 
+        // Las tarjetas activas, con lo necesario para dibujarlas en «¿Qué tarjeta le damos?»: color, cara (formal o no) y la cifra grande.
         foreach ($this->qCardTypes($branchId, 1) as $t) {
-            $types[] = ['id' => (int) $t['id'], 'valor' => (string) $t['name'], 'benefit' => $this->typeText($t)];
+            $levels  = (int) $t['levels'];
+            $goal    = (int) $t['stamp_goal'];
+            $types[] = [
+                'id'      => (int) $t['id'],
+                'valor'   => (string) $t['name'],
+                'benefit' => $this->typeText($t),
+                'color'   => $this->colorOf($t['color']),
+                'face'    => $this->loyaltyLook($t)['face'],
+                'big'     => $goal > 0 ? "{$goal} sellos"
+                           : ($levels > 0 ? $this->countText($levels, 'nivel', 'niveles')
+                           : ((float) $t['discount_percent'] > 0 ? $this->percentText($t['discount_percent'])
+                           : ((float) $t['points_percent'] > 0 ? $this->percentText($t['points_percent']) . ' en puntos' : '')))
+            ];
         }
+
+        // La tarjeta que da ESTE QR: la propia de la sucursal o, sin ella, la de bienvenida de la empresa.
+        $ownId = $link ? (int) $link['card_type_id'] : 0;
+        $own   = $ownId > 0 ? $this->qCardType($ownId, $branchId) : null;
+        $gives = $own ?: $type;
 
         list($from, $to) = $this->monthRange();
 
         $stats   = $this->qSignupStats($this->companyId(), $from, $to);
         $created = (int) $stats['created'];
         $enabled = (int) $setting['signup_enabled'] === 1;
-        $usable  = $type && (int) $type['active'] === 1;
+        $usable  = $gives && (int) $gives['active'] === 1;
         $wa      = $this->loyaltyWaState();
+        $form    = $this->signupFormOf($link);
 
         return [
             'can_edit' => $canEdit,
             'signup'   => [
                 'enabled'   => $enabled,
                 'type_id'   => $type ? $typeId : 0,
-                'type'      => $type ? (string) $type['name'] : '',
-                'benefit'   => $type ? $this->typeText($type) : '',
-                'perk'      => $type ? $this->perkText($type) : '',
-                'color'     => $type ? $this->colorOf($type['color']) : self::CARD_COLOR,
-                'note'      => $this->signupNote($enabled, $type, $usable),
+                'type'      => $gives ? (string) $gives['name'] : '',
+                'benefit'   => $gives ? $this->typeText($gives) : '',
+                'perk'      => $gives ? $this->perkText($gives) : '',
+                'color'     => $gives ? $this->colorOf($gives['color']) : self::CARD_COLOR,
+                'note'      => $this->signupNote($enabled, $gives, $usable),
                 'live'      => $enabled && $usable,
                 'url'       => $link ? $this->loyaltySignupUrl($link['token']) : '',
+                // «Mis beneficios» (beneficios.php): el cliente escribe su número y ve lo que da su tarjeta. Mismo token que el QR.
+                'benefits'  => $link ? $this->loyaltyPublicUrl('beneficios.php', $link['token']) : '',
                 'since'     => $link ? date('d/m/Y', strtotime((string) $link['created_at'])) : '',
                 'branch'    => (string) $scope['branch'],
                 'company'   => (string) $scope['company'],
+                'form'      => $form + ['branch_type_id' => $own ? $ownId : 0, 'own' => (bool) $own, 'asks' => $this->signupAsksText($form)],
                 'month'     => $created,
                 'monthText' => $created > 0 ? $this->countText($created, 'tarjeta nueva', 'tarjetas nuevas') . ' en ' . $this->monthLabel() : 'Nadie se ha registrado en ' . $this->monthLabel()
             ],
+            // Si la tarjeta del cliente ofrece «Agregar a Google Wallet» (la cuenta de Google en el .env). Solo si está lista, sin valores.
+            'gwallet'  => (new GoogleWallet())->ready(),
             'birthday' => $this->birthdayReply($setting, $wa),
             'winback'  => $this->winbackReply($setting, $wa),
             'levels'   => $this->levelsReply($setting),
@@ -1115,33 +1220,47 @@ class ctrl extends core {
         return $this->loyaltyPublicBase() === '' ? 'Lo automático aún no corre en este servidor (falta su dirección pública). Mientras, usa el botón.' : '';
     }
 
-    /*  La caja «Niveles»: la escalera, cuántas tarjetas hay en ella, lo que se
-        movió este mes y la última revisión. */
+    /*  La caja «Niveles»: la escalera de cada tipo que la tiene, cuántas
+        tarjetas hay en ellas, lo que se movió este mes y la última revisión. */
     private function levelsReply(array $setting) {
-        $levels  = $this->qLevels($this->branchId());
+        $names   = [];
+        $metrics = [];
+        $ladders = [];
+
+        foreach ($this->qCardTypes($this->branchId(), 1) as $t) {
+            $names[(int) $t['id']]   = (string) $t['name'];
+            $metrics[(int) $t['id']] = (string) $t['level_metric'];
+        }
+
+        // Solo los tipos activos: los de un tipo inactivo no se mueven.
+        foreach ($this->levelsByType($this->qTypeLevels($this->branchId())) as $typeId => $levels) {
+            if (!isset($names[$typeId])) continue;
+
+            $ladders[] = $names[$typeId] . ': ' . implode(' → ', array_map(fn ($l) => $l['name'] . ' (' . ((int) $l['min_sales'] === 0 ? 'al alta' : $this->levelGoalText($l['min_sales'], $metrics[$typeId])) . ')', $levels));
+        }
+
         $moves   = $this->qLevelMoves($this->branchId(), date('Y-m-01 00:00:00'));
         $enabled = (int) $setting['levels_enabled'] === 1;
-        $ladder  = implode(' → ', array_map(fn ($l) => $l['name'] . ' (' . money($l['level_min_spend']) . ')', $levels));
-        $cards   = count($levels) >= 2 ? count($this->qLevelCards($this->branchId(), $this->levelSince())) : 0;
+        $cards   = $ladders ? count($this->qLevelCards($this->branchId())) : 0;
         $up      = (int) $moves['up'];
         $down    = (int) $moves['down'];
 
         $note = '';
 
-        if (count($levels) < 2) $note = 'Faltan niveles: pon el «Gasto mínimo en 12 meses» en al menos 2 tipos de tarjeta (Tipos de tarjeta › Editar).';
-        elseif (!$enabled)      $note = 'Apagado: ninguna tarjeta sube ni baja.';
-        else                    $note = $this->autoNote();
+        if (!$ladders)     $note = 'Ninguna tarjeta tiene niveles: en Mis tarjetas, crea o edita una con «Niveles».';
+        elseif (!$enabled) $note = 'Apagado: ninguna tarjeta sube ni baja.';
+        else               $note = $this->autoNote();
 
         return [
             'enabled'    => $enabled,
-            'count'      => count($levels),
-            'ladderText' => $ladder !== '' ? $ladder : 'Sin niveles',
+            'count'      => count($ladders),
+            'ladderText' => $ladders ? implode(' · ', $ladders) : 'Sin niveles',
             'cardsText'  => $cards > 0 ? $this->countText($cards, 'tarjeta', 'tarjetas') : 'Ninguna',
             'monthText'  => $up + $down > 0 ? "{$up} subieron · {$down} bajaron" : 'Nadie ha cambiado de nivel',
             'up'         => $up,
             'down'       => $down,
             'reviewText' => $setting['levels_reviewed_at'] ? date('d/m/Y', strtotime((string) $setting['levels_reviewed_at'])) : 'Nunca',
-            'canReview'  => $enabled && count($levels) >= 2,
+            'canReview'  => $enabled && (bool) $ladders,
             'note'       => $note
         ];
     }
@@ -1188,8 +1307,16 @@ class ctrl extends core {
         ];
     }
 
-    // Lo que da la tarjeta, dicho para el cliente (el cartel): «Con 10 sellos, Café gratis: 1 sello por cada $100».
+    /*  Lo que da la tarjeta, dicho para el cliente (el cartel): «Con 10 sellos, Café gratis: 1 sello por cada $100».
+        Con niveles, lo del primero (ahí nace la tarjeta) y que sube con sus compras. */
     private function perkText($t) {
+        if ((int) ($t['levels'] ?? 0) > 0) {
+            $first = $this->qTypeLevels($this->branchId(), [(int) $t['id']])[0] ?? null;
+            $perk  = $first ? $this->levelPerk($first) : '';
+
+            return $first ? $first['name'] . ($perk !== '' ? ': ' . $perk : '') . '. Sube de nivel ' . $this->levelMetricPhrase($t['level_metric'] ?? 'sales') : '';
+        }
+
         if ((int) $t['stamp_goal'] > 0) {
             return 'Con ' . (int) $t['stamp_goal'] . ' sellos, ' . trim((string) $t['reward_name']) . ': 1 sello por cada ' . $this->moneyShort($t['stamp_amount']);
         }
@@ -1200,11 +1327,41 @@ class ctrl extends core {
 
         if ($discount > 0) return $pct($discount) . ' de descuento en cada compra';
         if ($points > 0)   return $pct($points) . ' de lo que pagas regresa a tu monedero';
+        if (trim((string) ($t['gift_name'] ?? '')) !== '') return trim((string) $t['gift_name']) . ' de regalo';
 
         return '';
     }
 
     // Qué le pasa hoy a quien escanea el QR. '' = todo bien.
+    // Qué pide el registro de la sucursal (qSignupLink), en números; sin QR todavía, el de siempre (completo).
+    private function signupFormOf($link) {
+        return [
+            'style'        => $link && $link['style'] === 'discreet' ? 'discreet' : 'full',
+            'ask_name'     => $link ? max(0, min(2, (int) $link['ask_name'])) : 2,
+            'ask_phone'    => $link ? max(0, min(2, (int) $link['ask_phone'])) : 2,
+            'ask_birthday' => $link ? min(1, max(0, (int) $link['ask_birthday'])) : 1
+        ];
+    }
+
+    /*  Lo que pide, en una frase para «Cómo entran los clientes»: «Pide nombre
+        y WhatsApp; cumpleaños si quiere», «No pide datos; teléfono si quiere». */
+    private function signupAsksText(array $form) {
+        $need = [];
+        $may  = [];
+
+        foreach ([['ask_name', 'nombre'], ['ask_phone', 'WhatsApp'], ['ask_birthday', 'cumpleaños']] as [$key, $label]) {
+            $ask = $key === 'ask_birthday' && (int) $form[$key] === 1 ? 1 : (int) $form[$key];
+
+            if ($ask === 2) $need[] = $label;
+            if ($ask === 1) $may[]  = $label;
+        }
+
+        $join = fn (array $list) => count($list) > 1 ? implode(', ', array_slice($list, 0, -1)) . ' y ' . end($list) : (string) ($list[0] ?? '');
+        $text = $need ? 'Pide ' . $join($need) : 'No pide datos';
+
+        return $text . ($may ? '; ' . $join($may) . ' si quiere' : '') . '.';
+    }
+
     private function signupNote($enabled, $type, $usable) {
         if (!$enabled) return 'Apagado: quien escanee el QR verá «Pide tu tarjeta en caja».';
         if (!$type)    return 'Falta elegir la tarjeta de bienvenida.';
@@ -1232,11 +1389,28 @@ class ctrl extends core {
             }
 
             $types  = [];
-            $ladder = array_map(fn ($l) => (int) $l['id'], $this->qLevels($this->branchId()));
+            $list   = $this->qCardTypes($this->branchId(), $active);
+            $ladder = $this->levelsByType($this->qTypeLevels($this->branchId()));
+            $counts = $this->qLevelCardCounts($this->branchId());
+            $items  = [];
+            $given  = [];
 
-            foreach ($this->qCardTypes($this->branchId(), $active) as $type) {
+            // Niveles: los productos de sus regalos y, por tipo, cuántos regalos se han dado y canjeado.
+            $levelIds = [];
+
+            foreach ($ladder as $levels) foreach ($levels as $l) $levelIds[] = (int) $l['id'];
+
+            foreach ($this->qLevelGiftItems($levelIds) as $row)          $items[(int) $row['card_level_id']][] = $row;
+            foreach ($this->qTypeGiftCounts($this->branchId()) as $row) $given[(int) $row['card_type_id']] = $row;
+
+            // El tipo que se da al registrarse no se borra (deletable).
+            $signup = (int) $this->qLoyaltySetting($this->companyId())['signup_type_id'];
+
+            foreach ($list as $type) {
                 $id      = (int) $type['id'];
-                $types[] = $this->typeTile($type, isset($month[$id]) ? $month[$id] : null) + $this->levelTile($type, $ladder);
+                $types[] = $this->typeTile($type, isset($month[$id]) ? $month[$id] : null)
+                         + $this->levelsTile($type, $ladder[$id] ?? [], $counts, $items, $given[$id] ?? null)
+                         + ['deletable' => (int) $type['active'] !== 1 && (int) $type['cards_ever'] === 0 && $id !== $signup];
             }
 
             return [
@@ -1248,26 +1422,39 @@ class ctrl extends core {
         }, 'No se pudo cargar la lista de tipos de tarjeta.');
     }
 
-    /*  La insignia de nivel de un tipo en la galeria. levelTag: «Nivel 2» ('' = no es
-        nivel); levelFrom: «Desde $5,000 en 12 meses»; levelTop: es el mas alto (la
-        insignia sale dorada). $ladder: ids de la escalera, del mas bajo al mas alto. */
-    private function levelTile($t, array $ladder) {
-        if ($t['level_min_spend'] === null) return ['levelTag' => '', 'levelFrom' => '', 'levelTop' => false, 'levelPlace' => 0, 'levelMin' => null];
-
-        $place = array_search((int) $t['id'], $ladder, true);
-        $from  = 'Desde ' . $this->moneyShort($t['level_min_spend']) . ' en 12 meses';
-        $min   = round((float) $t['level_min_spend'], 2);
-
-        if ($place === false) return ['levelTag' => 'Fuera de la escalera', 'levelFrom' => $from, 'levelTop' => false, 'levelPlace' => 0, 'levelMin' => $min];
-
-        // levelPlace (1 = el más bajo) y levelMin: la tarjeta «Niveles y beneficios» del tablero ordena y pinta la escalera.
+    /*  La escalera de un tipo, para su tarjeta en la galeria y para «Niveles y
+        beneficios»: cada nivel, del mas bajo al mas alto, con su color (sin
+        color propio, el del tipo), desde cuantas compras, lo que da, los
+        productos de su regalo y cuantas tarjetas activas tiene. giftGiven y
+        giftRedeemed: los regalos de sus niveles dados y canjeados.
+        levels [] = el tipo no tiene niveles. */
+    private function levelsTile($t, array $levels, array $counts, array $items, $given) {
         return [
-            'levelTag'   => 'Nivel ' . ($place + 1),
-            'levelFrom'  => $from,
-            'levelTop'   => count($ladder) > 1 && $place + 1 === count($ladder),
-            'levelPlace' => $place + 1,
-            'levelMin'   => $min
+            'levels' => array_map(fn ($l) => [
+                'id'        => (int) $l['id'],
+                'name'      => (string) $l['name'],
+                'color'     => $this->colorOf(trim((string) $l['color']) !== '' ? $l['color'] : $t['color']),
+                'min'       => (int) $l['min_sales'],
+                'from'      => (int) $l['min_sales'] === 0 ? 'Al darse de alta' : 'Desde ' . $this->levelGoalText($l['min_sales'], $t['level_metric'] ?? 'sales'),
+                'benefit'   => $this->levelText($l),
+                'discount'  => round((float) $l['discount_percent'], 2),
+                'points'    => round((float) $l['points_percent'], 2),
+                'gift'      => (string) $l['gift_name'],
+                'giftItems' => $this->giftItemsText($items[(int) $l['id']] ?? []),
+                'cards'     => $counts[(int) $l['id']] ?? 0
+            ], $levels),
+            'giftGiven'    => $given ? (int) $given['given'] : 0,
+            'giftRedeemed' => $given ? (int) $given['redeemed'] : 0
         ];
+    }
+
+    // Lo que da un nivel, corto: «10 % descuento», «5 % puntos» o «Regalo: Kit VIP».
+    private function levelText($l) {
+        if (trim((string) $l['gift_name']) !== '') return 'Regalo: ' . trim((string) $l['gift_name']);
+        if ((float) $l['discount_percent'] > 0)    return $this->percentText($l['discount_percent']) . ' descuento';
+        if ((float) $l['points_percent'] > 0)      return $this->percentText($l['points_percent']) . ' puntos';
+
+        return 'sin beneficio';
     }
 
     /*  Un tipo de la galeria. $month: sus ventas del mes (null = ninguna): cuantas,
@@ -1304,69 +1491,282 @@ class ctrl extends core {
         }, 'No se pudo abrir el tipo de tarjeta.');
     }
 
+    /*  Los productos que se pueden dar de regalo: los del catálogo que vende esta
+        sucursal (los mismos de Vender). Para el select del formulario del tipo. */
+    public function lsGiftProducts() {
+        $fail = $this->needPoints('show') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        return $this->attempt(function () {
+            $rows = $this->qCatalogProducts($this->companyId(), $this->branchId());
+
+            return [
+                'status'   => 200,
+                'products' => array_map(fn ($p) => [
+                    'id'    => (int) $p['id'],
+                    'valor' => $p['name'] . ' · ' . money($p['price']),
+                    'name'  => (string) $p['name'],
+                    'price' => round((float) $p['price'], 2)
+                ], $rows)
+            ];
+        }, 'No se pudieron cargar los productos.');
+    }
+
     public function addCardType() {
         $fail = $this->needPoints('create') ?: $this->needBranch();
         if ($fail) return $fail;
 
-        list($fail, $name, $discount, $points, $color, $stamps, $level) = $this->typeFields();
+        list($fail, $name, $discount, $points, $color, $stamps, $levels) = $this->typeFields();
         if ($fail) return $fail;
 
-        return $this->attempt(function () use ($name, $discount, $points, $color, $stamps, $level) {
-            return $this->transaction(function () use ($name, $discount, $points, $color, $stamps, $level) {
+        list($fail, $look) = $this->lookInput();
+        if ($fail) return $fail;
+
+        if ($look['design'] === 'image' && !$look['bg']) return $this->fail(422, 'Sube la imagen de fondo o elige otro estilo.');
+
+        return $this->attempt(function () use ($name, $discount, $points, $color, $stamps, $levels, $look) {
+            return $this->withTypeImages(function (&$moved, &$old) use ($name, $discount, $points, $color, $stamps, $levels, $look) {
                 $taken = $this->qCardTypeNameTaken($this->branchId(), $name, 0);
 
-                if ($taken) return $this->fail(409, "Ya hay un tipo de tarjeta llamado {$taken['name']} en esta empresa.");
+                if ($taken) return $this->fail(409, "Ya hay una tarjeta llamada {$taken['name']} en esta empresa.");
 
-                $tie = $level !== null ? $this->qLevelTaken($this->branchId(), $level, 0) : null;
-
-                if ($tie) return $this->fail(409, "El nivel {$tie['name']} ya empieza en " . money($level) . ': dos niveles no pueden tener el mismo gasto mínimo.');
+                $fail = $this->typeLinksFail($levels);
+                if ($fail) return $fail;
 
                 $this->must($this->qCreateCardType([
-                    'values' => ['name', 'discount_percent', 'points_percent', 'stamp_amount', 'stamp_goal', 'reward_name', 'reward_value', 'stamp_icon', 'level_min_spend', 'color', 'branch_id', 'active'],
-                    'data'   => array_merge([$name, $discount, $points], $stamps, [$level, $color, $this->branchId(), 1])
+                    'values' => ['name', 'discount_percent', 'points_percent', 'stamp_amount', 'stamp_goal', 'reward_name', 'reward_value', 'stamp_icon', 'color', 'design', 'orientation', 'face', 'scan_code', 'level_metric', 'branch_id', 'active'],
+                    'data'   => array_merge([$name, $discount, $points], $stamps, [$color, $look['design'], $look['orientation'], $look['face'], $look['code'], $levels ? $this->levelMetricInput() : 'sales', $this->branchId(), 1])
                 ]), 'addCardType');
 
                 $id = $this->qLastInsertId();
                 if ($id <= 0) throw new RuntimeException('addCardType: sin id');
 
-                return $this->ok('Tipo de tarjeta agregado.', ['id' => $id]);
+                if ($levels) $this->qSaveTypeLevels($id, $levels);
+
+                $this->saveTypeImages($id, $look, null, $moved, $old);
+
+                return $this->ok($this->typeSavedText('Tarjeta creada.', $levels, 0), ['id' => $id]);
             });
-        }, 'No se pudo guardar el tipo de tarjeta.');
+        }, 'No se pudo guardar la tarjeta.');
     }
 
-    // El cambio vale para las ventas siguientes: las ya cobradas guardan su propio descuento.
+    /*  El cambio vale para las ventas siguientes: las ya cobradas guardan su propio
+        descuento. Los regalos ya ganados se quedan con lo que traían ese día.
+        Con niveles (o al quitarlos), sus tarjetas quedan en el nivel que les toca hoy. */
     public function editCardType() {
         $fail = $this->needPoints('update') ?: $this->needBranch();
         if ($fail) return $fail;
 
-        list($fail, $name, $discount, $points, $color, $stamps, $level) = $this->typeFields();
+        list($fail, $name, $discount, $points, $color, $stamps, $levels) = $this->typeFields();
+        if ($fail) return $fail;
+
+        list($fail, $look) = $this->lookInput();
         if ($fail) return $fail;
 
         $id = $this->postId();
 
-        return $this->attempt(function () use ($id, $name, $discount, $points, $color, $stamps, $level) {
-            return $this->transaction(function () use ($id, $name, $discount, $points, $color, $stamps, $level) {
+        return $this->attempt(function () use ($id, $name, $discount, $points, $color, $stamps, $levels, $look) {
+            return $this->withTypeImages(function (&$moved, &$old) use ($id, $name, $discount, $points, $color, $stamps, $levels, $look) {
                 $type = $this->qCardType($id, $this->branchId());
 
                 if (!$type) return $this->fail(404, 'Ese tipo de tarjeta no es de esta empresa o ya no existe.');
 
                 $taken = $this->qCardTypeNameTaken($this->branchId(), $name, $id);
 
-                if ($taken) return $this->fail(409, "Ya hay un tipo de tarjeta llamado {$taken['name']} en esta empresa.");
+                if ($taken) return $this->fail(409, "Ya hay una tarjeta llamada {$taken['name']} en esta empresa.");
 
-                $tie = $level !== null ? $this->qLevelTaken($this->branchId(), $level, $id) : null;
+                $fail = $this->typeLinksFail($levels);
+                if ($fail) return $fail;
 
-                if ($tie) return $this->fail(409, "El nivel {$tie['name']} ya empieza en " . money($level) . ': dos niveles no pueden tener el mismo gasto mínimo.');
+                $keepsBg = !$look['dropBg'] && trim((string) $type['bg_image']) !== '';
+
+                if ($look['design'] === 'image' && !$look['bg'] && !$keepsBg) return $this->fail(422, 'Sube la imagen de fondo o elige otro estilo.');
 
                 $this->must($this->qUpdateCardType([
-                    'values' => ['name', 'discount_percent', 'points_percent', 'stamp_amount', 'stamp_goal', 'reward_name', 'reward_value', 'stamp_icon', 'level_min_spend', 'color', 'updated_at = NOW()'],
+                    'values' => ['name', 'discount_percent', 'points_percent', 'stamp_amount', 'stamp_goal', 'reward_name', 'reward_value', 'stamp_icon', 'color', 'design', 'orientation', 'face', 'scan_code', 'level_metric', 'updated_at = NOW()'],
                     'where'  => ['id'],
-                    'data'   => array_merge([$name, $discount, $points], $stamps, [$level, $color, $id])
+                    'data'   => array_merge([$name, $discount, $points], $stamps, [$color, $look['design'], $look['orientation'], $look['face'], $look['code'], $levels ? $this->levelMetricInput() : 'sales', $id])
                 ]), 'editCardType');
 
-                return $this->ok('Tipo de tarjeta actualizado.', ['id' => $id]);
+                $this->qSaveTypeLevels($id, $levels);
+
+                $this->saveTypeImages($id, $look, $type, $moved, $old);
+
+                $placed = $this->loyaltyPlaceType($id);
+
+                return $this->ok($this->typeSavedText('Tarjeta actualizada.', $levels, $placed), ['id' => $id]);
             });
-        }, 'No se pudo guardar el tipo de tarjeta.');
+        }, 'No se pudo guardar la tarjeta.');
+    }
+
+    // El aviso al guardar un tipo: cuántas tarjetas cambiaron de nivel y si Niveles está apagado (no suben solas).
+    private function typeSavedText($text, array $levels, $moved) {
+        if (!$levels) return $text;
+
+        if ($moved > 0) $text .= ' ' . $this->countText($moved, 'tarjeta cambió', 'tarjetas cambiaron') . ' de nivel.';
+
+        if ((int) $this->qLoyaltySetting($this->companyId())['levels_enabled'] !== 1) {
+            $text .= ' Niveles está apagado en Programa: las tarjetas no suben solas hasta encenderlo.';
+        }
+
+        return $text;
+    }
+
+    /*  Lo que se revisa contra la base antes de guardar un tipo: que los
+        productos de los regalos de sus niveles se vendan en esta sucursal.
+        null = todo bien. */
+    private function typeLinksFail(array $levels) {
+        foreach ($levels as $level) {
+            if (!$level['gift']) continue;
+
+            foreach ($level['gift']['items'] as $item) {
+                if (!$this->qGetCatalogProduct($item['product_id'], $this->companyId(), $this->branchId())) {
+                    return $this->fail(422, "El regalo de {$level['name']} trae un producto que ya no está en el catálogo de esta sucursal. Quítalo y elige otro.");
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // -- Tipos: el diseño (estilo, forma, fondo y logo) --
+
+    /*  Cómo se ve el tipo: [respuesta de error | null, look]. look: design
+        (solid | gradient | image), orientation (horizontal | vertical), bg,
+        logo y header (la imagen subida ya revisada, ['tmp', 'ext'], o null) y
+        dropBg / dropLogo / dropHeader (quitar la que tenía). Que «imagen»
+        traiga fondo lo revisan addCardType y editCardType (al editar puede
+        quedarse el de antes). */
+    private function lookInput() {
+        $design      = $this->post('design', 'solid');
+        $orientation = $this->post('orientation', 'horizontal');
+        $face        = $this->post('face', 'full');
+        $code        = $this->post('scan_code', 'qr');
+
+        if (!in_array($design, ['solid', 'gradient', 'image'], true))   return [$this->fail(422, 'Elige el estilo de la tarjeta: sólido, degradado o imagen.'), null];
+        if (!in_array($orientation, ['horizontal', 'vertical'], true)) return [$this->fail(422, 'Elige si la tarjeta va horizontal o vertical.'), null];
+        if (!in_array($face, ['full', 'formal'], true))                return [$this->fail(422, 'Elige qué enseña la tarjeta: su beneficio o formal.'), null];
+        if (!in_array($code, ['qr', 'barcode', 'both'], true))         return [$this->fail(422, 'Elige el código de la tarjeta: QR, de barras o los dos.'), null];
+
+        $look = [
+            'design'      => $design,
+            'orientation' => $orientation,
+            'face'        => $face,
+            'code'        => $code,
+            'dropBg'      => $this->post('bg_drop') === '1',
+            'dropLogo'    => $this->post('logo_drop') === '1',
+            'dropHeader'  => $this->post('header_drop') === '1'
+        ];
+
+        foreach (['bg' => ['bg_file', 'La imagen de fondo'], 'logo' => ['logo_file', 'El logo'], 'header' => ['header_file', 'El encabezado']] as $key => [$field, $label]) {
+            $image = $this->typeImageInput($field, $label);
+
+            if (isset($image['status'])) return [$image, null];
+
+            $look[$key] = $image;
+        }
+
+        return [null, $look];
+    }
+
+    /*  Una imagen del diseño que mandó el asistente: JPG, PNG o WebP (se lee del
+        contenido, no del nombre) de hasta IMAGE_MAX. ['tmp', 'ext'], null si no
+        vino o la respuesta 422. */
+    private function typeImageInput($field, $label) {
+        $file = $_FILES[$field] ?? null;
+
+        if (!$file || $file['error'] === UPLOAD_ERR_NO_FILE) return null;
+
+        if (in_array($file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || $file['size'] > self::IMAGE_MAX) {
+            return $this->fail(422, "{$label} pesa más de 2 MB: usa una más ligera.");
+        }
+
+        if ($file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) return $this->fail(422, "{$label} no se recibió bien. Vuelve a subir el archivo.");
+
+        $info = @getimagesize($file['tmp_name']);
+        $ext  = $info ? (self::IMAGE_TYPES[$info[2]] ?? null) : null;
+
+        if (!$ext) return $this->fail(422, "{$label} va en JPG, PNG o WebP.");
+
+        return ['tmp' => $file['tmp_name'], 'ext' => $ext];
+    }
+
+    /*  Guarda un tipo con sus imágenes: $fn corre dentro de la transacción y
+        recibe $moved (los archivos que ya subió) y $old (los que deja sin
+        uso). Si truena o no se guarda, se borran los subidos; si se guarda,
+        los viejos. Los dos son nombres de pro/uploads/lealtad/. */
+    private function withTypeImages(callable $fn) {
+        $moved = [];
+        $old   = [];
+
+        try {
+            $done = $this->transaction(function () use ($fn, &$moved, &$old) {
+                return $fn($moved, $old);
+            });
+        } catch (Throwable $e) {
+            foreach ($moved as $name) $this->dropTypeImage($name);
+
+            throw $e;
+        }
+
+        $saved = is_array($done) && (int) ($done['status'] ?? 0) === 200;
+
+        foreach ($saved ? $old : $moved as $name) $this->dropTypeImage($name);
+
+        return $done;
+    }
+
+    /*  El fondo, el logo y el encabezado de un tipo ya guardado: la imagen
+        nueva va a pro/uploads/lealtad/ con nombre del servidor
+        (t<id>-bg-<azar>.webp) y la que tenía pasa a $old; «quitar» deja la
+        columna en NULL. Solo escribe las columnas que cambian. $type: la fila
+        de antes (null en un alta). */
+    private function saveTypeImages($id, array $look, $type, array &$moved, array &$old) {
+        $set = [];
+
+        foreach (['bg' => ['bg_image', 'dropBg'], 'logo' => ['logo_image', 'dropLogo'], 'header' => ['header_image', 'dropHeader']] as $key => [$column, $drop]) {
+            $had = $type ? basename(trim((string) $type[$column])) : '';
+
+            if ($look[$key]) {
+                $dir  = $this->typeImageDir();
+                $name = 't' . $id . '-' . $key . '-' . bin2hex(random_bytes(5)) . '.' . $look[$key]['ext'];
+
+                if (!is_dir($dir) && !mkdir($dir, 0755, true))                  throw new RuntimeException("imagen del tipo: no se pudo crear {$dir}");
+                if (!move_uploaded_file($look[$key]['tmp'], $dir . $name)) throw new RuntimeException("imagen del tipo: no se guardó {$name}");
+
+                $moved[]      = $name;
+                $set[$column] = $name;
+            } elseif ($look[$drop] && $had !== '') {
+                $set[$column] = null;
+            } else {
+                continue;
+            }
+
+            if ($had !== '') $old[] = $had;
+        }
+
+        if (!$set) return;
+
+        $this->must($this->qUpdateCardType([
+            'values' => array_keys($set),
+            'where'  => ['id'],
+            'data'   => array_merge(array_values($set), [$id])
+        ]), 'imagen del tipo');
+    }
+
+    private function typeImageDir() {
+        return __DIR__ . '/../../../uploads/lealtad/';
+    }
+
+    // Borra un archivo de pro/uploads/lealtad/. basename(): solo de esa carpeta.
+    private function dropTypeImage($name) {
+        $name = basename(trim((string) $name));
+
+        if ($name === '') return;
+
+        $file = $this->typeImageDir() . $name;
+
+        if (is_file($file)) @unlink($file);
     }
 
     // Al desactivar un tipo, sus tarjetas dejan de leerse en Vender (no se tocan).
@@ -1384,7 +1784,7 @@ class ctrl extends core {
                 if (!$type) return $this->fail(404, 'Ese tipo de tarjeta no es de esta empresa o ya no existe.');
 
                 if ((int) $type['active'] === $active) {
-                    return $this->ok($active === 1 ? 'El tipo ya estaba activo.' : 'El tipo ya estaba inactivo.', ['id' => $id]);
+                    return $this->ok($active === 1 ? 'La tarjeta ya estaba activa.' : 'La tarjeta ya estaba inactiva.', ['id' => $id]);
                 }
 
                 $this->must($this->qUpdateCardType([
@@ -1393,9 +1793,379 @@ class ctrl extends core {
                     'data'   => [$active, $id]
                 ]), 'statusCardType');
 
-                return $this->ok($active === 1 ? 'Tipo de tarjeta reactivado.' : 'Tipo de tarjeta desactivado.', ['id' => $id]);
+                return $this->ok($active === 1 ? 'Tarjeta reactivada.' : 'Tarjeta desactivada.', ['id' => $id]);
             });
-        }, 'No se pudo cambiar el estado del tipo de tarjeta.');
+        }, 'No se pudo cambiar el estado de la tarjeta.');
+    }
+
+    /*  Borra un tipo inactivo que nunca dio una tarjeta (con sus niveles). Con
+        tarjetas, aunque sean viejas, no: sus ventas y su historial lo usan.
+        Tampoco el tipo que se da al registrarse. Lo pide el permiso de editar:
+        Mis tarjetas no tiene uno de borrar. Sus imagenes se borran al final,
+        ya confirmado el borrado. */
+    public function deleteCardType() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+
+        return $this->attempt(function () use ($id) {
+            $type = $this->qCardType($id, $this->branchId());
+
+            if (!$type) return $this->fail(404, 'Esa tarjeta no es de esta empresa o ya no existe.');
+
+            if ((int) $type['active'] === 1) return $this->fail(409, 'Solo se borra una tarjeta inactiva. Desactívala primero.');
+
+            if ($this->qCardTypeCardsEver($id) > 0) {
+                return $this->fail(409, 'Esta tarjeta ya la tienen clientes: no se puede borrar. Déjala inactiva.');
+            }
+
+            if ((int) $this->qLoyaltySetting($this->companyId())['signup_type_id'] === $id) {
+                return $this->fail(409, 'Es la tarjeta que se da al registrarse. Cámbiala en Lealtad › Programa antes de borrarla.');
+            }
+
+            $this->transaction(function () use ($id) {
+                $this->must($this->qDeleteCardType($id), 'deleteCardType');
+            });
+
+            foreach (['bg_image', 'logo_image', 'header_image'] as $col) $this->dropTypeImage($type[$col]);
+
+            return $this->ok('Tarjeta borrada.', ['id' => $id]);
+        }, 'No se pudo borrar la tarjeta.');
+    }
+
+    // -- Lotes de tarjetas para imprenta --
+
+    /*  Los lotes de una tarjeta (card_batch): cuántas trae cada uno y cuántas
+        se entregaron. Pide 'show'. */
+    public function lsCardBatches() {
+        $fail = $this->needPoints('show') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $typeId = $this->postId('type_id');
+
+        return $this->attempt(function () use ($typeId) {
+            $type = $this->qCardType($typeId, $this->branchId());
+
+            if (!$type) return $this->fail(404, 'Esa tarjeta no es de esta empresa o ya no existe.');
+
+            return [
+                'status'  => 200,
+                'type'    => ['id' => (int) $type['id'], 'name' => (string) $type['name'], 'active' => (int) $type['active'] === 1],
+                'batches' => array_map(fn ($b) => [
+                    'id'        => (int) $b['id'],
+                    'qty'       => (int) $b['qty'],
+                    'delivered' => (int) $b['delivered'],
+                    'date'      => date('d/m/Y', strtotime((string) $b['created_at'])),
+                    'branch'    => (string) $b['branch']
+                ], $this->qCardBatches($typeId, $this->branchId()))
+            ];
+        }, 'No se pudieron cargar los lotes.');
+    }
+
+    /*  Un lote nuevo: qty tarjetas de esa tarjeta, cada una con su número de 8
+        dígitos y su enlace (el QR del reverso), INACTIVAS: no sirven en Vender
+        hasta que recepción las entrega (deliverBatchCard). Pide 'update'. */
+    public function addCardBatch() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $typeId = $this->postId('type_id');
+        $qty    = (int) $this->post('qty', '0');
+
+        if ((string) $qty !== $this->post('qty') || $qty < 1 || $qty > self::MAX_BATCH) return $this->fail(422, 'El lote lleva de 1 a ' . self::MAX_BATCH . ' tarjetas.');
+
+        return $this->attempt(function () use ($typeId, $qty) {
+            $type = $this->qCardType($typeId, $this->branchId());
+
+            if (!$type)                      return $this->fail(404, 'Esa tarjeta no es de esta empresa o ya no existe.');
+            if ((int) $type['active'] !== 1) return $this->fail(409, 'Esa tarjeta está inactiva: actívala antes de imprimir un lote.');
+
+            $branchId = $this->branchId();
+
+            $batchId = $this->transaction(function () use ($typeId, $qty, $branchId) {
+                $this->must($this->qCreateCardBatch([
+                    'values' => ['branch_id', 'card_type_id', 'qty', 'created_user_id', 'created_at'],
+                    'data'   => [$branchId, $typeId, $qty, $this->userId() ?: null, date('Y-m-d H:i:s')]
+                ]), 'addCardBatch');
+
+                $id = $this->qLastInsertId();
+                if ($id <= 0) throw new RuntimeException('addCardBatch: sin id');
+
+                for ($i = 0; $i < $qty; $i++) {
+                    $this->must($this->qCreateCard([
+                        'values' => ['number', 'token', 'branch_id', 'card_type_id', 'batch_id', 'active'],
+                        'data'   => [$this->loyaltyFreshNumber($branchId), $this->loyaltyFreshToken(), $branchId, $typeId, $id, 0]
+                    ]), 'addCardBatch tarjeta');
+                }
+
+                return $id;
+            });
+
+            return $this->ok($this->countText($qty, 'tarjeta lista', 'tarjetas listas') . ' para imprimir. Quedan inactivas hasta entregarlas.', $this->batchReply($batchId));
+        }, 'No se pudo crear el lote.');
+    }
+
+    // Un lote para imprimir o descargar: sus números y el enlace de cada tarjeta. Pide 'show'.
+    public function getCardBatch() {
+        $fail = $this->needPoints('show') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+
+        return $this->attempt(function () use ($id) {
+            if (!$this->qCardBatch($id, $this->branchId())) return $this->fail(404, 'Ese lote no es de esta empresa o ya no existe.');
+
+            return ['status' => 200] + $this->batchReply($id);
+        }, 'No se pudo abrir el lote.');
+    }
+
+    /*  Entregar una tarjeta de un lote: recepción lee su código de barras (o
+        escribe el número). Se activa y queda con un cliente: el del WhatsApp
+        que dé, si ya era cliente, o uno nuevo («Cliente 4821 7730», con ese
+        WhatsApp si lo dio). Desde ahí sirve al pagar y su QR abre su tarjeta
+        digital. Pide 'update'. */
+    public function deliverBatchCard() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $number = strtoupper((string) preg_replace('/\s+/u', '', $this->post('number')));
+        $raw    = $this->post('phone');
+        $phone  = $raw !== '' ? $this->loyaltyPhone($raw) : '';
+
+        if ($number === '')               return $this->fail(422, 'Lee el código de la tarjeta o escribe su número.');
+        if ($raw !== '' && $phone === '') return $this->fail(422, 'Revisa el WhatsApp: 10 dígitos, o déjalo vacío.');
+
+        return $this->attempt(function () use ($number, $phone) {
+            $card = $this->qBatchCardByNumber($number, $this->branchId());
+
+            if (!$card) return $this->fail(404, "La {$number} no es de un lote impreso de esta empresa.");
+            if ((int) $card['active'] === 1 || $card['customer_id'] !== null) return $this->fail(409, "La tarjeta {$number} ya se entregó.");
+            if ((int) $card['type_active'] !== 1) return $this->fail(409, "{$card['type']} está inactiva: actívala en Mis tarjetas para entregar sus tarjetas.");
+
+            $branchId = $this->branchId();
+            $spaced   = trim(chunk_split($number, 4, ' '));
+
+            $this->transaction(function () use ($card, $phone, $branchId, $spaced) {
+                $found = $phone !== '' ? $this->qSignupCustomer($branchId, $phone) : null;
+
+                if ($found) {
+                    $customerId = (int) $found['id'];
+                } else {
+                    $this->must($this->qCreateCustomer([
+                        'values' => ['name', 'phone', 'branch_id', 'active'],
+                        'data'   => ['Cliente ' . $spaced, $phone !== '' ? $phone : null, $branchId, 1]
+                    ]), 'deliverBatchCard cliente');
+
+                    $customerId = $this->qLastInsertId();
+                    if ($customerId <= 0) throw new RuntimeException('deliverBatchCard: cliente sin id');
+                }
+
+                $this->must($this->qUpdateCard([
+                    'values' => ['customer_id', 'active', 'updated_at = NOW()'],
+                    'where'  => ['id'],
+                    'data'   => [$customerId, 1, (int) $card['id']]
+                ]), 'deliverBatchCard');
+
+                $this->loyaltyPlaceCard($branchId, (int) $card['id']);
+            });
+
+            return $this->ok("Tarjeta {$spaced} entregada: ya sirve al pagar.", ['number' => $number, 'type' => (string) $card['type']]);
+        }, 'No se pudo entregar la tarjeta.');
+    }
+
+    // Lo que necesita la impresión: la tarjeta (nombre, color y logo), la empresa y cada número con su enlace.
+    private function batchReply($id) {
+        $batch = $this->qCardBatch($id, $this->branchId());
+        $type  = $this->qCardType((int) $batch['card_type_id'], $this->branchId());
+        $look  = $type ? $this->loyaltyLook($type) : ['logo' => ''];
+        $cards = $this->qBatchCards($id);
+
+        return [
+            'batch'   => ['id' => (int) $batch['id'], 'qty' => (int) $batch['qty'], 'date' => date('d/m/Y', strtotime((string) $batch['created_at']))],
+            'type'    => ['name' => $type ? (string) $type['name'] : '', 'color' => $this->colorOf($type['color'] ?? ''), 'logo' => (string) $look['logo']],
+            'company' => (string) $this->scope()['company'],
+            'cards'   => array_map(fn ($c) => [
+                'number'    => (string) $c['number'],
+                'url'       => $c['token'] !== '' ? $this->loyaltyPublicUrl('tarjeta.php', $c['token']) : '',
+                'delivered' => (int) $c['active'] === 1 || $c['customer_id'] !== null
+            ], $cards)
+        ];
+    }
+
+    // -- Tipos de tarjeta (Lealtad › Tipos de tarjeta) --
+
+    /*  Los tipos de la empresa (card_template): los moldes con que nace una
+        tarjeta en «Nueva tarjeta» de Mis tarjetas (cómo premia, con qué % arranca
+        y su color). Ninguna tarjeta queda atada a su tipo: cambiarlo o borrarlo
+        no toca las que ya nacieron de él.
+        status 'all' = todos (el administrador); si no, solo los activos (el
+        paso 1 del asistente). Lo demás (abrir, agregar, cambiar, activar y
+        borrar) es protected: solo lo despacha ctrl-tipos.php, con el permiso
+        de Tipos de tarjeta. */
+    public function lsCardTemplates() {
+        $fail = $this->needPoints('show') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $active = $this->post('status', '1') === 'all' ? null : 1;
+
+        return $this->attempt(function () use ($active) {
+            return [
+                'status'    => 200,
+                'templates' => array_map(fn ($t) => $this->templateRow($t), $this->qCardTemplates($this->branchId(), $active))
+            ];
+        }, 'No se pudo cargar la lista de tipos de tarjeta.');
+    }
+
+    protected function getCardTemplate() {
+        $fail = $this->needPoints('show') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        return $this->attempt(function () {
+            $row = $this->qCardTemplate($this->postId(), $this->branchId());
+
+            if (!$row) return $this->fail(404, 'Ese tipo no es de esta empresa o ya no existe.');
+
+            return ['status' => 200, 'row' => $this->templateRow($row)];
+        }, 'No se pudo abrir el tipo de tarjeta.');
+    }
+
+    protected function addCardTemplate() {
+        $fail = $this->needPoints('create') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        list($fail, $name, $kind, $percent, $color) = $this->templateFields();
+        if ($fail) return $fail;
+
+        return $this->attempt(function () use ($name, $kind, $percent, $color) {
+            return $this->transaction(function () use ($name, $kind, $percent, $color) {
+                $taken = $this->qCardTemplateNameTaken($this->branchId(), $name, 0);
+
+                if ($taken) return $this->fail(409, "Ya hay un tipo llamado {$taken['name']} en esta empresa.");
+
+                $this->must($this->qCreateCardTemplate([
+                    'values' => ['branch_id', 'name', 'kind', 'percent', 'color', 'active', 'created_at'],
+                    'data'   => [$this->branchId(), $name, $kind, $percent, $color, 1, date('Y-m-d H:i:s')]
+                ]), 'addCardTemplate');
+
+                $id = $this->qLastInsertId();
+                if ($id <= 0) throw new RuntimeException('addCardTemplate: sin id');
+
+                return $this->ok('Tipo agregado: ya sale al crear una tarjeta.', ['id' => $id]);
+            });
+        }, 'No se pudo guardar el tipo de tarjeta.');
+    }
+
+    // Cambiar un tipo no toca las tarjetas que ya nacieron de él: solo las que se creen después.
+    protected function editCardTemplate() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        list($fail, $name, $kind, $percent, $color) = $this->templateFields();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+
+        return $this->attempt(function () use ($id, $name, $kind, $percent, $color) {
+            return $this->transaction(function () use ($id, $name, $kind, $percent, $color) {
+                if (!$this->qCardTemplate($id, $this->branchId())) return $this->fail(404, 'Ese tipo no es de esta empresa o ya no existe.');
+
+                $taken = $this->qCardTemplateNameTaken($this->branchId(), $name, $id);
+
+                if ($taken) return $this->fail(409, "Ya hay un tipo llamado {$taken['name']} en esta empresa.");
+
+                $this->must($this->qUpdateCardTemplate([
+                    'values' => ['name', 'kind', 'percent', 'color', 'updated_at'],
+                    'where'  => ['id'],
+                    'data'   => [$name, $kind, $percent, $color, date('Y-m-d H:i:s'), $id]
+                ]), 'editCardTemplate');
+
+                return $this->ok('Tipo actualizado. Las tarjetas que ya creaste no cambian.', ['id' => $id]);
+            });
+        }, 'No se pudo guardar el tipo de tarjeta.');
+    }
+
+    // Un tipo inactivo ya no sale en «Nueva tarjeta»; las tarjetas que nacieron de él siguen igual.
+    protected function statusCardTemplate() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id     = $this->postId();
+        $active = $this->post('active') === '1' ? 1 : 0;
+
+        return $this->attempt(function () use ($id, $active) {
+            return $this->transaction(function () use ($id, $active) {
+                $row = $this->qCardTemplate($id, $this->branchId());
+
+                if (!$row) return $this->fail(404, 'Ese tipo no es de esta empresa o ya no existe.');
+
+                if ((int) $row['active'] !== $active) {
+                    $this->must($this->qUpdateCardTemplate([
+                        'values' => ['active', 'updated_at'],
+                        'where'  => ['id'],
+                        'data'   => [$active, date('Y-m-d H:i:s'), $id]
+                    ]), 'statusCardTemplate');
+                }
+
+                return $this->ok($active === 1 ? 'Tipo activado: sale al crear una tarjeta.' : 'Tipo desactivado: ya no sale al crear una tarjeta.', ['id' => $id]);
+            });
+        }, 'No se pudo cambiar el estado del tipo.');
+    }
+
+    // Borrar un tipo no toca ninguna tarjeta (ninguna guarda de qué tipo nació). Lo pide el permiso de cambiar, como en Mis tarjetas.
+    protected function deleteCardTemplate() {
+        $fail = $this->needPoints('update') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+
+        return $this->attempt(function () use ($id) {
+            $row = $this->qCardTemplate($id, $this->branchId());
+
+            if (!$row) return $this->fail(404, 'Ese tipo no es de esta empresa o ya no existe.');
+
+            $this->transaction(function () use ($id) {
+                $this->must($this->qDeleteCardTemplate($id), 'deleteCardTemplate');
+            });
+
+            return $this->ok('Tipo borrado.', ['id' => $id]);
+        }, 'No se pudo borrar el tipo de tarjeta.');
+    }
+
+    /*  [respuesta de error | null, nombre, kind, %, color] de un tipo. El %
+        solo en descuento y puntos (mayor a 0, hasta 100); en sellos y niveles
+        va NULL: esos se arman en el asistente al crear la tarjeta. */
+    private function templateFields() {
+        $name    = trim((string) preg_replace('/\s+/u', ' ', $this->post('name')));
+        $kind    = (string) $this->post('kind');
+        $percent = $this->percentOf($this->post('percent'));
+        $color   = strtoupper(trim((string) $this->post('color')));
+        $bad     = function ($text) { return [$this->fail(422, $text), '', '', null, '']; };
+
+        if ($name === '')                                                  return $bad('Escribe el nombre del tipo.');
+        if ($this->tooLong($name, self::MAX_NAME))                         return $bad('El nombre admite hasta ' . self::MAX_NAME . ' caracteres.');
+        if (!in_array($kind, ['discount', 'points', 'stamps', 'levels'], true)) return $bad('Elige cómo premia: descuento, puntos, sellos o niveles.');
+        if (!preg_match('/^#[0-9A-F]{6}$/', $color))                       return $bad('El color va como # y 6 letras o números, por ejemplo #003360.');
+
+        if ($kind === 'discount' || $kind === 'points') {
+            if ($percent === null || $percent <= 0) return $bad($kind === 'points' ? 'Pon cuánto da en puntos: mayor a 0 % y hasta 100 %.' : 'Pon cuánto descuenta: mayor a 0 % y hasta 100 %.');
+        } else {
+            $percent = null;
+        }
+
+        return [null, $name, $kind, $percent, $color];
+    }
+
+    // Un tipo para la pantalla: lo que pinta su tarjeta de muestra y lo que trae el asistente.
+    private function templateRow($t) {
+        return [
+            'id'      => (int) $t['id'],
+            'name'    => (string) $t['name'],
+            'kind'    => (string) $t['kind'],
+            'percent' => round((float) $t['percent'], 2),
+            'color'   => $this->colorOf($t['color']),
+            'active'  => (int) $t['active'] === 1
+        ];
     }
 
     // -- Complements --
@@ -1403,14 +2173,13 @@ class ctrl extends core {
     private function needPoints($action) {
         if (Permission::can(static::PAGE, $action)) return null;
 
-        $what = static::PAGE === self::POINTS ? [
-            'show'   => 'ver tarjetas y puntos',
-            'create' => 'agregar tarjetas ni tipos de tarjeta',
-            'update' => 'editar tarjetas ni tipos de tarjeta'
-        ] : [
-            'show'   => 'ver el programa de lealtad',
-            'update' => 'cambiar el programa de lealtad'
+        $whats = [
+            self::POINTS        => ['show' => 'ver tarjetas y puntos', 'create' => 'agregar tarjetas ni tipos de tarjeta', 'update' => 'editar tarjetas ni tipos de tarjeta'],
+            'lealtad-clientes'  => ['show' => 'ver las tarjetas de los clientes', 'create' => 'dar de alta tarjetas ni clientes', 'update' => 'editar las tarjetas de los clientes'],
+            self::TEMPLATES     => ['show' => 'ver los tipos de tarjeta', 'create' => 'agregar tipos de tarjeta', 'update' => 'cambiar los tipos de tarjeta'],
+            'lealtad-programa'  => ['show' => 'ver el programa de lealtad', 'update' => 'cambiar el programa de lealtad']
         ];
+        $what  = $whats[static::PAGE] ?? [];
 
         $text = isset($what[$action]) ? $what[$action] : 'hacer esto';
 
@@ -1504,26 +2273,28 @@ class ctrl extends core {
         return null;
     }
 
-    /*  [respuesta de error | null, nombre, descuento, puntos, color, sellos, nivel] ya limpios.
-        Un solo beneficio: descuento, puntos o sellos; los otros en 0.
+    /*  [respuesta de error | null, nombre, descuento, puntos, color, sellos, niveles] ya limpios.
+        Un solo beneficio: descuento, puntos, sellos o niveles; los otros en 0.
         sellos = [$ por sello, meta, premio, valor del premio, icono]; sin sellos, los 5 en NULL.
-        Color vacio = NULL (celeste por defecto). nivel = gasto minimo en 12 meses;
-        vacio = NULL (no es nivel). Un tipo de sellos no puede ser nivel. */
+        Color vacio = NULL (celeste por defecto). niveles = [] (el tipo no tiene)
+        o su escalera de levelsInput(); con niveles, el color del tipo es el de
+        su primer nivel. Que los productos de los regalos se vendan aqui lo
+        revisa typeLinksFail. */
     private function typeFields() {
         $name     = trim((string) preg_replace('/\s+/u', ' ', $this->post('name')));
         $discount = $this->percentOf($this->post('discount_percent'));
         $points   = $this->percentOf($this->post('points_percent'));
         $goal     = $this->post('stamp_goal') === '' ? 0 : $this->intOf($this->post('stamp_goal'));
         $color    = strtoupper(trim((string) $this->post('color')));
-        $levelRaw = $this->post('level_min_spend');
-        $level    = $levelRaw === '' ? null : $this->amountOf($levelRaw, 0, 2);
         $none     = [null, null, null, null, null];
-        $bad      = function ($text) use ($none) { return [$this->fail(422, $text), '', 0, 0, null, $none, null]; };
+        $bad      = function ($text) use ($none) { return [$this->fail(422, $text), '', 0, 0, null, $none, []]; };
+        $levels   = $this->levelsInput();
 
-        if ($levelRaw !== '' && ($level === null || $level > self::MAX_LEVEL)) return $bad('El gasto mínimo del nivel va de $0 a ' . money(self::MAX_LEVEL) . ', con hasta 2 decimales.');
-        if ($level !== null && $goal > 0)                                    return $bad('Una tarjeta de sellos no puede ser nivel: al cambiar de nivel sus sellos se quedarían sin premio.');
+        if (isset($levels['status'])) return [$levels, '', 0, 0, null, $none, []];
 
-        if ($name === '')                           return $bad('Escribe el nombre del tipo de tarjeta.');
+        if ($levels && ($discount > 0 || $points > 0 || $goal > 0)) return $bad('Un tipo con niveles da lo de cada nivel: deja en 0 su descuento, sus puntos y sus sellos.');
+
+        if ($name === '')                           return $bad('Escribe el nombre de la tarjeta.');
         if ($this->tooLong($name, self::MAX_NAME))  return $bad('El nombre admite hasta ' . self::MAX_NAME . ' caracteres.');
         if ($discount === null)                     return $bad('El descuento va de 0 a 100, con hasta 2 decimales.');
         if ($points === null)                       return $bad('Los puntos van de 0 a 100, con hasta 2 decimales.');
@@ -1550,16 +2321,126 @@ class ctrl extends core {
             if (strlen($icon) > 40)                                             return $bad('Ese icono no es válido: elígelo de la lista.');
 
             $stamps = [$amount, $goal, $reward, $value, $icon === '' ? null : $icon];
-        } else {
+        } elseif (!$levels) {
             if ($discount > 0 && $points > 0)   return $bad('Una tarjeta da descuento o da puntos, no los dos. Elige uno.');
             if ($discount <= 0 && $points <= 0) return $bad('Pon un porcentaje mayor a 0: si no, la tarjeta no hace nada.');
         }
+
+        // Con niveles, la tarjeta del tipo se pinta del color de su primer nivel (ahí nace).
+        if ($levels && $levels[0]['color'] !== null) $color = $levels[0]['color'];
 
         if ($color !== '' && !preg_match('/^#[0-9A-F]{6}$/', $color)) {
             return $bad('El color va como # y 6 letras o números, por ejemplo ' . self::CARD_COLOR . '.');
         }
 
-        return [null, $name, $discount, $points, $color === '' ? null : $color, $stamps, $level];
+        return [null, $name, $discount, $points, $color === '' ? null : $color, $stamps, $levels];
+    }
+
+    /*  La escalera que mandó el formulario (levels, JSON [{id, name, color,
+        min_sales, benefit: discount | points | gift, percent, gift_name,
+        gift_items: [{product_id, qty}]}]). Vacío = el tipo no tiene niveles.
+        Revisa: de MIN_LEVELS a MAX_LEVELS niveles, nombres sin repetir,
+        compras enteras sin repetir (la más baja puede ser 0 = al darse de
+        alta, o más: antes la tarjeta no da nada), y que cada nivel dé una
+        sola cosa. Devuelve los niveles del menor al
+        mayor ({id, name, color, min_sales, discount, points, gift}) o la respuesta 422. */
+    private function levelsInput() {
+        if (trim((string) $this->post('levels')) === '') return [];
+
+        $list   = $this->postedJson('levels');
+        $broken = 'Los niveles llegaron mal. Recarga la página e intenta de nuevo.';
+        $metric = $this->levelMetricInput();
+        $max    = $metric === 'spend' ? self::MAX_SPEND : self::MAX_SALES;
+        $unit   = ['visits' => 'las visitas', 'spend' => 'los pesos'][$metric] ?? 'las compras';
+
+        if (!is_array($list)) return $this->fail(422, $broken);
+        if (!$list)           return [];
+
+        if (count($list) < self::MIN_LEVELS) return $this->fail(422, 'Una escalera lleva al menos ' . self::MIN_LEVELS . ' niveles.');
+        if (count($list) > self::MAX_LEVELS) return $this->fail(422, 'Una escalera admite hasta ' . self::MAX_LEVELS . ' niveles.');
+
+        $levels = [];
+        $names  = [];
+        $mins   = [];
+
+        foreach (array_values($list) as $i => $raw) {
+            if (!is_array($raw)) return $this->fail(422, $broken);
+
+            $name    = trim((string) preg_replace('/\s+/u', ' ', (string) ($raw['name'] ?? '')));
+            $color   = strtoupper(trim((string) ($raw['color'] ?? '')));
+            $min     = $this->intOf($raw['min_sales'] ?? '');
+            $benefit = (string) ($raw['benefit'] ?? '');
+            $label   = $name !== '' ? "El nivel {$name}" : 'El nivel ' . ($i + 1);
+            $key     = mb_strtolower($name, 'UTF-8');
+
+            if ($name === '')                                         return $this->fail(422, 'Escribe el nombre del nivel ' . ($i + 1) . '.');
+            if ($this->tooLong($name, self::MAX_NAME))                return $this->fail(422, "{$label}: el nombre admite hasta " . self::MAX_NAME . ' caracteres.');
+            if (isset($names[$key]))                                  return $this->fail(422, "Hay dos niveles llamados {$name}: cada nivel lleva su propio nombre.");
+            if ($color !== '' && !preg_match('/^#[0-9A-F]{6}$/', $color)) return $this->fail(422, "{$label}: el color va como # y 6 letras o números.");
+            if ($min === null || $min < 0 || $min > $max)             return $this->fail(422, "{$label}: {$unit} para llegar van de 0 a " . number_format($max) . ', en número entero.');
+            if (isset($mins[$min]))                                   return $this->fail(422, "{$label} y {$mins[$min]} empiezan en " . $this->levelGoalText($min, $metric) . ': dos niveles no pueden empezar igual.');
+
+            $level = ['id' => max(0, (int) $this->intOf($raw['id'] ?? 0)), 'name' => $name, 'color' => $color === '' ? null : $color, 'min_sales' => $min, 'discount' => 0, 'points' => 0, 'gift' => null];
+
+            if ($benefit === 'gift') {
+                $giftName = trim((string) preg_replace('/\s+/u', ' ', (string) ($raw['gift_name'] ?? '')));
+                $items    = $this->giftInput($raw['gift_items'] ?? []);
+
+                if (isset($items['status']))                   return $items;
+                if ($giftName === '')                          return $this->fail(422, "{$label}: escribe el nombre del regalo, por ejemplo «Pastel chico de cortesía».");
+                if ($this->tooLong($giftName, self::MAX_NAME)) return $this->fail(422, "{$label}: el nombre del regalo admite hasta " . self::MAX_NAME . ' caracteres.');
+                if (!$items)                                   return $this->fail(422, "{$label}: elige al menos un producto para el regalo.");
+
+                $level['gift'] = ['name' => $giftName, 'items' => $items];
+            } elseif ($benefit === 'discount' || $benefit === 'points') {
+                $percent = $this->percentOf((string) ($raw['percent'] ?? ''));
+
+                if ($percent === null || $percent <= 0) return $this->fail(422, "{$label}: pon un porcentaje mayor a 0 y hasta 100.");
+
+                $level[$benefit] = $percent;
+            } else {
+                return $this->fail(422, "{$label}: elige qué da (descuento, puntos o regalo).");
+            }
+
+            $names[$key] = true;
+            $mins[$min]  = "el nivel {$name}";
+            $levels[]    = $level;
+        }
+
+        usort($levels, fn ($a, $b) => $a['min_sales'] <=> $b['min_sales']);
+
+        return $levels;
+    }
+
+    // Con qué sube de nivel (level_metric): compras, visitas o lo que gasta. Otra cosa = compras.
+    private function levelMetricInput() {
+        $metric = (string) $this->post('level_metric', 'sales');
+
+        return in_array($metric, self::METRICS, true) ? $metric : 'sales';
+    }
+
+    /*  Los productos del regalo de un nivel ([{product_id, qty}]): sin
+        repetidos, de 1 a GIFT_QTY piezas, hasta GIFT_LINES productos.
+        [] = ninguno; la respuesta 422 si llegó mal. */
+    private function giftInput($list) {
+        if (!is_array($list)) return $this->fail(422, 'Los productos del regalo llegaron mal. Recarga la página e intenta de nuevo.');
+
+        $items = [];
+
+        foreach ($list as $item) {
+            $id  = is_array($item) && isset($item['product_id']) ? $this->intOf($item['product_id']) : null;
+            $qty = is_array($item) && isset($item['qty']) ? $this->intOf($item['qty']) : null;
+
+            if ($id === null || $id <= 0)                          return $this->fail(422, 'Uno de los productos del regalo llegó mal. Quítalo y elígelo otra vez.');
+            if ($qty === null || $qty < 1 || $qty > self::GIFT_QTY) return $this->fail(422, 'Cada producto del regalo va de 1 a ' . self::GIFT_QTY . ' piezas.');
+            if (isset($items[$id]))                                return $this->fail(422, 'Un producto está dos veces en el regalo: súmale piezas en lugar de repetirlo.');
+
+            $items[$id] = ['product_id' => $id, 'qty' => $qty];
+        }
+
+        if (count($items) > self::GIFT_LINES) return $this->fail(422, 'El regalo admite hasta ' . self::GIFT_LINES . ' productos distintos.');
+
+        return array_values($items);
     }
 
     // Un porcentaje de 0 a 100. Vacio = 0; invalido = null.
@@ -1615,18 +2496,28 @@ class ctrl extends core {
             'name'      => $owner && $name !== '' ? $name : trim((string) $c['holder']),
             'phone'     => strlen($phone) === 10 ? $phone : '',
             'usable'    => (int) $c['active'] === 1 && (int) $c['type_active'] === 1,
-            'can_renew' => Permission::can(self::POINTS, 'update')
+            'can_renew' => Permission::can(static::PAGE, 'update')
         ]);
     }
 
+    // level: su nivel de hoy (nombre, color y lo que da) o null; la vista previa lo pinta mientras no le cambien el tipo.
     private function cardFormRow($c) {
+        $level = trim((string) ($c['level'] ?? '')) !== '' ? [
+            'name'     => (string) $c['level'],
+            'color'    => trim((string) $c['level_color']) !== '' ? $this->colorOf($c['level_color']) : '',
+            'discount' => round((float) $c['discount_percent'], 2),
+            'points'   => round((float) $c['points_percent'], 2),
+            'gift'     => (string) $c['gift_name']
+        ] : null;
+
         return [
             'id'           => (int) $c['id'],
             'number'       => (string) $c['number'],
             'holder'       => (string) $c['holder'],
             'card_type_id' => (int) $c['card_type_id'],
             'customer_id'  => $c['customer_id'] !== null ? (int) $c['customer_id'] : '',
-            'active'       => (int) $c['active']
+            'active'       => (int) $c['active'],
+            'level'        => $level
         ];
     }
 
@@ -1641,13 +2532,43 @@ class ctrl extends core {
             'reward_name'      => (string) $t['reward_name'],
             'reward_value'     => round((float) $t['reward_value'], 2),
             'stamp_icon'       => (string) $t['stamp_icon'],
-            'level_min_spend'  => $t['level_min_spend'] !== null ? round((float) $t['level_min_spend'], 2) : null,
+            'levels'           => $this->levelFormRows((int) $t['id']),
+            'level_metric'     => in_array($t['level_metric'] ?? '', self::METRICS, true) ? $t['level_metric'] : 'sales',
             'color'            => $this->colorOf($t['color']),
             'active'           => (int) $t['active']
-        ];
+        ] + $this->loyaltyLook($t);
     }
 
-    // Lo que el dibujo necesita de los sellos de un tipo (o de una tarjeta, que trae las mismas columnas).
+    /*  La escalera de un tipo para el formulario, del menor al mayor. benefit:
+        discount, points o gift; percent: el del que da. Los productos del
+        regalo traen name y price de hoy ('' si el producto ya no existe). */
+    private function levelFormRows($typeId) {
+        $levels = $this->qTypeLevels($this->branchId(), [$typeId]);
+        $items  = [];
+
+        foreach ($this->qLevelGiftItems(array_map(fn ($l) => (int) $l['id'], $levels)) as $row) {
+            $items[(int) $row['card_level_id']][] = ['product_id' => (int) $row['product_id'], 'qty' => (int) $row['qty'], 'name' => (string) $row['name'], 'price' => round((float) $row['price'], 2)];
+        }
+
+        return array_map(function ($l) use ($items) {
+            $gift   = trim((string) $l['gift_name']) !== '';
+            $points = !$gift && (float) $l['points_percent'] > 0;
+
+            return [
+                'id'         => (int) $l['id'],
+                'name'       => (string) $l['name'],
+                'color'      => trim((string) $l['color']) !== '' ? $this->colorOf($l['color']) : '',
+                'min_sales'  => (int) $l['min_sales'],
+                'benefit'    => $gift ? 'gift' : ($points ? 'points' : 'discount'),
+                'percent'    => $gift ? 0 : round((float) ($points ? $l['points_percent'] : $l['discount_percent']), 2),
+                'gift_name'  => (string) $l['gift_name'],
+                'gift_items' => $items[(int) $l['id']] ?? []
+            ];
+        }, $levels);
+    }
+
+    /*  Lo que el dibujo necesita de un tipo (o de una tarjeta, que trae las mismas
+        columnas): sus sellos y cómo se ve (design, orientation, bg y logo; loyaltyLook). */
     private function stampFace($t) {
         return [
             'goal'        => (int) $t['stamp_goal'],
@@ -1655,7 +2576,7 @@ class ctrl extends core {
             'reward'      => (string) $t['reward_name'],
             'rewardValue' => round((float) $t['reward_value'], 2),
             'icon'        => (string) $t['stamp_icon']
-        ];
+        ] + $this->loyaltyLook($t);
     }
 
     // El color guardado si es un #RRGGBB; si no (NULL o algo raro), el celeste por defecto.
@@ -1666,12 +2587,16 @@ class ctrl extends core {
     }
 
     /*  Tipos activos para el formulario; $keepId conserva el que la tarjeta ya traia.
-        name, discount, points y color son para la vista previa de la tarjeta: el select solo usa id y valor. */
+        name, discount, points, gift, level y color son para la vista previa de la tarjeta: el select solo usa id y valor.
+        Con niveles, la vista previa es la de su primer nivel (ahí nace la tarjeta sin compras). */
     private function typeOptions($keepId) {
         $options = [];
+        $ladder  = $this->levelsByType($this->qTypeLevels($this->branchId()));
 
         foreach ($this->qCardTypes($this->branchId()) as $type) {
             $active = (int) $type['active'] === 1;
+            $first  = $ladder[(int) $type['id']][0] ?? null;
+            $face   = $first ?: $type + ['gift_name' => ''];
 
             if (!$active && (int) $type['id'] !== $keepId) continue;
 
@@ -1679,9 +2604,14 @@ class ctrl extends core {
                 'id'       => (int) $type['id'],
                 'valor'    => $type['name'] . ' · ' . $this->typeText($type) . ($active ? '' : ' (inactivo)'),
                 'name'     => (string) $type['name'],
-                'discount' => round((float) $type['discount_percent'], 2),
-                'points'   => round((float) $type['points_percent'], 2),
-                'color'    => $this->colorOf($type['color'])
+                'discount' => round((float) $face['discount_percent'], 2),
+                'points'   => round((float) $face['points_percent'], 2),
+                'gift'     => (string) $face['gift_name'],
+                'level'    => $first ? (string) $first['name'] : '',
+                // Lo que pide el primer nivel (0 = la tarjeta nace en él) y en qué: compras, visitas o pesos.
+                'levelMin'    => $first ? (int) $first['min_sales'] : 0,
+                'levelMetric' => (string) $type['level_metric'],
+                'color'    => $this->colorOf($first && trim((string) $first['color']) !== '' ? $first['color'] : $type['color'])
             ];
         }
 
@@ -1702,11 +2632,19 @@ class ctrl extends core {
         return $options;
     }
 
-    // «10 % descuento», «5 % puntos» o «1 sello c/$100 · 10 = Café gratis». Un tipo de antes de la regla puede traer descuento y puntos.
+    /*  «10 % descuento», «5 % puntos», «1 sello c/$100 · 10 = Café gratis» o «3 niveles por compras» (un tipo).
+        Una tarjeta en un nivel lleva el nombre del nivel y lo que da: «Oro · Regalo: Kit VIP».
+        Un tipo de antes de la regla puede traer descuento y puntos. */
     private function typeText($t) {
+        if ((int) ($t['levels'] ?? 0) > 0) return (int) $t['levels'] . ' niveles por ' . (['visits' => 'visitas', 'spend' => 'lo que gasta'][$t['level_metric'] ?? ''] ?? 'compras');
+
         if ((int) $t['stamp_goal'] > 0) {
             return '1 sello c/' . $this->moneyShort($t['stamp_amount']) . ' · ' . (int) $t['stamp_goal'] . ' = ' . trim((string) $t['reward_name']);
         }
+
+        $level = trim((string) ($t['level'] ?? ''));
+
+        if ($level !== '') return $level . ' · ' . $this->levelText($t);
 
         $parts = [];
 
@@ -1742,7 +2680,7 @@ class ctrl extends core {
     // Lo que da el tipo, en una sola columna. $t trae discount_percent y points_percent (un tipo o una tarjeta).
     // Con sellos (las filas de qCards traen stamps): debajo, cuántos lleva.
     private function cellBenefit($t) {
-        if (round((float) $t['discount_percent'], 2) <= 0 && round((float) $t['points_percent'], 2) <= 0 && (int) $t['stamp_goal'] <= 0) return $this->cellZero();
+        if (round((float) $t['discount_percent'], 2) <= 0 && round((float) $t['points_percent'], 2) <= 0 && (int) $t['stamp_goal'] <= 0 && trim((string) ($t['gift_name'] ?? '')) === '') return $this->cellZero();
 
         $html = '<span class="font-semibold text-gray-800 whitespace-nowrap">' . h($this->typeText($t)) . '</span>';
 
@@ -1835,10 +2773,12 @@ class ctrl extends core {
             'number'   => (string) $c['number'],
             'holder'   => (string) $c['holder'],
             'type'     => (string) $c['type'],
+            'level'    => (string) $c['level'],
             'benefit'  => $this->typeText($c),
-            'color'    => $this->colorOf($type ? $type['color'] : ''),
+            'color'    => $this->colorOf(trim((string) $c['level_color']) !== '' ? $c['level_color'] : ($type ? $type['color'] : '')),
             'discount' => round((float) $c['discount_percent'], 2),
             'points'   => round((float) $c['points_percent'], 2),
+            'gift'     => (string) $c['gift_name'],
             'active'   => (int) $c['active'] === 1,
             'owner'    => $owner,
             'customer' => $c['customer_id'] === null ? 'Sin cliente' : $name,

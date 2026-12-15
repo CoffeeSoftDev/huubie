@@ -7,7 +7,10 @@ require_once __DIR__ . '/core-catalogo.php';
 /*  Pestaña Métodos de pago (decisión del usuario, 30/11/2026):
     - Base (Efectivo, Tarjeta, Transferencia, Monedero): de la empresa, branch_id NULL.
       Cualquier sucursal la edita, la ordena o la desactiva, y el cambio es para todas.
-    - Terminal: la da de alta cada sucursal («Nuevo método») y sale siempre después de las base.
+    - Terminal: de una sola sucursal y sale siempre después de las base.
+    - Alcance (09/12/2026, igual que las cuentas bancarias): al crear o editar se
+      elige «Toda la empresa» (base) o «Solo esta sucursal» (terminal). Una base que
+      otra sucursal ya cobró no puede quedar solo para esta.
     company_id NULL es del sistema (hoy ninguno). */
 class ctrl extends core {
 
@@ -26,7 +29,8 @@ class ctrl extends core {
             'kinds'        => $this->paymentKinds(),
             'icons'        => $icons,
             'kindIcons'    => $this->kindIcons(),
-            'defaultColor' => self::DEFAULT_COLOR
+            'defaultColor' => self::DEFAULT_COLOR,
+            'branch'       => $this->scope()['branch']
         ];
     }
 
@@ -49,7 +53,7 @@ class ctrl extends core {
                 'Efectivo' => yesNo($item['is_cash']),
                 'Visible'  => yesNo($item['is_visible']),
                 'Puntos'   => yesNo($item['earns_points']),
-                'Origen'   => $this->scopeChip($item),
+                'Alcance'  => $this->scopeChip($item),
                 'Estado'   => renderActive($item['active']),
                 'a'        => $this->rowActions('paymentMethods', $id, $item['active'], $this->isTemplate($item))
             ];
@@ -61,7 +65,9 @@ class ctrl extends core {
     public function getPaymentMethod() {
         $data = $this->qGetPaymentMethod($this->postId(), $this->branchId());
 
-        return $data ? ['status' => 200, 'data' => $data] : $this->fail(404, 'El método de pago no existe.');
+        if (!$data) return $this->fail(404, 'El método de pago no existe.');
+
+        return ['status' => 200, 'data' => $data + ['scope' => $this->isBase($data) ? 'company' : 'branch']];
     }
 
     public function addPaymentMethod() {
@@ -71,7 +77,7 @@ class ctrl extends core {
         $in = $this->paymentMethodInput();
         if (isset($in['status'])) return $in;
 
-        $dup = $this->duplicateError($in);
+        $dup = $this->duplicateError($in, 0, $in['branch_id'] === null);
         if ($dup) return $dup;
 
         return $this->attempt(function () use ($in) {
@@ -79,11 +85,11 @@ class ctrl extends core {
                 'values' => ['name', 'code', 'kind', 'icon', 'color', 'commission', 'sort', 'is_cash', 'is_visible', 'earns_points', 'company_id', 'branch_id', 'active'],
                 'data'   => [
                     $in['name'], $in['code'], $in['kind'], $in['icon'], $in['color'], $in['commission'], $in['sort'],
-                    $in['is_cash'], $in['is_visible'], $in['earns_points'], $this->companyId(), $this->branchId(), 1
+                    $in['is_cash'], $in['is_visible'], $in['earns_points'], $this->companyId(), $in['branch_id'], 1
                 ]
             ]), 'addPaymentMethod');
 
-            return $this->ok('Método de pago creado.');
+            return $this->ok($in['branch_id'] === null ? 'Método de pago creado para toda la empresa.' : 'Método de pago creado para esta sucursal.');
         }, 'No se pudo guardar el método de pago.');
     }
 
@@ -98,16 +104,20 @@ class ctrl extends core {
         $in = $this->paymentMethodInput();
         if (isset($in['status'])) return $in;
 
-        $dup = $this->duplicateError($in, $id, $this->isBase($this->qGetPaymentMethod($id, $this->branchId())));
+        $item = $this->qGetPaymentMethod($id, $this->branchId());
+        $fail = $this->narrowingBlocked($item, $in['branch_id']);
+        if ($fail) return $fail;
+
+        $dup = $this->duplicateError($in, $id, $in['branch_id'] === null);
         if ($dup) return $dup;
 
         return $this->attempt(function () use ($in, $id) {
             $this->must($this->qUpdatePaymentMethod([
-                'values' => ['name', 'code', 'kind', 'icon', 'color', 'commission', 'sort', 'is_cash', 'is_visible', 'earns_points', 'updated_at = NOW()'],
+                'values' => ['name', 'code', 'kind', 'icon', 'color', 'commission', 'sort', 'is_cash', 'is_visible', 'earns_points', 'branch_id', 'updated_at = NOW()'],
                 'where'  => ['id'],
                 'data'   => [
                     $in['name'], $in['code'], $in['kind'], $in['icon'], $in['color'], $in['commission'], $in['sort'],
-                    $in['is_cash'], $in['is_visible'], $in['earns_points'], $id
+                    $in['is_cash'], $in['is_visible'], $in['earns_points'], $in['branch_id'], $id
                 ]
             ]), 'editPaymentMethod');
 
@@ -234,8 +244,12 @@ class ctrl extends core {
         $sort       = $this->post('sort') === '' ? 0 : $this->intOrNull('sort');
         $icon       = $this->textOrNull('icon');
         $color      = $this->textOrNull('color');
+        $scope      = (string) $this->post('scope');
 
         if ($name === '')                return $this->fail(400, 'Escribe el nombre del método de pago.');
+        if (!in_array($scope, ['company', 'branch'], true)) {
+            return $this->fail(400, 'Elige si el método es de toda la empresa o solo de esta sucursal.');
+        }
         if ($icon !== null && !isset($this->paymentIcons()[$icon])) {
             return $this->fail(400, 'El icono elegido no es válido.');
         }
@@ -260,8 +274,24 @@ class ctrl extends core {
             'sort'         => $sort,
             'is_cash'      => $this->flag('is_cash'),
             'is_visible'   => $this->flag('is_visible'),
-            'earns_points' => $this->flag('earns_points')
+            'earns_points' => $this->flag('earns_points'),
+            'branch_id'    => $scope === 'branch' ? $this->branchId() : null
         ];
+    }
+
+    /*  Respuesta 409 si una base pasaría a ser solo de esta sucursal y otra ya
+        cobró con ella (en su turno y en sus cierres dejaría de salir); null si se puede. */
+    private function narrowingBlocked($item, $branchId) {
+        if (!$this->isBase($item) || $branchId === null) return null;
+
+        $uses = $this->qPaymentMethodUsesElsewhere((int) $item['id'], $branchId);
+
+        if ($uses === 0) return null;
+
+        $times = $uses === 1 ? '1 cobro' : number_format($uses) . ' cobros';
+
+        return $this->fail(409, "Otras sucursales ya tienen {$times} con «{$item['name']}»: no puede quedar solo para "
+            . $this->scope()['branch'] . '. Déjalo para toda la empresa o desactívalo.');
     }
 
     /*  Respuesta 409 si el nombre o la clave ya están ocupados; null si están libres.
@@ -299,7 +329,7 @@ class ctrl extends core {
     private function scopeChip($item) {
         if ($this->isTemplate($item)) return originBadge(null);
 
-        return $this->isBase($item) ? chip('Base', 'sky') : chip('Sucursal', 'slate');
+        return $this->isBase($item) ? chip('Toda la empresa', 'sky') : chip('Solo esta sucursal', 'slate');
     }
 
     // Respuesta de error si el método no existe en la sucursal o es del sistema; null si se puede cambiar.

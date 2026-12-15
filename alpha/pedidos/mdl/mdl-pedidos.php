@@ -135,6 +135,7 @@ class MPedidos extends CRUD {
         SELECT
             order.id,
             order.status,
+            order.is_delivered,
             order.note,
             order.delivery_type,
             DATE_FORMAT(date_order, '%Y-%m-%d') AS date_order,
@@ -854,9 +855,18 @@ class MPedidos extends CRUD {
         $ventana = 600;
         $grupos  = [];
 
+        // Partida agregada despues del ultimo cobro: lo que el cliente aun no paga.
+        // Misma regla que addedAfterLastPayment() (ctrl/saldo-pedido.php), que es quien
+        // autoriza; aqui solo le dice al panel que esa linea admite la baja con motivo.
+        $ultimoCobro = $this->getLastPaymentDate($array);
+
         foreach ($products as $i => $product) {
             $products[$i]['is_repeated'] = false;
             $grupos[$product['name'] . '|' . $product['price']][] = $i;
+
+            $products[$i]['after_last_pay'] = !empty($ultimoCobro)
+                && !empty($product['date_creation'])
+                && strtotime($product['date_creation']) > strtotime($ultimoCobro);
         }
 
         foreach ($grupos as $indices) {
@@ -1001,6 +1011,17 @@ class MPedidos extends CRUD {
         ";
         $res = $this->_Read($query, $array);
         return isset($res[0]['total_paid']) ? (float)$res[0]['total_paid'] : 0.0;
+    }
+
+    // Fecha del ultimo cobro del pedido; null si no tiene cobros.
+    public function getLastPaymentDate($array) {
+        $query = "
+            SELECT MAX(op.date_pay) AS last_pay
+            FROM {$this->bd}order_payments op
+            WHERE op.order_id = ?
+        ";
+        $res = $this->_Read($query, $array);
+        return $res[0]['last_pay'] ?? null;
     }
 
     // Estado de cobro del pedido: estado, entrega, total, descuento, lo cobrado y la

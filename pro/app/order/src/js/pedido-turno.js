@@ -96,6 +96,9 @@ const ORD_SHIFT_CSS = `
 
 class OrderTurn extends Templates {
 
+    // «Abrir turno» pendiente tras cambiar de sucursal desde la ventana (switchBranch → resumeOpen).
+    static get REOPEN_KEY() { return 'huubie:pro:turn-reopen'; }
+
     constructor(link, div_modulo) {
         super(link, div_modulo);
         this.PROJECT_NAME = 'OrderTurn';
@@ -370,6 +373,8 @@ class OrderTurn extends Templates {
         if (!this.strip) this.strip = new CajaStrip(this._link, 'root');
 
         this.strip.paint();
+
+        if (enable) this.resumeOpen();
     }
 
     // Tras guardar un pedido, venta o cobro: pide solo el turno y el día para que
@@ -395,6 +400,12 @@ class OrderTurn extends Templates {
         const last   = data.turn;
         const branch = data.branch || '';
         const icon   = (name) => `<i data-lucide="${name}" class="w-4 h-4"></i>`;
+        const list   = this.branchChoices();
+
+        // Con más de una sucursal, la sucursal se elige aquí: si no es la correcta, se cambia (switchBranch).
+        const place = list
+            ? { opc: 'select',  id: 'branch',   lbl: 'Sucursal', icon: icon('house'), data: list.data, value: list.current }
+            : { opc: 'display', id: 'sucursal', lbl: 'Sucursal', icon: icon('house'), value: `<strong class="font-bold">${esc(branch)}</strong>` };
 
         this.token = ordToken();
 
@@ -408,9 +419,9 @@ class OrderTurn extends Templates {
             footerNote:  last
                 ? `Último: turno ${esc(last.folio)}, cerrado ${esc(ordDate(last.closed_at, true))} · <button type="button" class="ord-last-cut underline underline-offset-2">Ver corte</button>`
                 : '',
-            // La sucursal va en negritas: es lo que se revisa antes de abrir (display pinta el HTML tal cual).
+            // Una sola sucursal: va en negritas, es lo que se revisa antes de abrir (display pinta el HTML tal cual).
             json: [
-                { opc: 'display', id: 'sucursal',    lbl: 'Sucursal',              icon: icon('house'), value: `<strong class="font-bold">${esc(branch)}</strong>` },
+                place,
                 { opc: 'display', id: 'responsable', lbl: 'Responsable',           icon: icon('user'),  value: esc(data.user || 'Sin asignar') },
                 { opc: 'money',   id: 'openingAmount', lbl: 'Fondo inicial de caja (opcional)', placeholder: '0.00', min: 0, step: 0.01, autofocus: true }
             ],
@@ -422,7 +433,57 @@ class OrderTurn extends Templates {
             this.cut(data);
         });
 
+        modal.el.on('change', '#modalOrderTurnOpen-branch', (e) => {
+            if (String(e.target.value) !== String(list.current)) this.switchBranch(e.target.value, modal);
+        });
+
         this.enterSaves('#modalOrderTurnOpen', '#modalOrderTurnOpen-openingAmount');
+    }
+
+    // Las sucursales de la barra (navbar.data.branches) para elegir en «Abrir turno»; null con una sola.
+    branchChoices() {
+        const branches = (window.navbar && navbar.data && navbar.data.branches) || [];
+        const current  = branches.find((b) => b.selected);
+
+        if (branches.length < 2 || !current) return null;
+
+        return {
+            current: current.id,
+            data:    branches.map((b) => ({ id: b.id, valor: esc(b.name) }))
+        };
+    }
+
+    /*  Otra sucursal en «Abrir turno»: el mismo cambio de la barra
+        (navbar.selectBranch) recarga la página en esa sucursal y ahí la ventana
+        vuelve a abrirse sola (resumeOpen). Si el cambio falla, la barra avisa. */
+    switchBranch(id, modal) {
+        const target = ((navbar.data && navbar.data.branches) || []).find((b) => String(b.id) === String(id));
+
+        if (!target) return;
+
+        sessionStorage.setItem(OrderTurn.REOPEN_KEY, JSON.stringify({ branch: target.name, at: Date.now() }));
+
+        modal.close();
+        navbar.selectBranch(id);
+    }
+
+    // Tras switchBranch: ya en la sucursal elegida, vuelve a abrir «Abrir turno» (solo en el minuto siguiente).
+    async resumeOpen() {
+        const raw = sessionStorage.getItem(OrderTurn.REOPEN_KEY);
+
+        if (!raw) return;
+
+        sessionStorage.removeItem(OrderTurn.REOPEN_KEY);
+
+        let mark = null;
+
+        try { mark = JSON.parse(raw); } catch (e) { return; }
+
+        if (!mark || Date.now() - Number(mark.at) > 60000) return;
+
+        const data = await this.fetchTurn(0);
+
+        if (data && !data.brief && data.can.open && data.branch === mark.branch) this.openForm(data);
     }
 
     async saveOpen(values, modal, branch) {

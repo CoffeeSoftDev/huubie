@@ -35,7 +35,7 @@ class mdl extends CRUD {
 
     // Tablas que viven en fayxzvov_crm (migra 2026-11-19_base-crm.sql).
     const CRM_TABLES = [
-        'card', 'card_type', 'card_stamp', 'card_level_log',
+        'card', 'card_type', 'card_template', 'card_batch', 'card_stamp', 'card_level_log', 'card_level', 'card_level_gift', 'card_gift', 'card_gift_item',
         'loyalty_setting', 'loyalty_signup', 'loyalty_signup_log', 'loyalty_notice',
         'wa_agent', 'wa_agent_product', 'wa_chat', 'wa_message', 'wa_proposal',
         'wa_reminder', 'wa_notice', 'wa_recipient', 'wa_log'

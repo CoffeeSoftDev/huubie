@@ -23,13 +23,13 @@
     El cobro (SalePay) es la misma ventana de pagos de Pedidos (OrderPay):
     una fila por forma de pago como Soft, con el cambio arriba, el monedero,
     cómo queda el saldo y la tarjeta de la venta. Ctrl + Enter cobra sin
-    «¿Cobrar venta?» (SalePay.quickCharge). Debajo de las formas, «¿A dónde
+    «¿Cobrar venta?» (OrderPay.quickCharge). Debajo de las formas, «¿A dónde
     entra el dinero?»: el efectivo a la caja; tarjeta y transferencia a una
     cuenta bancaria de la empresa que se elige (o se da de alta) ahí mismo.
 
     Los avisos salen con alertBox, no con SweetAlert (SaleNotice).
 
-    Descuento («Aplicar descuento» junto a Imprimir, o el botón de la partida):
+    Descuento («Aplicar descuento» junto a Vaciar, o el botón de la partida):
     una sola ventana para la venta y para un producto (discountWindow). El de la
     venta vive en el ticket (tk.discount); el cobro ya no tiene el suyo, solo
     lo aplica (SalePay.discountCalc).
@@ -92,6 +92,7 @@ class Sale extends OrderForm {
         this.promo        = { lines: {} };
         this.promoBlocked = {};   // cliente => promos con límite que ya agotó (las dice el servidor con un 409)
         this.promoSig     = '';
+        this.lastTap      = { id: null, at: 0 };   // último producto tocado en el catálogo (addProduct: sin doble clic seguido)
     }
 
     async init() {
@@ -606,18 +607,7 @@ class Sale extends OrderForm {
             }
         ];
 
-        if (this.canSell('print')) {
-            actions.push({
-                id:       'btnSalePreview',
-                text:     '',
-                icon:     'printer',
-                class:    'ghost sale-tk-icon',
-                disabled: !count,
-                onClick:  () => this.previewSale()
-            });
-        }
-
-        // Aplicar descuento: chico, junto a Imprimir. Abre la ventana de la venta (discountSale).
+        // Aplicar descuento: chico, junto a Vaciar. Abre la ventana de la venta (discountSale).
         actions.push({
             id:       'btnSaleDiscount',
             text:     '',
@@ -646,7 +636,6 @@ class Sale extends OrderForm {
         });
 
         $('#btnSaleClear').attr({ title: 'Vaciar venta', 'aria-label': 'Vaciar venta' });
-        $('#btnSalePreview').attr({ title: 'Imprimir pre-cuenta', 'aria-label': 'Imprimir pre-cuenta' });
         $('#btnSaleDiscount').attr({ title: 'Aplicar descuento', 'aria-label': 'Aplicar descuento' });
         $('#btnSaleCharge').attr({ title: 'Cobrar (F4)', 'aria-keyshortcuts': 'F4' }).append('<span class="sale-key" aria-hidden="true">F4</span>');
 
@@ -837,53 +826,6 @@ class Sale extends OrderForm {
             .catch(() => this.warn('El navegador no permitió la pantalla completa.'));
     }
 
-    // La pre-cuenta sale con el formato del ticket (el de alpha), marcada «PRE-CUENTA».
-    // Arma lo mismo que manda el ctrl al cobrar, con lo que hay en pantalla.
-    previewSale() {
-        if (!this.lines.length) return this.warn('Agrega al menos un producto.');
-
-        this.refreshPromo();
-
-        const card     = this.currentTicket().card;
-        const subtotal = this.saleTotal();
-        const off      = card ? this.cardOff(this.cardBase(), card) : 0;
-        const sd       = this.saleDiscountOk() ? this.currentTicket().discount : null;
-        const sdOff    = sd && !this.saleDiscountFail(sd) ? this.saleOff(sd) : 0;
-        const order    = sdOff ? null : this.orderPromo(subtotal);
-
-        const lines = this.lines.map((line) => {
-            const manual = this.lineOff(line);
-            const promo  = manual > 0 ? null : this.linePromo(line);
-            const cut    = manual > 0 ? manual : (promo ? promo.amount : 0);
-
-            return {
-                name:     line.name,
-                quantity: line.quantity,
-                details:  line.details,
-                discount: cut,
-                reason:   manual > 0 ? line.discount.reason : (cut > 0 ? promo.name : ''),
-                amount:   this.round2(this.unitPrice(line) * line.quantity - cut)
-            };
-        });
-
-        const discount = off > 0 ? { amount: off, reason: `Tarjeta ${card.type}` }
-            : sdOff > 0 ? { amount: sdOff, reason: sd.reason }
-            : (order ? { amount: order.amount, reason: order.name } : null);
-        const saved    = this.round2(lines.reduce((sum, l) => sum + l.discount, 0) + (discount ? discount.amount : 0));
-
-        ordPrintTicket({
-            branch:   this.opts.branch,
-            user:     (dataInit.user || {}).name || '',
-            customer: this.customerName(),
-            card:     card || null,
-            lines:    lines,
-            subtotal: subtotal,
-            discount: discount,
-            total:    this.round2(subtotal - (discount ? discount.amount : 0)),
-            saved:    saved
-        }, { draft: this.active });
-    }
-
     // El formato es el del ticket de alpha: ordPrintTicket (pedido-detalle.js).
     printSale(t) {
         ordPrintTicket(t);
@@ -957,10 +899,17 @@ class Sale extends OrderForm {
             ? `<p class="text-[14px] text-emerald-700 mb-0">${s.reward ? `Premio canjeado: <b>${esc(s.reward.name)}</b> · ` : ''}${earned}lleva ${have}</p>${told}`
             : '';
 
-        // Nivel: con esta venta la tarjeta subió (Lealtad › Programa › Niveles).
+        // Nivel: con esta venta la tarjeta subió (Lealtad › Programa › Niveles). Si el nivel trae regalo, ya lo ganó.
         const lv    = data.level;
         const level = lv
             ? `<p class="text-[14px] text-emerald-700 mb-0">Su tarjeta subió a <b>${esc(lv.to)}</b>${lv.whatsapp && ['sent', 'simulated'].includes(lv.whatsapp.status) ? ` · le avisamos por WhatsApp${lv.whatsapp.status === 'simulated' ? ' (simulado)' : ''}` : ''}.</p>`
+              + (lv.gift ? `<p class="text-[12.5px] text-gray-500 mb-0">Ganó <b>${esc(lv.gift)}</b>: se canjea en su próxima compra.</p>` : '')
+            : '';
+
+        // Regalo de nivel canjeado en esta venta: sus productos salieron en $0.
+        const g    = data.gift;
+        const gift = g
+            ? `<p class="text-[14px] text-emerald-700 mb-0">Regalo canjeado: <b>${esc(g.name)}</b>${g.text ? ` · ${esc(g.text)}` : ''}</p>`
             : '';
 
         // Sin preguntar: el ticket sale a imprimir en ese momento y la venta nueva ya está abierta.
@@ -972,7 +921,7 @@ class Sale extends OrderForm {
         alert({
             icon:  'success',
             title: data.message,
-            html:  `${moment.html}${change}<p class="text-[14px] mb-0">${bal && bal.mode === 'layaway' ? 'Anticipo' : 'Cobrado'} <b>${money(t.charged)}</b></p>${credit}${balance}${points}${stamps}${level}`,
+            html:  `${moment.html}${change}<p class="text-[14px] mb-0">${bal && bal.mode === 'layaway' ? 'Anticipo' : 'Cobrado'} <b>${money(t.charged)}</b></p>${credit}${balance}${points}${stamps}${gift}${level}`,
             timer: moment.html ? 4000 : 2500
         });
 
@@ -1151,16 +1100,21 @@ class Sale extends OrderForm {
 
     /*  Una sola ventana para los dos, con «Aplicar Descuento» de la maqueta
         app/inventarios/templates/pos-main.html de base: arriba el tipo
-        (Porcentaje y Monto van a la venta; Producto es un % a una partida), el
-        producto si es por producto, el valor con su % o MXN y el motivo, que es
-        obligatorio. Lo que falta se dice en rojo dentro de la ventana.
-        Abre desde el botón junto a Imprimir (la venta) o desde el de la partida.
+        (Porcentaje o Monto), el valor con su % o MXN, el resumen (importe,
+        descuento y en cuánto queda) y el motivo, que es obligatorio. Lo que
+        falta se dice en rojo dentro de la ventana.
+        Abre desde el botón junto a Vaciar (a la venta) o desde el de la
+        partida (a ese producto: su nombre va en el subtítulo, sin elegirlo).
         Mismas reglas de antes: tope del motivo y su permiso, sobre lo que suma la
         venta o sobre el importe de la partida; se vuelven a revisar en el cobro y
         en el servidor. El de la venta vive en el ticket (tk.discount) y el cobro
         lo trae ya escrito (SalePay.openSale). Con una tarjeta que descuenta, la
-        venta no lleva otro: solo queda Producto. Enter aplica. */
+        venta no lleva otro: se descuenta por producto desde su renglón. Enter aplica. */
     discountSale() {
+        if (!this.saleDiscountOk()) {
+            return this.warn('La tarjeta de lealtad ya descuenta esta venta. Para descontar un producto, usa el botón de descuento de su renglón.');
+        }
+
         this.discountWindow(null);
     }
 
@@ -1175,8 +1129,10 @@ class Sale extends OrderForm {
         this.discountWindow(index);
     }
 
-    // index: la partida (abre en Producto) o null (la venta).
-    discountWindow(index) {
+    /*  index: la partida (descuento a ese producto) o null (a la venta).
+        after: lo que sigue al cerrar la ventana (aplicar, quitar o cerrarla).
+        Desde el cobro (SalePay.openDiscount) vuelve a abrir el cobro con el total nuevo. */
+    discountWindow(index, after = null) {
         const reasons = this.opts.reasons || [];
         const line    = index === null ? null : this.lines[index];
 
@@ -1187,26 +1143,24 @@ class Sale extends OrderForm {
             return;
         }
 
-        // Con qué abre: la partida tocada, el descuento de la venta que ya hay o Porcentaje.
-        // Con la tarjeta que descuenta, en Producto con la primera partida.
-        const forSale = !line && this.saleDiscountOk();
-        const d       = line ? line.discount : (forSale ? this.currentTicket().discount : null);
-        const back    = line && !d && line.promo_off;
-        const lock    = this.opts.can_authorize ? '' : ' · requiere Dueño o Supervisor';
-        const only    = reasons.length === 1 ? reasons[0].id : '';
+        // Abre con el descuento que ya hay (de la partida o de la venta) o en Monto, que va primero (09/12/2026).
+        const d    = line ? line.discount : this.currentTicket().discount;
+        const back = line && !d && line.promo_off;
+        const lock = this.opts.can_authorize ? '' : ' · requiere Dueño o Supervisor';
+        const only = reasons.length === 1 ? reasons[0].id : '';
+        const what = line ? 'del producto' : 'del total';
 
-        this.sd = { type: forSale ? (d ? d.mode : 'percent') : 'product', index: line ? index : 0 };
+        this.sd = { type: d ? d.mode : 'amount', index: line ? index : null, after: after };
 
         const types = [
-            ['percent', 'percent', 'Porcentaje', '% de la venta'],
-            ['amount', 'circle-dollar-sign', 'Monto', 'Valor fijo $'],
-            ['product', 'package', 'Producto', '% a un producto']
+            ['amount', 'circle-dollar-sign', 'Monto', 'Pesos fijos'],
+            ['percent', 'percent', 'Porcentaje', `% ${what}`]
         ].map(([type, icon, title, text]) => `<button type="button" class="sd-type" data-type="${type}" aria-pressed="false"><i data-lucide="${icon}"></i><b>${title}</b><span>${text}</span></button>`).join('');
 
         this.subModal({
             id:         'modalSaleDiscount',
             title:      'Aplicar descuento',
-            subtitle:   'Al total de la venta',
+            subtitle:   line ? `Al producto: ${line.quantity} × ${line.name}` : 'Al total de la venta',
             lucideIcon: 'tag',
             width:      'max-w-md',
             saveText:   'Aplicar descuento',
@@ -1220,18 +1174,7 @@ class Sale extends OrderForm {
                     class: 'w-full',
                     html:  `<label class="block text-xs font-semibold text-gray-500 mb-1.5">Tipo de descuento</label><div class="sd-types">${types}</div>`
                 },
-                {
-                    id:       'sd_line',
-                    lbl:      'Producto',
-                    tipo:     'select',
-                    required: true,
-                    empty:    '— Elige el producto del ticket —',
-                    value:    this.sd.index,
-                    class:    'w-full sd-f-line',
-                    data:     this.lines.map((l, i) => ({ id: i, valor: this.discountLineLabel(l) }))
-                },
-                { id: 'sd_value', lbl: 'Porcentaje', tipo: 'number', required: true, min: 0, step: '0.01', ph: '0', value: line ? this.discountPercent(line) : (d ? d.value : ''), class: 'w-full' },
-                { id: 'sd_hint', tipo: 'html', class: 'w-full', html: '' },
+                { id: 'sd_value', lbl: 'Monto', tipo: 'number', required: true, min: 0, step: '0.01', ph: '0', value: d ? d.value : '', class: 'w-full' },
                 {
                     id:       'sd_reason',
                     lbl:      'Motivo del descuento',
@@ -1246,12 +1189,17 @@ class Sale extends OrderForm {
                         valor: `${r.name}${Number(r.max_percent) < 100 ? ` (hasta ${Number(r.max_percent)} %)` : ''}${Number(r.requires_authorization) === 1 ? lock : ''}`
                     }))
                 },
+                { id: 'sd_hint', tipo: 'html', class: 'w-full', html: '' },
+                { id: 'sd_summary', tipo: 'html', class: 'w-full', html: '' },
                 { id: 'sd_alert', tipo: 'html', class: 'w-full', html: '' }
             ],
             onSave: (values, close) => this.saveDiscount(values, close)
         });
 
         const modal = $('#modalSaleDiscount');
+
+        // Cerrada a mano (X, Cancelar, fondo o Esc): también sigue con after.
+        if (after) this.pay.onDismiss('modalSaleDiscount', () => this.afterDiscount());
 
         // El % o MXN dentro del campo, como en la maqueta.
         $('#sd_value').attr('inputmode', 'decimal').wrap('<div class="sd-value"></div>')
@@ -1260,26 +1208,11 @@ class Sale extends OrderForm {
         modal.on('click', 'button.sd-type', (e) => {
             const type = String($(e.currentTarget).data('type'));
 
-            if ($(e.currentTarget).prop('disabled') || type === this.sd.type) return;
+            if (type === this.sd.type) return;
 
             this.sd.type = type;
             this.paintDiscount();
             $('#sd_value').trigger('focus').trigger('select');
-        });
-
-        // Otra partida: si ya tiene descuento, lo trae para cambiarlo.
-        modal.on('change', '#sd_line', () => {
-            const raw  = String($('#sd_line').val() || '');
-            const next = raw === '' ? null : this.lines[Number(raw)];
-
-            this.sd.index = raw === '' ? -1 : Number(raw);
-
-            if (next && next.discount) {
-                $('#sd_value').val(this.discountPercent(next));
-                $('#sd_reason').val(String(next.discount.reason_id));
-            }
-
-            this.paintDiscount();
         });
 
         modal.on('input change', '#sd_value, #sd_reason', () => this.paintDiscount());
@@ -1296,70 +1229,68 @@ class Sale extends OrderForm {
         $('#sd_value').trigger('focus');
     }
 
-    // La partida en la lista de Producto: cantidad, nombre, importe y si ya trae descuento o promoción.
-    discountLineLabel(line) {
-        const promo = line.discount ? null : this.linePromo(line);
-        const note  = line.discount ? ' · con descuento' : (promo ? ` · promoción ${promo.name}` : '');
-
-        return `${line.quantity} × ${line.name} · ${money(this.round2(this.unitPrice(line) * line.quantity))}${note}`;
+    // La partida de la ventana (sd.index) o null si el descuento es a la venta.
+    discountTarget() {
+        return this.sd.index === null ? null : (this.lines[this.sd.index] || null);
     }
 
-    // Producto va en %: un descuento en pesos de antes se muestra en su porcentaje.
-    discountPercent(line) {
-        const d = line && line.discount;
+    // Sobre qué se descuenta: el importe de la partida o lo que suma la venta.
+    discountBase() {
+        const line = this.discountTarget();
 
-        if (!d) return '';
-        if (d.mode === 'percent') return d.value;
-
-        const gross = this.round2(this.unitPrice(line) * line.quantity);
-
-        return gross > 0 ? this.round2(this.lineOff(line) / gross * 100) : '';
+        return line ? this.round2(this.unitPrice(line) * line.quantity) : this.saleTotal();
     }
 
-    // Repinta el tipo elegido, el producto, el % o MXN y la pista: qué hace, en cuánto queda y, si el motivo lo pide, su tope o quién lo autoriza.
+    // Repinta el tipo elegido, el % o MXN, el tope o permiso del motivo y el resumen: importe, descuento y en cuánto queda.
     paintDiscount() {
         const modal = $('#modalSaleDiscount');
 
         if (!modal.length) return;
 
         const type    = this.sd.type;
-        const product = type === 'product';
-        const line    = product ? this.lines[this.sd.index] : null;
-        const card    = !this.saleDiscountOk();
+        const product = this.sd.index !== null;
         const reason  = (this.opts.reasons || []).find((r) => String(r.id) === String($('#sd_reason').val()));
         const raw     = String($('#sd_value').val() || '').trim();
         const value   = raw === '' ? null : this.amount(raw);
-        const base    = product ? (line ? this.round2(this.unitPrice(line) * line.quantity) : 0) : this.saleTotal();
+        const base    = this.discountBase();
 
-        // Porcentaje y Monto son de la venta: con la tarjeta que descuenta se apagan.
         modal.find('button.sd-type').each((i, el) => {
-            const on  = el.dataset.type === type;
-            const off = el.dataset.type !== 'product' && card;
+            const on = el.dataset.type === type;
 
-            $(el).toggleClass('is-active', on).attr('aria-pressed', String(on)).prop('disabled', off)
-                .attr('title', off ? 'La tarjeta de lealtad ya descuenta esta venta: solo queda por producto.' : null);
+            $(el).toggleClass('is-active', on).attr('aria-pressed', String(on));
         });
-
-        modal.find('.sd-f-line').toggle(product);
-        modal.find('.cs-modal-head p').text(product ? 'A un producto del ticket' : 'Al total de la venta');
 
         $('label[for="sd_value"]').html(`${type === 'amount' ? 'Monto' : 'Porcentaje'} <span class="text-red-500">*</span>`);
         $('#sd_suffix').text(type === 'amount' ? 'MXN' : '%');
         $('#sd_value').attr({ max: type === 'amount' ? base : 100, placeholder: type === 'amount' ? '0.00' : '0' });
 
-        const what = type === 'percent' ? 'Un % del total de la venta (0 a 100).'
-            : type === 'amount' ? 'Pesos fijos menos del total de la venta.'
-            : 'Un % del importe del producto (0 a 100).';
         const max  = reason ? Number(reason.max_percent) : 100;
         const auth = reason && Number(reason.requires_authorization) === 1 && !this.opts.can_authorize;
-        const cap  = max < 100 ? ` «${esc(reason.name)}» permite hasta <b>${max} %</b>${auth ? ' y lo autoriza un Dueño o Supervisor' : ''}.`
-            : auth ? ` «${esc(reason.name)}» lo autoriza un Dueño o Supervisor.`
+        const cap  = max < 100 ? `«${esc(reason.name)}» permite hasta <b>${max} %</b>${auth ? ' y lo autoriza un Dueño o Supervisor' : ''}.`
+            : auth ? `«${esc(reason.name)}» lo autoriza un Dueño o Supervisor.`
             : '';
-        const cut  = value !== null && value > 0 && base > 0 ? (type === 'amount' ? value : this.round2(base * value / 100)) : 0;
-        const left = cut > 0 && cut <= base + 0.005 ? ` Son <b>${money(cut)}</b> menos: queda en <b>${money(this.round2(base - cut))}</b>.` : '';
 
-        $('#sd_hint').html(`<p class="sd-hint">${what}${cap}${left}</p>`);
+        $('#sd_hint').html(cap ? `<p class="sd-hint">${cap}</p>` : '');
+        $('#sd_summary').html(this.discountSummary(base, type, value, product));
         $('#sd_alert').empty();
+    }
+
+    // Resumen al pie: el importe, el descuento en pesos (y su %) y en cuánto queda; si pasa del importe, en rojo.
+    discountSummary(base, type, value, product) {
+        const cut     = value !== null && value > 0 && base > 0 ? (type === 'amount' ? value : this.round2(base * value / 100)) : 0;
+        const over    = cut > base + 0.005;
+        const percent = base > 0 ? this.round2(cut / base * 100) : 0;
+        const label   = cut > 0 && !over ? `Descuento <small>${percent} %</small>` : 'Descuento';
+
+        return ''
+            + `<div class="sd-summary${over ? ' is-over' : ''}${cut > 0 ? ' is-set' : ''}">`
+            +   `<div class="sd-sum-row"><span>${product ? 'Importe del producto' : 'Total de la venta'}</span><span>${money(base)}</span></div>`
+            +   `<div class="sd-sum-row is-cut"><span>${label}</span><span>−${money(cut)}</span></div>`
+            +   '<div class="sd-sum-total">'
+            +     '<span>Queda en</span>'
+            +     `<b>${over ? 'Pasa del importe' : money(this.round2(base - cut))}</b>`
+            +   '</div>'
+            + '</div>';
     }
 
     saveDiscount(values, close) {
@@ -1377,31 +1308,31 @@ class Sale extends OrderForm {
         if (type !== 'amount' && value > 100) return fail('El porcentaje no puede pasar de 100 %.', '#sd_value');
         if (!reason) return fail('Elige el motivo del descuento.', '#sd_reason');
 
-        if (type === 'product') {
-            const index = String(values.sd_line || '') === '' ? -1 : Number(values.sd_line);
-            const line  = this.lines[index];
+        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: type === 'amount' ? 'amount' : 'percent', value: value };
 
-            if (!line) return fail('Elige el producto del ticket.', '#sd_line');
+        if (this.sd.index !== null) {
+            const line = this.discountTarget();
+
+            if (!line) return fail('Ese producto ya no está en el ticket. Cierra la ventana y vuelve a intentarlo.');
 
             const promo = line.discount ? null : this.linePromo(line);
 
             if (promo) return fail(`«${line.name}» está en la promoción «${promo.name}». Un producto lleva promoción o descuento: quita la promoción desde su renglón.`);
 
-            const discount = { reason_id: Number(reason.id), reason: reason.name, mode: 'percent', value: value };
-            const error    = this.lineDiscountFail(line, discount);
+            const error = this.lineDiscountFail(line, discount);
 
             if (error) return fail(error);
 
             close();
 
             line.discount = discount;
-            this.flash    = index;
+            this.flash    = this.sd.index;
             this.renderLines();
+            this.afterDiscount();
             return;
         }
 
-        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: type === 'amount' ? 'amount' : 'percent', value: value };
-        const error    = this.saleDiscountFail(discount);
+        const error = this.saleDiscountFail(discount);
 
         if (error) return fail(error);
 
@@ -1409,25 +1340,37 @@ class Sale extends OrderForm {
 
         this.currentTicket().discount = discount;
         this.renderTotals();
+        this.afterDiscount();
     }
 
-    // «Quitar descuento»: el de lo que está elegido en la ventana (la venta o la partida).
+    /*  «Quitar descuento»: el de la ventana abierta (la venta o la partida).
+        Se quita antes de cerrar: al cerrarse, after (el cobro) ya lee el total sin él. */
     removeDiscount() {
-        const product = this.sd.type === 'product';
-        const line    = product ? this.lines[this.sd.index] : null;
+        const product = this.sd.index !== null;
+        const line    = this.discountTarget();
 
-        $('#modalSaleDiscount .cs-modal-cancel').trigger('click');
-
-        if (product && !line) return;
-
-        if (product) {
+        if (product && line) {
             delete line.discount;
             this.flash = this.sd.index;
-        } else {
+        } else if (!product) {
             this.currentTicket().discount = null;
         }
 
-        this.renderLines();
+        if (!product || line) this.renderLines();
+
+        $('#modalSaleDiscount .cs-modal-cancel').trigger('click');
+    }
+
+    // Lo que sigue al cerrar la ventana de descuento (sd.after), una sola vez.
+    afterDiscount() {
+        const after = this.sd ? this.sd.after : null;
+
+        if (!after) return;
+
+        this.sd.after = null;
+        $(document).off('keydown.modalSaleDiscount');
+
+        after();
     }
 
     // Lo que falta para aplicar, en rojo dentro de la ventana (como en la maqueta).
@@ -1727,9 +1670,10 @@ class Sale extends OrderForm {
         if (same) {
             if (data.customer) this.keepCustomer(data.customer);
 
-            // Los sellos pudieron moverse en otra caja: se toman los de hoy sin avisar (el premio se ofrece con esos).
+            // Los sellos y el regalo pudieron moverse en otra caja: se toman los de hoy sin avisar (premio y regalo se ofrecen con esos).
             card.stamps  = next.stamps;
             card.rewards = next.rewards;
+            card.gift    = next.gift;
             this.persistTickets();
 
             return true;
@@ -1786,9 +1730,20 @@ class Sale extends OrderForm {
             reward_value:     Math.max(0, Number(raw.reward_value) || 0),
             stamps:           count(raw.stamps),
             rewards:          count(raw.rewards),
+            // Regalo de nivel por canjear (cortesía o kit): { id, name, text }. null = ninguno.
+            gift:             this.giftOf(raw.gift),
             customer_id:      Number.isInteger(owner) && owner > 0 ? owner : null,
             customer:         String(raw.customer || '')
         };
+    }
+
+    // El regalo de nivel como lo guarda el ticket. null = no tiene o no sirve.
+    giftOf(raw) {
+        const id = raw && typeof raw === 'object' ? Number(raw.id) : 0;
+
+        if (!Number.isInteger(id) || id <= 0) return null;
+
+        return { id: id, name: String(raw.name || 'Regalo'), text: String(raw.text || '') };
     }
 
     /*  «Venta cobrada» con tarjeta de lealtad: la tarjeta arriba de la ventana,
@@ -1796,14 +1751,22 @@ class Sale extends OrderForm {
         tras otro; si con esta venta completó el premio, los sellos brincan, cruza
         un brillo y cae confeti. Nivel: la tarjeta del nivel nuevo, con su
         insignia que gira a dorado y confeti. Devuelve { html, party } (party:
-        los colores del confeti, o null). Con «reducir movimiento», quieta. */
+        los colores del confeti, o null). Con «reducir movimiento», quieta.
+        look: el diseño de su tipo (sólido, degradado o imagen; horizontal o
+        vertical; su logo), como lo dibuja Lealtad (paintFace en tarjetas.js). */
     loyaltyMoment(s, lv) {
         const icon = (name) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(name || '')) ? name : '';
-        const face = (color, logo, type, value, body, say, cls = '') => {
-            const hex = /^#[0-9A-F]{6}$/i.test(color || '') ? color.toUpperCase() : '#BAE6FD';
+        const face = (color, logo, type, value, body, say, cls = '', look = null) => {
+            const hex    = /^#[0-9A-F]{6}$/i.test(color || '') ? color.toUpperCase() : '#BAE6FD';
+            const l      = look || {};
+            const bg     = l.design === 'image' && l.bg ? String(l.bg).replace(/["'\\\r\n]/g, '') : '';
+            const design = bg ? 'image' : (l.design === 'gradient' ? 'gradient' : 'solid');
+            const mark   = l.logo
+                ? `<span class="loy-card-logo is-img" aria-hidden="true"><img src="${esc(l.logo)}" alt=""></span>`
+                : `<span class="loy-card-logo" aria-hidden="true"><i data-lucide="${logo}"></i></span>`;
 
-            return `<div class="loy-sale"><div class="loy-card is-sale${cls}" data-ink="${this.loyaltyInk(hex)}" style="--loy-color:${hex}">`
-                + `<div class="loy-card-head"><span class="loy-card-logo" aria-hidden="true"><i data-lucide="${logo}"></i></span>`
+            return `<div class="loy-sale"><div class="loy-card is-sale is-${design}${l.orientation === 'vertical' ? ' is-vertical' : ''}${cls}" data-ink="${bg ? 'light' : this.loyaltyInk(hex)}" style="--loy-color:${hex}${bg ? `;--loy-bg:url('${bg}')` : ''}">`
+                + `<div class="loy-card-head">${mark}`
                 + `<div class="loy-card-name"><span class="loy-card-type">${esc(type)}</span></div>`
                 + (value ? `<div class="loy-card-value"><span class="loy-card-label">${esc(value[0])}</span><b>${esc(value[1])}</b></div>` : '')
                 + `</div><div class="loy-card-body">${body}<p class="loy-card-say">${esc(say)}</p></div>`
@@ -1813,7 +1776,7 @@ class Sale extends OrderForm {
         if (lv && lv.direction !== 'baja') {
             const badge = `<div class="loy-card-tier"><span class="loy-card-badge is-top is-flip"><i data-lucide="trophy"></i><em>${esc(lv.to)}</em></span><span>¡Subió de nivel!</span></div>`;
 
-            return { html: face(lv.color, 'crown', lv.to, null, badge, lv.perk ? `Beneficio nuevo: ${lv.perk}.` : `Su tarjeta ahora es ${lv.to}.`, ' is-shine'), party: ['#FFDA4A', '#F2B01E', '#FFF1A8', '#FFFFFF'] };
+            return { html: face(lv.color, 'crown', lv.to, null, badge, lv.perk ? `Beneficio nuevo: ${lv.perk}.` : `Su tarjeta ahora es ${lv.to}.`, ' is-shine', lv.look), party: ['#FFDA4A', '#F2B01E', '#FFF1A8', '#FFFFFF'] };
         }
 
         if (!s || !(s.earned > 0) || !s.goal) return { html: '', party: null };
@@ -1836,7 +1799,7 @@ class Sale extends OrderForm {
         const say  = s.balance >= s.goal ? `¡Premio listo: ${prize}!` : `+${s.earned} ${s.earned === 1 ? 'sello' : 'sellos'} · le faltan ${left} para ${prize}`;
 
         return {
-            html:  face(s.color, mark || 'stamp', s.type || 'Tarjeta de sellos', ['Sellos', `${shown}/${s.goal}`], `<div class="loy-card-stamps${goal > 10 ? ' is-many' : ''}" aria-hidden="true">${stamps}</div>`, say, done ? ' is-done' : ''),
+            html:  face(s.color, mark || 'stamp', s.type || 'Tarjeta de sellos', ['Sellos', `${shown}/${s.goal}`], `<div class="loy-card-stamps${goal > 10 ? ' is-many' : ''}" aria-hidden="true">${stamps}</div>`, say, done ? ' is-done' : '', s.look),
             party: done ? ['#FFDA4A', '#FFFFFF', s.color || '#7C3AED', '#FF4F7B', '#4ADE80'] : null
         };
     }
@@ -1925,6 +1888,8 @@ class Sale extends OrderForm {
 
             if (card.rewards > 0) parts.push(`premio listo: ${card.reward_name} (se canjea al cobrar)`);
         }
+
+        if (card.gift) parts.push(`regalo por canjear: ${card.gift.name} (se canjea al cobrar)`);
 
         return parts.join(' · ');
     }
@@ -2553,8 +2518,15 @@ class Sale extends OrderForm {
     }
 
     // Tocar un producto que ya está en la venta le suma 1 sin pasar por canAdd():
-    // por eso aquí también se pide el turno.
+    // por eso aquí también se pide el turno. El mismo producto tocado dos veces
+    // seguidas (menos de medio segundo, un doble clic) suma una sola vez.
     addProduct(id) {
+        const now = Date.now();
+
+        if (this.lastTap.id === id && now - this.lastTap.at < 500) return;
+
+        this.lastTap = { id: id, at: now };
+
         if (!this.turnReady('agregar productos')) return;
 
         super.addProduct(id);
@@ -2624,7 +2596,8 @@ class Sale extends OrderForm {
         mínimo de la sucursal y fecha para recoger; se entrega al liquidar).
         Las dos piden cliente y la venta queda pendiente.
       - Tarjeta de lealtad: si su tipo descuenta, ese es el descuento; con los
-        sellos completos, «Canjear premio».
+        sellos completos, «Canjear premio»; con un regalo de nivel por
+        canjear, «Canjear regalo» (sus productos entran en $0; no cambia el total).
     Al confirmar se manda addSale (no payOrder): la venta se crea ya cobrada. */
 class SalePay extends OrderPay {
 
@@ -2637,12 +2610,9 @@ class SalePay extends OrderPay {
         this.pickupDate   = '';
         this.dueDate      = '';
         this.redeem       = false;
+        this.gift         = false;   // «Canjear regalo» encendido
         this.card         = null;
         this.account      = null;
-        this.dest         = {};      // forma de pago (id) => cuenta bancaria (id) a donde entra
-        this.destKey      = '';      // lo que pinta «¿A dónde entra el dinero?»: no se repinta si no cambió
-        this.acctOpen     = false;   // «Nueva cuenta» abierta
-        this.acctBusy     = false;
     }
 
     // Arma lo que OrderPay.start espera de payOptions con lo que ya tiene la pantalla: no se pide nada al ctrl.
@@ -2662,30 +2632,33 @@ class SalePay extends OrderPay {
         this.pickupDate  = this.dayPlus(15);   // Sugerida; se elige otra con 7 / 15 / 30 días o el calendario.
         this.dueDate     = '';
         this.redeem      = false;
-        this.dest        = {};                 // Cada venta elige de nuevo a qué cuenta entra cada pago.
-        this.destKey     = '';
-        this.acctOpen    = false;
-        this.acctBusy    = false;
+        this.gift        = false;
 
         // El monedero se ofrece solo si el cliente trae saldo.
         const methods = (sale.opts.methods || []).slice();
 
         if (purse && this.account && this.account.wallet > 0.005) methods.push(purse);
 
+        // ¿A dónde entra el dinero? (OrderPay): la lista de cuentas es la misma de sale.opts, así «Nueva cuenta» la deja ahí.
+        if (!Array.isArray(sale.opts.bank_accounts)) sale.opts.bank_accounts = [];
+
         this.start({
-            order:         { id: 0, folio: '', customer: sale.customerName(), subtotal: subtotal, discount_amount: 0, discount_reason: '', total: subtotal, paid: 0 },
-            payments:      [],
-            can_pay:       true,
-            reasons:       sale.opts.reasons || [],
-            can_authorize: !!sale.opts.can_authorize,
-            branch_id:     branchId,
-            branches:      [{
-                id:      branchId,
-                name:    sale.opts.branch || 'Esta sucursal',
-                session: true,
-                turn:    turn ? { folio: turn.folio, opened_at: turn.opened_at, opened_by: turn.opened_by, old: !!turn.old } : null,
-                block:   null,
-                methods: methods
+            order:           { id: 0, folio: '', customer: sale.customerName(), subtotal: subtotal, discount_amount: 0, discount_reason: '', total: subtotal, paid: 0 },
+            payments:        [],
+            can_pay:         true,
+            reasons:         sale.opts.reasons || [],
+            can_authorize:   !!sale.opts.can_authorize,
+            banks:           sale.opts.banks || [],
+            can_add_account: !!sale.opts.can_add_account,
+            branch_id:       branchId,
+            branches:        [{
+                id:       branchId,
+                name:     sale.opts.branch || 'Esta sucursal',
+                session:  true,
+                turn:     turn ? { folio: turn.folio, opened_at: turn.opened_at, opened_by: turn.opened_by, old: !!turn.old } : null,
+                block:    null,
+                methods:  methods,
+                accounts: sale.opts.bank_accounts
             }]
         }, false, {});
 
@@ -2734,9 +2707,6 @@ class SalePay extends OrderPay {
         c.layawayShort = c.mode === 'layaway' ? Math.max(0, ordRound(c.layawayMin - c.applied)) : 0;
         c.pickup       = c.mode === 'layaway' ? this.pickupDate : '';
         c.dueDate      = c.mode === 'credit' ? this.dueDate : '';
-
-        // Tarjeta o transferencia con monto y sin la cuenta a donde entra: no se cobra.
-        c.noDest = c.payments.map((p) => this.methodOf(p.method_id)).filter((m) => m && m.account && !this.destOf(m));
 
         return c;
     }
@@ -2832,19 +2802,12 @@ class SalePay extends OrderPay {
         this.paintChange(c);
     }
 
-    /*  El Monedero es una forma más; su pista es el saldo del cliente.
-        account: tarjeta y transferencia entran a una cuenta bancaria (kind del
-        método, accountKinds del trait BankAccounts). */
+    // El Monedero es una forma más; su pista es el saldo del cliente. La cuenta de cada forma la marca OrderPay (m.account).
     payMethods() {
         const list  = super.payMethods();
         const purse = sale.opts.wallet_method;
-        const raw   = this.cobroBranch().methods || [];
 
         list.forEach((m) => {
-            const r = raw.find((x) => Number(x.id) === m.id);
-
-            m.account = !!r && ['tarjeta', 'transferencia'].includes(String(r.kind || ''));
-
             if (!purse || m.wallet || m.id !== Number(purse.id)) return;
 
             m.wallet = true;
@@ -2860,7 +2823,7 @@ class SalePay extends OrderPay {
 
     // -- Piezas de la ventana --
 
-    // Sin pestañas: una venta nueva no tiene historial de pagos.
+    // Sin pestañas: una venta nueva no tiene historial de pagos. Junto a cerrar, Aplicar descuento (openDiscount).
     headHtml() {
         return '<div class="pa-head">'
             +   '<div class="pa-head-top">'
@@ -2871,33 +2834,13 @@ class SalePay extends OrderPay {
             +         `<span class="is-client">${this.ico('user')}<em>${esc(this.o.customer || this.noClient())}</em></span>`
             +       '</p>'
             +     '</div>'
+            +     `<button type="button" class="pa-x pa-disc-open" data-act="discount" title="Aplicar descuento" aria-label="Aplicar descuento">${this.ico('tag')}</button>`
             +     `<button type="button" class="pa-x" data-act="close" aria-label="Cerrar">${this.ico('x')}</button>`
             +   '</div>'
             + '</div>';
     }
 
-    // Los tres recuadros de Pedidos; el del medio es el cambio (una venta nueva no trae pagos). Lo llena paintChange.
-    summaryHtml() {
-        return '<div class="pa-sum">'
-            +   `<div class="pa-stat is-total"><span>${this.ico('wallet')}Total</span><b id="paSumTotal"></b><small id="paSumTotalNote"></small></div>`
-            +   `<div class="pa-stat is-change" id="paSumChangeBox"><span>${this.ico('hand-coins')}Cambio</span><b id="paSumPaid"></b><small id="paSumChangeNote"></small></div>`
-            +   `<div class="pa-stat is-due" id="paSumDueBox"><span>${this.ico('clock')}Restante</span><b id="paSumDue"></b><small id="paSumDueNote"></small></div>`
-            + '</div>';
-    }
-
-    /*  El cambio, grande y en verde: lo que dio el cliente en efectivo menos lo
-        que se aplica (venta de $600, da $1,000: cambio $400, «Recibe $1,000.00»).
-        «Recibe en efectivo» sin escribir muestra eso mismo y no lo aplicado. */
-    paintChange(c) {
-        const on   = c.change > 0.005;
-        const recv = document.getElementById('paRecv');
-
-        $('#paSumPaid').text(money(on ? c.change : 0));
-        $('#paSumChangeNote').text(on ? `Recibe ${money(c.cashGiven)}` : '');
-        $('#paSumChangeBox').toggleClass('is-on', on);
-
-        if (recv && c.cashPaid > 0) recv.placeholder = c.cashGiven.toFixed(2);
-    }
+    // Los recuadros (Total, Cambio y Restante) y el cambio son los de OrderPay (summaryHtml, paintChange).
 
     // Una sola sucursal: la de la sesión, con su turno.
     branchesHtml(lock) {
@@ -2925,10 +2868,7 @@ class SalePay extends OrderPay {
             +   this.cardHtml()
             +   `<div class="pa-field pa-bal" id="paBalance">${this.balanceHtml()}</div>`
             + '</fieldset>'
-            + '<div class="pa-tip">'
-            +   '<b>Tip de caja</b>'
-            +   '<p>El efectivo entra a <b>caja</b>; tarjetas y transferencias necesitan su <b>cuenta destino</b> para cuadrar el corte.</p>'
-            + '</div>';
+            + this.tipHtml();
     }
 
     // Lo que hace la tarjeta de lealtad y, con los sellos completos, «Canjear premio».
@@ -2945,247 +2885,19 @@ class SalePay extends OrderPay {
 
         const note = `<p class="pa-note-line">${this.ico('credit-card')}<span>Tarjeta <b>${esc(card.type)}</b> · ${esc(card.number)}${parts.length ? ': ' + parts.join(' y ') : ''}.</span></p>`;
 
-        if (!(card.stamp_goal > 0 && card.rewards > 0)) return note;
+        const reward = card.stamp_goal > 0 && card.rewards > 0
+            ? `<button type="button" class="pa-extra-btn${this.redeem ? ' is-on' : ''}" id="paReward" data-act="reward" aria-pressed="${this.redeem}">${this.ico('gift')}<span>Canjear premio: <b>${esc(card.reward_name)}</b> (hasta ${money(card.reward_value)})</span></button>`
+            : '';
 
-        return note
-            + `<button type="button" class="pa-extra-btn${this.redeem ? ' is-on' : ''}" id="paReward" data-act="reward" aria-pressed="${this.redeem}">${this.ico('gift')}<span>Canjear premio: <b>${esc(card.reward_name)}</b> (hasta ${money(card.reward_value)})</span></button>`;
+        // Regalo de nivel: sus productos se agregan al ticket en $0 al cobrar.
+        const gift = card.gift
+            ? `<button type="button" class="pa-extra-btn${this.gift ? ' is-on' : ''}" id="paGift" data-act="gift" aria-pressed="${this.gift}">${this.ico('gift')}<span>Canjear regalo: <b>${esc(card.gift.name)}</b>${card.gift.text ? ` (${esc(card.gift.text)}, en $0)` : ' (en $0)'}</span></button>`
+            : '';
+
+        return note + reward + gift;
     }
 
-    // -- A dónde entra el dinero (maqueta D:\desktop\server\index.html) --
-
-    accounts() {
-        return sale.opts.bank_accounts || [];
-    }
-
-    accountOf(id) {
-        return id ? this.accounts().find((a) => a.id === Number(id)) || null : null;
-    }
-
-    // Las cuentas de esa forma de pago (Catálogo › Cuentas bancarias): al cobrar, cada forma ofrece solo las suyas.
-    accountsFor(m) {
-        return m ? this.accounts().filter((a) => (a.methods || []).includes(m.id)) : [];
-    }
-
-    // La cuenta elegida para la forma, si sigue siendo de esa forma.
-    destOf(m) {
-        const a = m ? this.accountOf(this.dest[m.id]) : null;
-
-        return a && (a.methods || []).includes(m.id) ? a : null;
-    }
-
-    // Las formas del cobro que entran a una cuenta (las de «Nueva cuenta»).
-    accountMethods() {
-        return this.payMethods().filter((m) => m.account);
-    }
-
-    bankOf(code) {
-        const banks = sale.opts.banks || [];
-
-        return banks.find((b) => b.code === code) || { code: code, name: String(code || 'Banco'), color: '#64748B' };
-    }
-
-    // «Nueva cuenta» solo con la casilla «Dar de alta cuentas bancarias» (Dueño y Supervisor).
-    canAddAccount() {
-        return !!sale.opts.can_add_account;
-    }
-
-    // La forma de la fila activa; «Recibe en efectivo» es del Efectivo.
-    destMethod() {
-        const id = this.active === 'received' ? this.homeId() : this.active;
-
-        return this.methodOf(id) || this.methodOf(this.homeId());
-    }
-
-    // Debajo de las formas de pago: a dónde entra lo de la fila activa y «Nueva cuenta».
-    rowsAfterHtml() {
-        return '<div class="pa-field pa-dest" id="paDest">'
-            +   '<div class="pa-label">'
-            +     `<span>${this.ico('landmark')}¿A dónde entra el dinero?</span>`
-            +     (this.canAddAccount() ? `<button type="button" class="pa-dest-add" data-act="acct-new">${this.ico('plus')}Nueva cuenta</button>` : '')
-            +   '</div>'
-            +   `<div id="paDestBody">${this.destBody()}</div>`
-            + '</div>';
-    }
-
-    /*  Efectivo: la caja del turno. Tarjeta o transferencia: las cuentas de ESA
-        forma (de la empresa o de la sucursal) para tocar una, y «Nueva cuenta».
-        El monedero no entra a ninguna. */
-    destBody() {
-        const m = this.destMethod();
-
-        this.destKey = this.destState(m);
-
-        if (!m) return '';
-
-        if (m.cash) {
-            return '<div class="pa-dest-card is-info">'
-                +   `<span class="pa-dest-logo" style="--b:#16A34A">${this.ico('banknote')}</span>`
-                +   `<span class="pa-dest-text"><b>Caja de ${esc(this.cobroBranch().name)}</b><small>El efectivo entra directo a la caja del turno</small></span>`
-                + '</div>';
-        }
-
-        if (!m.account) return `<p class="pa-hint">El pago con ${esc(m.name)} no entra a ninguna cuenta.</p>`;
-
-        const chosen = this.destOf(m);
-        const add    = this.canAddAccount();
-        const mine   = this.accountsFor(m);
-
-        // El Cajero no da de alta cuentas: si la forma no tiene ninguna, no hay a dónde mandar el pago.
-        if (!mine.length && !add) {
-            return `<p class="pa-hint is-bad">No hay cuentas bancarias para cobrar con ${esc(m.name)}. Pide al Dueño o al Supervisor que la agregue en Catálogo › Cuentas bancarias.</p>`;
-        }
-
-        const cards = mine.map((a) => {
-            const bank = this.bankOf(a.bank);
-            const on   = !!chosen && chosen.id === a.id;
-
-            return `<button type="button" class="pa-dest-card${on ? ' is-selected' : ''}" data-act="dest" data-id="${a.id}" role="radio" aria-checked="${on}">`
-                +   `<span class="pa-dest-logo" style="--b:${esc(bank.color)}">${esc(bank.name.slice(0, 2).toUpperCase())}</span>`
-                +   `<span class="pa-dest-text"><b>${esc(a.alias || bank.name)}</b><small>${esc(bank.name)} ···· ${esc(a.last4)}</small></span>`
-                +   `<span class="pa-dest-check">${this.ico('check')}</span>`
-                + '</button>';
-        }).join('');
-
-        const lead = mine.length ? `El pago con <b>${esc(m.name)}</b> entra a:` : `<b>${esc(m.name)}</b> todavía no tiene cuentas:`;
-
-        return `<p class="pa-dest-lead">${lead}</p>`
-            + `<div class="pa-dest-grid" role="radiogroup" aria-label="Cuenta destino para ${esc(m.name)}">`
-            +   cards
-            +   (add ? `<button type="button" class="pa-dest-card is-new" data-act="acct-new">${this.ico('plus')}Nueva cuenta</button>` : '')
-            + '</div>';
-    }
-
-    destState(m) {
-        return m ? `${m.id}|${this.dest[m.id] || ''}|${this.accountsFor(m).length}` : '';
-    }
-
-    // paintActive corre a cada tecla: solo se repinta si cambió la fila activa, la cuenta elegida o la lista.
-    paintDest(force = false) {
-        const box = document.getElementById('paDestBody');
-
-        if (!box || (!force && this.destState(this.destMethod()) === this.destKey)) return;
-
-        box.innerHTML = this.destBody();
-        this.icons();
-    }
-
-    paintActive() {
-        super.paintActive();
-        this.paintDest();
-    }
-
-    // Tocar una cuenta: ahí entra lo de la forma activa. El cursor vuelve a su importe.
-    pickDest(id) {
-        const m = this.destMethod();
-
-        if (!m || !m.account || !this.accountsFor(m).some((a) => a.id === Number(id))) return;
-
-        this.dest[m.id] = Number(id);
-        this.paintDest(true);
-        this.paintCalc();
-        this.focusField(String(m.id));
-    }
-
-    /*  «Nueva cuenta» encima del cobro, como la confirmación: banco, últimos 4
-        dígitos, alias, de quién es (toda la empresa o esta sucursal) y sus
-        formas de pago; la forma activa ya va marcada. */
-    openAccount() {
-        if (!this.canAddAccount() || this.acctOpen || this.busy || this.confirmCalc || !document.getElementById('paPayForm')) return;
-
-        const banks  = (sale.opts.banks || []).map((b) => `<option value="${esc(b.code)}">${esc(b.name)}</option>`).join('');
-        const active = this.destMethod();
-        const checks = this.accountMethods().map((m) => {
-            const on = !!active && active.id === m.id;
-
-            return `<label class="pa-acct-method"><input type="checkbox" value="${m.id}"${on ? ' checked' : ''}><span>${esc(m.name)}</span></label>`;
-        }).join('');
-
-        this.acctOpen = true;
-
-        $('#paWin').append(
-            '<div class="pa-confirm" id="paAcct" role="dialog" aria-modal="true" aria-labelledby="paAcctTitle">'
-            + '<div class="pa-confirm-card pa-acct">'
-            +   `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico('landmark')}</div><h3 id="paAcctTitle">Nueva cuenta bancaria</h3><p>Para saber a dónde entra el dinero de tarjetas y transferencias</p></div>`
-            +   '<div class="pa-acct-fields">'
-            +     '<div class="pa-acct-pair">'
-            +       `<div class="pa-field">${this.label('Banco')}<select id="paAcctBank" class="pa-input" aria-label="Banco"><option value="">Selecciona un banco…</option>${banks}</select></div>`
-            +       `<div class="pa-field">${this.label('Últimos 4 dígitos')}<input id="paAcctDigits" class="pa-input pa-acct-digits" type="text" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off" aria-label="Últimos 4 dígitos de la cuenta"></div>`
-            +     '</div>'
-            +     `<div class="pa-field">${this.label('Nombre o alias de la cuenta', 'Opcional')}<input id="paAcctAlias" class="pa-input" type="text" maxlength="30" placeholder="Ej.: Terminal MP, Nómina…" autocomplete="off" aria-label="Nombre o alias de la cuenta"></div>`
-            +     `<div class="pa-field">${this.label('Es de')}<select id="paAcctScope" class="pa-input" aria-label="De quién es la cuenta"><option value="company">Toda la empresa (todas las sucursales)</option><option value="branch">Solo ${esc(this.cobroBranch().name)}</option></select></div>`
-            +     `<div class="pa-field">${this.label('Formas de pago que entran a esta cuenta')}<div class="pa-acct-methods" id="paAcctMethods">${checks}</div></div>`
-            +     '<p class="pa-del-msg" id="paAcctMsg" hidden></p>'
-            +   '</div>'
-            +   '<div class="pa-confirm-foot">'
-            +     '<button type="button" class="pa-btn" data-act="acct-no">Cancelar</button>'
-            +     '<button type="button" class="pa-btn is-primary" id="paAcctYes" data-act="acct-yes"><span data-label>Aceptar</span></button>'
-            +   '</div>'
-            + '</div>'
-            + '</div>'
-        );
-
-        this.icons();
-        $('#paAcctBank').trigger('focus');
-    }
-
-    closeAccount() {
-        if (this.acctBusy) return;
-
-        this.acctOpen = false;
-        $('#paAcct').remove();
-
-        this.focusField(this.active);
-    }
-
-    accountError(text, field = '') {
-        $('#paAcct .pa-input').removeClass('is-bad');
-        $('#paAcctMsg').text(text).prop('hidden', false);
-
-        if (field) $(field).addClass('is-bad').trigger('focus');
-    }
-
-    // Aceptar: la cuenta queda dada de alta y, si es de la forma activa y esta no tenía, entra ahí.
-    async saveAccount() {
-        if (!this.acctOpen || this.acctBusy) return;
-
-        const bank    = String($('#paAcctBank').val() || '');
-        const digits  = String($('#paAcctDigits').val() || '').trim();
-        const alias   = String($('#paAcctAlias').val() || '').trim().replace(/\s+/g, ' ');
-        const scope   = String($('#paAcctScope').val() || 'company');
-        const methods = $('#paAcctMethods input:checked').map((i, el) => Number(el.value)).get();
-
-        if (!bank)                   return this.accountError('Elige el banco de la cuenta.', '#paAcctBank');
-        if (!/^\d{4}$/.test(digits)) return this.accountError('Deben ser exactamente 4 dígitos.', '#paAcctDigits');
-        if (!methods.length)         return this.accountError('Marca al menos una forma de pago de la cuenta.');
-
-        const twin = this.accounts().find((a) => a.bank === bank && a.last4 === digits);
-
-        if (twin) return this.accountError(`Esa cuenta ya existe${twin.alias ? `: ${twin.alias}` : ''}.`, '#paAcctDigits');
-
-        this.acctBusy = true;
-        $('#paAcctYes').prop('disabled', true).find('[data-label]').text('Guardando…');
-
-        const data = await useFetch({ url: this._link, data: { opc: 'addBankAccount', bank: bank, last4: digits, alias: alias, scope: scope, methods: methods.join(',') } });
-
-        this.acctBusy = false;
-
-        if (!data || data.status != 200 || !data.account) {
-            $('#paAcctYes').prop('disabled', false).find('[data-label]').text('Aceptar');
-            return this.accountError((data && data.message) || 'No se pudo guardar la cuenta. Revisa la conexión e intenta otra vez.');
-        }
-
-        if (!sale.opts.bank_accounts) sale.opts.bank_accounts = [];
-
-        sale.opts.bank_accounts.push(data.account);
-
-        const m = this.destMethod();
-
-        if (m && m.account && !this.destOf(m) && (data.account.methods || []).includes(m.id)) this.dest[m.id] = Number(data.account.id);
-
-        this.closeAccount();
-        this.paintDest(true);
-        this.paintCalc();
-    }
+    // ¿A dónde entra el dinero? y «Nueva cuenta» son de OrderPay (pedido-cobro.js): Pedidos los usa igual.
 
     // -- Cómo queda el saldo --
 
@@ -3382,7 +3094,6 @@ class SalePay extends OrderPay {
     // La confirmación de Pedidos con lo de la venta: cuánto se cobra, en qué, el cambio y el crédito.
     confirmHtml(c) {
         const b    = this.cobroBranch();
-        const turn = b.turn && b.turn.folio != null ? `Turno ${esc(b.turn.folio)}` : '';
         const all  = c.credit > 0.005 && c.applied <= 0;
         const name = (id) => {
             const m = this.methodOf(id);
@@ -3415,9 +3126,10 @@ class SalePay extends OrderPay {
             +       how
             +       (c.change > 0.005 ? row('Recibe', `${money(c.cashGiven)} · cambio ${money(c.change)}`) : '')
             +       (c.d.amount > 0 ? row('Descuento', `−${money(c.d.amount)} · ${why}`) : '')
+            +       (this.gift && this.card && this.card.gift ? row('Regalo', `${esc(this.card.gift.name)} · en $0`) : '')
             +       (c.credit > 0.005 ? row('A crédito', money(c.credit)) : '')
             +       owe
-            +       row('Sucursal que cobra', `${esc(b.name)}${turn ? ` · ${turn}` : ''}`, '', 'is-brand')
+            +       row('Sucursal que cobra', esc(b.name), '', 'is-brand')
             +     '</dl>'
             +     '<div class="pa-confirm-foot">'
             +       '<button type="button" class="pa-btn" data-act="confirm-no">Cancelar</button>'
@@ -3465,6 +3177,8 @@ class SalePay extends OrderPay {
                 due_date:    c.mode === 'credit' ? c.dueDate : '',
                 card_id:     this.card ? this.card.id : '',
                 redeem:      this.card && this.redeem ? '1' : '',
+                // Regalo de nivel: el servidor agrega sus productos en $0 y lo marca canjeado.
+                gift_id:     this.card && this.card.gift && this.gift ? this.card.gift.id : '',
                 // Lo que la pantalla calculó de promociones: el servidor lo compara (409 si cambió).
                 promos:      JSON.stringify(sale.promoPayload(c.d.promo || null)),
                 coupon:      sale.currentTicket().coupon || '',
@@ -3521,55 +3235,18 @@ class SalePay extends OrderPay {
         sale.afterSale(data);
     }
 
-    /*  Ctrl + Enter: cobra sin la confirmación. Sin montos escritos ni forma de
-        saldo elegida, cobra todo en efectivo exacto (Efectivo cubre lo que falta,
-        como al tocar su nombre). Si algo falta o no cuadra, avisa como «Cobrar». */
-    quickCharge() {
-        if (this.delPay || this.busy || !document.getElementById('paPayForm')) return;
-
-        const lock = this.lockState();
-
-        if (lock) return this.warn(this.lockText(lock));
-
-        const home = Number(this.homeId());
-
-        if (!this.balanceMode && !this.calc().payments.length && home) this.takeRest(home);
-
-        const c   = this.calc();
-        const why = this.problem(c);
-
-        if (why) return this.warn(why);
-
-        this.confirmCalc = c;
-        this.commit();
-    }
+    // Ctrl + Enter (quickCharge), ↑ / ↓ y «Nueva cuenta» son de OrderPay: Pedidos los usa igual.
 
     // -- Eventos --
 
     act(name, el) {
+        if (name === 'discount') return this.openDiscount();
         if (name === 'balance')  return this.toggleBalance(String(el.dataset.value || ''));
         if (name === 'pickup')   return this.pickDays(Number(el.dataset.value) || 0);
         if (name === 'reward')   return this.toggleReward();
-        if (name === 'dest')     return this.pickDest(Number(el.dataset.id));
-        if (name === 'acct-new') return this.openAccount();
-        if (name === 'acct-no')  return this.closeAccount();
-        if (name === 'acct-yes') return this.saveAccount();
+        if (name === 'gift')     return this.toggleGift();
 
         super.act(name, el);
-    }
-
-    // Los de OrderPay más los de «Nueva cuenta»: los dígitos solo números y, al escribir, se quita el aviso.
-    bind() {
-        super.bind();
-
-        $('#modalOrderPay').on('input change', '#paAcct .pa-input', (e) => {
-            if (e.target.id === 'paAcctDigits') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
-
-            e.target.classList.remove('is-bad');
-            $('#paAcctMsg').prop('hidden', true);
-        });
-
-        $('#modalOrderPay').on('change', '#paAcctMethods input', () => $('#paAcctMsg').prop('hidden', true));
     }
 
     /*  Con una forma de saldo elegida, ninguna fila cubre lo que falta: se escribe
@@ -3617,167 +3294,29 @@ class SalePay extends OrderPay {
         this.paintCalc();
     }
 
-    // -- Teclas --
+    // Canjear el regalo de nivel: sus productos entran en $0 al cobrar, así que el total no cambia.
+    toggleGift() {
+        this.gift = !this.gift;
 
-    /*  Moverse con el teclado (bindKeys de OrderPay pregunta aquí antes de
-        Enter, F2 y F4; con la confirmación o un aviso abiertos no llega):
-        ↑ / ↓ suben o bajan de fila: formas y «Recibe en efectivo».
-        Las formas no llevan letra. En una lista las flechas siguen siendo de ella. */
-    quickKey(e) {
-        const t = e.target;
-
-        // «Nueva cuenta» abierta: Esc la cierra y Enter la guarda; F2 y F4 no llegan al cobro.
-        if (this.acctOpen) {
-            if (e.key === 'Escape') {
-                this.closeAccount();
-            } else if (e.key === 'Enter') {
-                if (!e.repeat) this.saveAccount();
-            } else if (e.key !== 'F2' && e.key !== 'F4') {
-                return false;
-            }
-
-            return true;
-        }
-
-        // Ctrl + Enter: cobro rápido, sin «¿Cobrar venta?» (quickCharge).
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-            if (!e.repeat) this.quickCharge();
-            return true;
-        }
-
-        if (e.ctrlKey || e.metaKey || e.altKey || !document.getElementById('paPayForm') || this.lockState() !== '') return false;
-        if (t && t.matches && t.matches('select, textarea')) return false;
-        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
-        if (!t || !t.matches || !t.matches('#paPayForm input[data-field]')) return false;
-
-        this.stepField(e.key === 'ArrowDown' ? 1 : -1);
-        return true;
+        $('#paGift').toggleClass('is-on', this.gift).attr('aria-pressed', String(this.gift));
     }
 
-    // La fila de arriba o de abajo, sin dar la vuelta.
-    stepField(dir) {
-        const list = this.visibleFields();
+    /*  El ícono de descuento de la cabecera: la misma ventana que el botón del
+        ticket (sale.discountWindow, a la venta). El cobro se cierra y, al
+        cerrar la ventana (aplicar, quitar o salir), se abre otra vez con el
+        total nuevo; como siempre, abre vacío. Con la tarjeta que descuenta o
+        sin motivos, solo avisa y el cobro sigue abierto. */
+    openDiscount() {
+        if (this.busy) return;
 
-        if (!list.length) return;
+        if (!sale.saleDiscountOk()) return this.warn('La tarjeta de lealtad ya descuenta esta venta. Para descontar un producto, usa el botón de descuento de su renglón.');
+        if (!(sale.opts.reasons || []).length) return this.warn('No hay motivos de descuento dados de alta para esta empresa.');
 
-        const at = list.indexOf(String(this.active));
+        this.closeQuiet('modalOrderPay', this.modal.close);
 
-        this.focusField(list[Math.min(list.length - 1, Math.max(0, at + dir))]);
+        sale.discountWindow(null, () => this.openSale());
     }
+
 }
 
-// -- SaleNotice --
-
-/*  Los avisos de Ventas con el alertBox del framework, no con SweetAlert.
-    alert() es global (complementos.js) y también lo llaman las piezas que
-    Ventas hereda (cobro, turno, cierre del día, clientes): ventas.js lo
-    cambia solo en esta página, así Pedidos sigue igual.
-    show() recibe las opciones de alert() y responde como SweetAlert
-    ({ isConfirmed, isDismissed }): quien espera la respuesta no cambia.
-    btn1 = el botón principal, btn2 = el de cancelar; con solo btn2, ese es el
-    único y cuenta como cancelar. btn3 (con btn2) = un tercero que responde
-    isDenied, como el deny de SweetAlert. Sin botones se cierra solo (timer).
-    Esc = cancelar (o el único botón); Enter = el botón con el foco. */
-class SaleNotice extends Templates {
-
-    constructor(link, div_modulo) {
-        super(link, div_modulo);
-        this.PROJECT_NAME = 'SaleNotice';
-        this.count        = 0;
-        this.types        = { success: 'success', error: 'error', warning: 'warning', info: 'message', question: 'confirm' };
-    }
-
-    show(options) {
-        const o = options !== null && typeof options === 'object'
-            ? options
-            : { icon: 'info', title: String(options == null ? '' : options), btn1: true };
-
-        const ask    = o.icon === 'question';
-        const ok     = ask || !!o.btn1;
-        const cancel = ask || !!o.btn2;
-        const deny   = !!o.btn3 && cancel;
-        const html   = String(o.html || '');
-        const id     = `saleNotice${++this.count}`;
-
-        return new Promise((resolve) => {
-            let done   = false;
-            let denied = false;
-
-            const finish = (confirmed) => {
-                if (done) return;
-
-                done = true;
-                document.removeEventListener('keydown', onKey, true);
-                resolve({ isConfirmed: confirmed && !denied, isDenied: denied, isDismissed: !confirmed && !denied });
-            };
-
-            // Esc y Enter son del aviso: no llegan a la pantalla ni a la ventana de abajo.
-            const onKey = (e) => {
-                const box = $('#' + id);
-
-                if (!box.length) return finish(false);
-
-                const outside = !box[0].contains(e.target);
-
-                if (e.key !== 'Escape' && !(e.key === 'Enter' && outside)) return;
-
-                e.preventDefault();
-                e.stopPropagation();
-
-                const no = box.find('[data-ab-cancel]');
-
-                if (e.key === 'Escape') (no.length ? no : box.find('[data-ab-ok]')).trigger('click');
-                else box.find('[data-ab-ok]').trigger('click');
-            };
-
-            const opts = {
-                id:          id,
-                type:        this.types[o.icon || 'success'] || 'message',
-                title:       o.title || '',
-                detailHtml:  html ? '' : esc(o.text || ''),
-                dual:        ok && cancel,
-                okLabel:     ok ? (o.btn1Text || 'Continuar') : cancel ? (o.btn2Text || 'Cancelar') : 'Entendido',
-                cancelLabel: o.btn2Text || 'Cancelar',
-                timer:       ok || cancel ? 0 : (o.timer === undefined ? 1000 : Number(o.timer) || 0),
-                onOk:        () => finish(ok),
-                onCancel:    () => finish(false)
-            };
-
-            // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
-            if (html) opts.width = 'w-[380px]';
-            if (deny) opts.width = 'w-[420px]';
-
-            this.alertBox(opts);
-
-            const box = $('#' + id);
-
-            // El html va en su propio bloque: dentro del <p> del detalle, sus <p> y <div> se romperían.
-            if (html) box.find('.tf-alert-card > :first-child').append(`<div class="w-full mt-1.5 text-[13px] text-gray-600">${html}</div>`);
-
-            /*  btn3 (el deny de SweetAlert, p. ej. «Cerrar el día» al cerrar turno): un
-                tercer botón que responde isDenied. Cierra con el de cancelar del
-                alertBox, que ya sabe animar y quitar el aviso. Sin btn1 va después
-                del único botón y se lleva el foco. */
-            if (deny) {
-                const main   = box.find('[data-ab-ok]');
-                const closer = box.find('[data-ab-cancel]').length ? box.find('[data-ab-cancel]') : main;
-                const third  = $('<button>', { type: 'button', 'data-ab-deny': '', class: 'flex-1 min-w-[110px] whitespace-nowrap py-2.5 rounded-xl text-[12px] font-bold text-white transition-all sale-notice-deny', text: o.btn3Text || 'Continuar' })
-                    .on('click', () => {
-                        denied = true;
-                        closer.trigger('click');
-                    });
-
-                main.removeClass('w-full').addClass('flex-1 min-w-[110px] whitespace-nowrap');
-
-                if (ok) third.insertBefore(main);
-                else third.insertAfter(main);
-            }
-
-            if (window.lucide && box.length) lucide.createIcons({ root: box[0] });
-
-            document.addEventListener('keydown', onKey, true);
-
-            if (ok || cancel) setTimeout(() => box.find(ok || !deny ? '[data-ab-ok]' : '[data-ab-deny]').trigger('focus'), 60);
-        });
-    }
-}
+// SaleNotice (los avisos con alertBox) vive en pedido-cobro.js: la ventana de pagos de Pedidos usa los mismos.

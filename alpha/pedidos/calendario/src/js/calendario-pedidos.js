@@ -14,6 +14,7 @@ class App extends Templates {
         this.subsidiaries = [];
         this.isAdmin = false;
         this._pedidosLink = '../ctrl/ctrl-pedidos.php';
+        this._catalogoLink = '../ctrl/ctrl-pedidos-catalogo.php';
         this._calendarLink = link;
     }
 
@@ -1168,9 +1169,10 @@ class App extends Templates {
     // Editar los datos de entrega va al pie de la tarjeta que los muestra, no en la
     // barra de acciones. Un pedido liquidado (3) lo corrigen admin y supervisores, y
     // ahi la edicion pide contraseña; el resto de los pedidos, cualquiera que opere el
-    // calendario. El cancelado (4) no se edita.
+    // calendario, y con contraseña si ya se entrego. El cancelado (4) no se edita.
     editDeliveryButton(orderData) {
         const liquidado  = orderData.status == '3';
+        const entregado  = orderData.is_delivered == '1';
         const autorizado = this.isAdmin || this.isSupervisor;
         const editable   = !this.isProduction && orderData.status != '4' && (!liquidado || autorizado);
 
@@ -1178,7 +1180,7 @@ class App extends Templates {
 
         return `
             <button onclick="app.editOrderDelivery(${orderData.id})"
-                title="${liquidado ? 'Editar datos de entrega (requiere contraseña)' : 'Editar datos de entrega'}"
+                title="${liquidado || entregado ? 'Editar datos de entrega (requiere contraseña)' : 'Editar datos de entrega'}"
                 class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-gray-600 text-xs font-semibold text-gray-200 hover:text-white hover:bg-white/10 transition-colors">
                 ${lucideIcon('pencil', 'w-3.5 h-3.5')}
                 Editar entrega
@@ -1781,12 +1783,13 @@ class App extends Templates {
         const order = response.data;
         const { delivery_type, ...autofill } = order;
 
-        // Pedido liquidado: la contraseña se pide antes de abrir el formulario y se
-        // reenvia en data para que editOrderDelivery (ctrl) la revalide al guardar.
+        // Liquidado o ya entregado: la contraseña se pide antes de abrir el formulario y
+        // se reenvia en data para que editOrderDelivery (ctrl) la revalide al guardar.
         const liquidado = order.status == 3;
+        const entregado = order.is_delivered == 1;
 
-        if (liquidado && !password) {
-            this.editOrderDeliveryPaid(id);
+        if ((liquidado || entregado) && !password) {
+            this.askDeliveryKey(id, liquidado, entregado);
             return;
         }
 
@@ -1806,7 +1809,7 @@ class App extends Templates {
                 size: 'medium'
             },
             json: [
-                ...(liquidado ? [{
+                ...(liquidado || entregado ? [{
                     opc: "div",
                     id: "paidOrderNotice",
                     class: "col-12 mb-3",
@@ -1814,7 +1817,7 @@ class App extends Templates {
                         <div class="flex items-center gap-3 bg-amber-500/10 rounded-lg px-3 py-2">
                             <i class="icon-lock text-amber-400 text-lg"></i>
                             <div class="text-xs leading-relaxed">
-                                <b class="text-amber-100 block">Pedido liquidado — edición autorizada</b>
+                                <b class="text-amber-100 block">Pedido ${this.lockedLabel(liquidado, entregado)} — edición autorizada</b>
                                 <span class="text-amber-200/80">Solo se guardarán los datos de entrega.</span>
                             </div>
                         </div>
@@ -1884,6 +1887,8 @@ class App extends Templates {
                 this._restoreLink();
 
                 if (response.status == 200) {
+                    this.sendOrderNotice(id);
+
                     alert({
                         icon: "success",
                         title: "Pedido actualizado",
@@ -1913,23 +1918,37 @@ class App extends Templates {
         $(`#formEditDelivery input[name="delivery_type"][value="${String(delivery_type ?? 0)}"]`).prop('checked', true);
     }
 
-    // Pedido liquidado: pide la contraseña antes de abrir el formulario de entrega, el
-    // mismo flujo que editOrderPaid en el listado. Se valida aqui para no descubrir una
-    // clave mal escrita hasta despues de capturar los cambios; la autorizacion real la
-    // vuelve a exigir editOrderDelivery() del controlador al guardar.
-    editOrderDeliveryPaid(id) {
+    // Mismo aviso de WhatsApp que sale al Terminar en el listado: el servidor compara
+    // contra el ultimo y solo manda «Pedido editado» si algo cambio. Sin await: tarda.
+    sendOrderNotice(id) {
+        useFetch({ url: this._catalogoLink, data: { opc: 'addOrderNotice', id: id } });
+    }
+
+    lockedLabel(liquidado, entregado) {
+        return liquidado && entregado ? 'liquidado y entregado' : (liquidado ? 'liquidado' : 'entregado');
+    }
+
+    // Pedido liquidado o ya entregado: avisa y pide la contraseña antes de abrir el
+    // formulario de entrega. Se valida aqui para no descubrir una clave mal escrita
+    // hasta despues de capturar los cambios; la autorizacion real la vuelve a exigir
+    // editOrderDelivery() del controlador al guardar.
+    askDeliveryKey(id, liquidado, entregado) {
+        const motivo = liquidado && entregado
+            ? 'Este pedido ya se entregó y está pagado completo.'
+            : (liquidado ? 'Este pedido ya se liquidó (está pagado completo).' : 'Este pedido ya se entregó.');
+
         this.alertBox({
             theme:       'dark',
             type:        'cancel',
             icon:        'lock',
-            title:       'Pedido liquidado',
-            detailHtml:  'Este pedido ya se liquidó (está pagado completo). Cambiar sus datos de entrega requiere autorización: ingresa tu contraseña para continuar.',
+            title:       `Pedido ${this.lockedLabel(liquidado, entregado)}`,
+            detailHtml:  `${motivo} ¿Deseas editar sus datos de entrega? Ingresa tu contraseña para continuar.`,
             input:       'password',
             inputLabel:  'Contraseña',
             inputPlaceholder: '••••••••',
             inputRequired: true,
             inputError:  'Ingresa tu contraseña',
-            okLabel:     'Continuar',
+            okLabel:     'Sí, editar',
             cancelLabel: 'Cancelar',
             onOk: async (password) => {
                 const res = await useFetch({
@@ -1946,7 +1965,7 @@ class App extends Templates {
                         title:      'No se puede editar',
                         detailHtml: res.message || 'Contraseña incorrecta.',
                         okLabel:    'Reintentar',
-                        onOk:       () => this.editOrderDeliveryPaid(id)
+                        onOk:       () => this.askDeliveryKey(id, liquidado, entregado)
                     });
                     return;
                 }
@@ -2035,6 +2054,8 @@ class App extends Templates {
             success: (response) => {
                 this._restoreLink();
                 if (response.status == 200) {
+                    this.sendOrderNotice(id);
+
                     alert({
                         icon: "success",
                         title: "Descuento aplicado",
@@ -2133,6 +2154,8 @@ class App extends Templates {
             success: (response) => {
                 this._restoreLink();
                 if (response.status == 200) {
+                    this.sendOrderNotice(id);
+
                     alert({
                         icon: "success",
                         title: "Descuento eliminado",

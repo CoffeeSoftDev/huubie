@@ -947,6 +947,7 @@ class mdl extends CRUD {
         Base     = company_id de la empresa y branch_id NULL: una sola fila que
                    ven y cobran todas sus sucursales, con un solo orden.
         Terminal = branch_id de una sucursal (Mercado Pago, etc.).
+        El alcance se elige al crear o editar (09/12/2026): «Toda la empresa» o «Solo esta sucursal».
         company_id NULL = del sistema (hoy ninguno).
         Orden en todo pro (aquí y en qPaymentMethods de order): primero las base
         y después las terminales, cada grupo por sort. Migración 2026-11-30_metodos-pago-base-empresa. */
@@ -1040,6 +1041,17 @@ class mdl extends CRUD {
                 AND company_id IS NOT NULL
             ORDER BY IFNULL(active, 1) DESC, sort, name, id
         ", [$branchId]);
+    }
+
+    /*  Cobros con el método en otra sucursal (pagos y abonos a crédito). Si hay,
+        no puede pasar de toda la empresa a solo esta sucursal: allá dejaría de
+        verse en su turno y en sus cierres. */
+    public function qPaymentMethodUsesElsewhere($id, $branchId) {
+        return $this->qCount("
+            SELECT
+                (SELECT COUNT(*) FROM {$this->pos}payment    WHERE payment_method_id = ? AND NOT (branch_id <=> ?))
+              + (SELECT COUNT(*) FROM {$this->pos}receivable WHERE payment_method_id = ? AND NOT (branch_id <=> ?))
+        ", [$id, $branchId, $id, $branchId]);
     }
 
     public function qCreatePaymentMethod($array) {

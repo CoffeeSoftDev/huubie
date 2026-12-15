@@ -265,7 +265,7 @@ if (class_exists('core') && !class_exists('LoyaltyNotifier') && !array_filter($l
             return $this->loyaltySendReward($card, $phone);
         }
 
-        // Nivel: si con la venta la tarjeta paso el gasto de un nivel mas alto, sube (y avisa). null = no subio.
+        // Nivel: si con la venta la tarjeta llego a las compras de un nivel mas alto de su tipo, sube (y avisa; si el nivel trae regalo, se lo da). null = no subio.
         public function levelUp($cardId) {
             return $this->loyaltyLevelUp((int) $cardId);
         }

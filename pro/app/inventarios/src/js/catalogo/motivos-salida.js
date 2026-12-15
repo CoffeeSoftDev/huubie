@@ -1,6 +1,6 @@
 // -- Pestaña Motivos de salida --
-// Por qué sale la mercancía. «Es merma» la cuenta como pérdida; «Pide foto» no
-// deja guardar la salida sin evidencia. Los de «Sistema» (Venta...) solo
+// Por qué sale la mercancía. «Es merma» la cuenta como pérdida. La foto de
+// evidencia es opcional en todos. Los de «Sistema» (Salida por venta...) solo
 // cambian su nombre, descripción, ícono y color.
 
 class MotivosSalida extends Templates {
@@ -41,7 +41,7 @@ class MotivosSalida extends Templates {
         });
     }
 
-    // Columnas: Motivo, Código, Es merma, Pide foto, Estado.
+    // Columnas: Motivo, Código, Es merma, Estado.
     ls() {
         this.createTable({
             parent: 'containerMotivosSalida',
@@ -49,7 +49,7 @@ class MotivosSalida extends Templates {
             data: { opc: 'lsMotivos' },
             coffeesoft: true,
             conf: { datatable: true, pag: 10 },
-            attr: tableAttr('tbMotivosSalida', [2, 3, 4, 5]),
+            attr: tableAttr('tbMotivosSalida', [2, 3, 4]),
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
             }
@@ -72,16 +72,10 @@ class MotivosSalida extends Templates {
         );
 
         if (!system) {
-            fields.push(
-                {
-                    id: 'is_loss', lbl: 'Es merma', tipo: 'switch', class: 'w-full', value: Number(row.is_loss || 0),
-                    help: 'Cuenta como pérdida en las tarjetas y los reportes.'
-                },
-                {
-                    id: 'requires_evidence', lbl: 'Pide foto', tipo: 'switch', class: 'w-full', value: Number(row.requires_evidence || 0),
-                    help: 'No deja guardar la salida sin una foto de evidencia.'
-                }
-            );
+            fields.push({
+                id: 'is_loss', lbl: 'Es merma', tipo: 'switch', class: 'w-full', value: Number(row.is_loss || 0),
+                help: 'Cuenta como pérdida en las tarjetas y los reportes.'
+            });
         }
 
         return fields;

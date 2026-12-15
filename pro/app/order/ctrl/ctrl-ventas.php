@@ -66,9 +66,16 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
         reward_value, sin pasar del subtotal; nota «Premio …»), no se junta con
         otro y quita stamp_goal sellos. El saldo se revisa antes y otra vez con
         la tarjeta apartada (qLockCard): dos cajas no canjean el mismo premio.
-      - Niveles (Lealtad, plan-crecimiento.html): ya guardada la venta, si la
-        tarjeta alcanza el gasto de un nivel mas alto, sube y se le avisa
-        (LoyaltyNotifier::levelUp). Si eso falla, la venta queda igual.
+      - Niveles (Lealtad, niveles VIP): el descuento o los puntos de una
+        tarjeta con nivel son los de su nivel (cardColumns ya los trae). Ya
+        guardada la venta, si la tarjeta llega a las compras de un nivel mas
+        alto de su tipo, sube y se le avisa (LoyaltyNotifier::levelUp); si ese
+        nivel trae regalo, queda por canjear. Si eso falla, la venta queda igual.
+      - Regalo de nivel: con gift_id se canjea el regalo por canjear de la
+        tarjeta. Sus productos entran al final del ticket en $0 (100 % de
+        descuento «Regalo de nivel», sin promo) y salen del inventario; la
+        venta tiene que traer al menos un producto suyo. Se revisa otra vez
+        ya apartado (qLockGift): dos cajas no canjean el mismo.
       - Sin cliente = Público en general (customer_id NULL).
       - Inventario: al guardarse, sale del almacén por defecto de la sucursal lo
         que lleva inventario (core::invSaleOut, trait InventarioVenta). Si eso
@@ -83,7 +90,9 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
       - Cuenta destino (maqueta D:\desktop\server\index.html): cada pago con una
         forma de kind 'tarjeta' o 'transferencia' (accountKinds del trait) dice
         a qué cuenta bancaria entra (payment.bank_account_id); sin ella no se
-        cobra. La cuenta tiene que ser de esa forma (bank_account_method) y
+        cobra, salvo que la forma no tenga ninguna cuenta dada de alta en la
+        sucursal: ahí va sin cuenta (09/12/2026, el cobro ni la pregunta).
+        La cuenta tiene que ser de esa forma (bank_account_method) y
         verse en la sucursal (de toda la empresa o de esta). El efectivo y el
         monedero van sin cuenta (NULL = caja). Las cuentas se dan de alta desde
         el cobro (addBankAccount) o en Catálogo › Cuentas bancarias; las dos
@@ -225,12 +234,7 @@ class ctrl extends core {
 
     // -- Cuentas destino --
 
-    /*  Nueva cuenta bancaria desde el cobro: banco, últimos 4 dígitos, alias
-        opcional, sus formas de pago (methods: ids de las formas con cuenta del
-        cobro, al menos una) y su alcance (scope: 'company' toda la empresa,
-        'branch' solo esta sucursal). Solo con la casilla BANK_ACCOUNT (Dueño
-        y Supervisor). Dentro de transaction(): fuera, _CUD cierra la conexión
-        y qLastInsertId da 0 (la cuenta se guardaba y el cobro decía que no). */
+    // Nueva cuenta bancaria desde el cobro: la misma de Pedidos (core::bankAccountCreate). Solo con la casilla BANK_ACCOUNT (Dueño y Supervisor).
     public function addBankAccount() {
         $fail = $this->needSales('create') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -239,57 +243,7 @@ class ctrl extends core {
             return $this->fail(403, 'Solo el Dueño o el Supervisor dan de alta cuentas bancarias.');
         }
 
-        $bank   = strtolower(trim($this->post('bank')));
-        $last4  = trim($this->post('last4'));
-        $alias  = trim((string) preg_replace('/\s+/u', ' ', $this->post('alias')));
-        $branch = $this->bankAccountScopeInput($this->post('scope'), $this->branchId());
-
-        $problem = $this->bankAccountProblem($bank, $last4, $alias);
-        if ($problem !== '') return $this->fail(422, $problem);
-
-        $scope   = $this->accountMethodIds();
-        $methods = $this->bankAccountMethodsInput($this->post('methods'), $scope);
-
-        if ($methods === null) return $this->fail(422, 'Una de las formas de pago ya no está disponible. Cierra el cobro y vuelve a abrirlo.');
-        if (!$methods)         return $this->fail(422, 'Marca al menos una forma de pago de la cuenta.');
-
-        return $this->attempt(function () use ($bank, $last4, $alias, $branch, $scope, $methods) {
-            return $this->transaction(function () use ($bank, $last4, $alias, $branch, $scope, $methods) {
-                $twin = $this->qBankAccountTwin($this->companyId(), $bank, $last4);
-
-                if ($twin) return $this->fail(409, $this->bankAccountTwinText($twin, $this->branchId()));
-
-                $this->must($this->qCreateBankAccount([
-                    'values' => ['company_id', 'branch_id', 'bank', 'last4', 'alias', 'user_id', 'active'],
-                    'data'   => [$this->companyId(), $branch, $bank, $last4, $alias === '' ? null : $alias, $this->userId() ?: null, 1]
-                ]), 'addBankAccount');
-
-                $id = $this->qLastInsertId();
-
-                if ($id <= 0) throw new RuntimeException('addBankAccount: sin id');
-
-                $this->must($this->qSetBankAccountMethods($id, $scope, $methods), 'addBankAccount formas');
-
-                return [
-                    'status'  => 200,
-                    'message' => 'Cuenta guardada.',
-                    'account' => $this->bankAccountView([
-                        'id' => $id, 'branch_id' => $branch, 'bank' => $bank, 'last4' => $last4, 'alias' => $alias, 'methods' => $methods
-                    ])
-                ];
-            });
-        }, 'No se pudo guardar la cuenta.');
-    }
-
-    // Ids de las formas de pago del cobro que entran a una cuenta (tarjeta y transferencia).
-    private function accountMethodIds() {
-        $ids = [];
-
-        foreach ($this->qPaymentMethods($this->branchId()) as $method) {
-            if ($this->needsAccount($method)) $ids[] = (int) $method['id'];
-        }
-
-        return $ids;
+        return $this->bankAccountCreate($this->branchId());
     }
 
     // -- Cupón --
@@ -485,6 +439,10 @@ class ctrl extends core {
             $wrong  = $redeem ? $this->rewardFail($card) : null;
             if ($wrong) return $wrong;
 
+            // Regalo de nivel (cortesía o kit) que se canjea con esta venta. null = ninguno.
+            $gift = $this->giftInput($card);
+            if (isset($gift['status'])) return $gift;
+
             $lines = $this->resolveLines($in['lines']);
             if (isset($lines['status'])) return $lines;
 
@@ -492,6 +450,9 @@ class ctrl extends core {
             $promos = $this->qPromotionsToday($this->companyId(), $this->branchId(), date('Y-m-d'));
             $ctx    = $this->saleContext($promos, $in['customer_id']);
             $lines  = $this->withPromos($lines, $promos, $ctx);
+
+            // Los productos del regalo entran al final en $0: después de las promos, no entran a ninguna ni cambian el total.
+            if ($gift) $lines = array_merge($lines, $this->giftLines($gift));
 
             $subtotal = $this->linesTotal($lines);
             $total    = $subtotal;
@@ -587,7 +548,7 @@ class ctrl extends core {
             $sale = [
                 'in' => $in, 'lines' => $lines, 'subtotal' => $subtotal, 'total' => $total, 'due' => $due,
                 'applied' => $applied, 'rows' => $rows, 'credit' => $credit, 'wallet' => $wallet, 'rest' => $rest, 'balance' => $balance,
-                'card' => $card, 'points' => $points, 'stamps' => $stamps, 'reward' => $redeem ? $cardOff : null,
+                'card' => $card, 'points' => $points, 'stamps' => $stamps, 'reward' => $redeem ? $cardOff : null, 'gift' => $gift,
                 'promos' => $promos, 'order_promo' => $orderPromo, 'kiosk' => $kioskId
             ];
 
@@ -623,12 +584,20 @@ class ctrl extends core {
                     }
                 }
 
-                // Con sellos o premio, la tarjeta queda apartada; el premio se revisa otra vez ya apartada (nada se ha escrito).
-                if ($sale['stamps'] > 0 || $sale['reward']) {
+                // Con sellos, premio o regalo, la tarjeta queda apartada; premio y regalo se revisan otra vez ya apartados (nada se ha escrito).
+                if ($sale['stamps'] > 0 || $sale['reward'] || $sale['gift']) {
                     $this->qLockCard((int) $sale['card']['id']);
 
                     if ($sale['reward'] && $this->qCardStamps((int) $sale['card']['id']) < (int) $sale['card']['stamp_goal']) {
                         return $this->fail(409, 'Ese premio ya se canjeó en otra venta. Quita el premio y cobra otra vez.');
+                    }
+
+                    if ($sale['gift']) {
+                        $held = $this->qLockGift((int) $sale['gift']['id']);
+
+                        if (!$held || $held['status'] !== 'pending' || (int) $held['card_id'] !== (int) $sale['card']['id']) {
+                            return $this->fail(409, 'Ese regalo ya se canjeó en otra venta. Quita el regalo y cobra otra vez.');
+                        }
                     }
                 }
 
@@ -660,6 +629,7 @@ class ctrl extends core {
                     'balance'  => $this->balanceBrief($sale),
                     'points'   => $sale['points'],
                     'stamps'   => $sale['stamps_info'],
+                    'gift'     => $sale['gift'] ? ['name' => (string) $sale['gift']['name'], 'text' => $this->giftItemsText($sale['gift']['items'])] : null,
                     'customer' => $usesAccount || $earns ? ['id' => $sale['in']['customer_id']] + $this->accountOf($sale['in']['customer_id']) : null,
                     'ticket'   => $this->ticketData($id, $sale),
                     // V7: el enlace al ticket va con el mismo permiso que imprimirlo.
@@ -749,7 +719,8 @@ class ctrl extends core {
                 ]
             ]), 'addSale line');
 
-            if ($off) $cuts[] = $line['name'] . ' −' . money($off['amount']) . ' (' . $off['percent'] . ' %) · Motivo: ' . $off['reason'];
+            // El regalo de nivel va en la bitácora de la tarjeta (cardText), no como descuento.
+            if ($off && empty($line['gift'])) $cuts[] = $line['name'] . ' −' . money($off['amount']) . ' (' . $off['percent'] . ' %) · Motivo: ' . $off['reason'];
 
             if ($promo && $promo['amount'] > 0) $promos[$promo['name']][] = $line['name'] . ' −' . money($promo['amount']);
         }
@@ -768,6 +739,9 @@ class ctrl extends core {
         // Sellos: el premio quita la meta y lo que se pagó suma los suyos. Cada uno deja su fila (cancelar la anula).
         if ($sale['reward']) $this->saveStamp($id, 'canje', -(int) $sale['card']['stamp_goal'], $sale['reward']['amount'], $sale);
         if ($sale['stamps'] > 0) $this->saveStamp($id, 'sello', (int) $sale['stamps'], 0, $sale);
+
+        // Regalo de nivel: queda canjeado en esta venta (cancelarla lo regresa a la tarjeta).
+        if ($sale['gift']) $this->must($this->qRedeemGift((int) $sale['gift']['id'], $id, $userId), 'addSale regalo');
 
         $tip    = $in['tip'] > 0 ? ' + propina ' . money($in['tip']) : '';
         $titles = ['credit' => 'Venta a crédito', 'layaway' => 'Apartado'];
@@ -840,8 +814,6 @@ class ctrl extends core {
             ], $sale['lines']),
             'subtotal' => $sale['subtotal'],
             'discount' => $applied ? ['amount' => $applied['amount'], 'reason' => $applied['reason']] : null,
-            // «Ahorraste»: descuentos y promociones de renglón más el de la venta.
-            'saved'    => round(array_sum(array_map(fn ($l) => $this->lineCut($l), $sale['lines'])) + ($applied ? $applied['amount'] : 0), 2),
             'tip'      => $sale['in']['tip'],
             'total'    => $sale['total'],
             'charged'  => round($sale['due'] - $sale['rest'], 2),
@@ -1301,8 +1273,62 @@ class ctrl extends core {
 
         if ($sale['reward']) $text .= ' Canjeó el premio ' . $card['reward_name'] . ' (−' . money($sale['reward']['amount']) . ').';
         if ($sale['stamps'] > 0) $text .= ' Sumó ' . $sale['stamps'] . ($sale['stamps'] === 1 ? ' sello.' : ' sellos.');
+        if (!empty($sale['gift'])) $text .= ' Canjeó el regalo «' . $sale['gift']['name'] . '»: ' . $this->giftItemsText($sale['gift']['items']) . ' (en $0).';
 
         return $text;
+    }
+
+    // -- Regalo de nivel --
+
+    /*  El regalo de nivel que pide canjear la pantalla (gift_id): el que la
+        tarjeta tiene por canjear (el más viejo, el que ofrece Vender) con sus
+        productos. null = no se canjea; si no se puede, la respuesta de error. */
+    private function giftInput($card) {
+        $giftId = $this->postId('gift_id');
+
+        if ($giftId <= 0) return null;
+        if (!$card)       return $this->fail(422, 'El regalo es de una tarjeta: léela primero o quita el regalo.');
+
+        $gift = $this->qCardGiftPending((int) $card['id']);
+
+        if (!$gift || (int) $gift['id'] !== $giftId) {
+            return $this->fail(409, "La tarjeta {$card['number']} ya no tiene ese regalo por canjear. Quita el regalo y cobra otra vez.");
+        }
+
+        if (!$gift['items']) return $this->fail(422, 'Ese regalo no trae productos. Revísalo en Lealtad › Mis tarjetas.');
+
+        return $gift;
+    }
+
+    /*  Los renglones del regalo: cada producto a su precio de hoy con 100 % de
+        descuento («Regalo de nivel»), sin promoción. Sale del inventario como
+        cualquier venta. Si el producto ya no está en el catálogo de la sucursal,
+        entra como línea libre en $0 con el nombre que tenía. */
+    private function giftLines(array $gift) {
+        $lines = [];
+        $note  = mb_substr('Regalo: ' . trim((string) $gift['name']), 0, 255, 'UTF-8');
+
+        foreach ($gift['items'] as $item) {
+            $product = (int) $item['product_id'] > 0 ? $this->qGetCatalogProduct((int) $item['product_id'], $this->companyId(), $this->branchId()) : null;
+            $qty     = max(1, (int) $item['qty']);
+            $price   = $product ? round((float) $product['price'], 2) : 0.0;
+            $gross   = round($price * $qty, 2);
+
+            $lines[] = [
+                'product_id'  => $product ? (int) $product['id'] : null,
+                'category_id' => $product ? (int) $product['category_id'] : 0,
+                'name'        => $product ? $product['name'] : trim((string) $item['name']),
+                'price'       => $price,
+                'quantity'    => $qty,
+                'details'     => $note,
+                'promo_off'   => true,
+                'gift'        => true,
+                'discount'    => $gross > 0 ? ['reason_id' => null, 'reason' => 'Regalo de nivel', 'amount' => $gross, 'percent' => 100] : null,
+                'promo'       => null
+            ];
+        }
+
+        return $lines;
     }
 
     // -- Sellos --
@@ -1406,7 +1432,7 @@ class ctrl extends core {
         $goal = (int) $card['stamp_goal'];
         $have = max($this->qCardStamps((int) $card['id']), 0);
 
-        // type, color, icon y prize: para dibujar la tarjeta chica en «Venta cobrada» (el sello que cae).
+        // type, color, look (el diseño del tipo), icon y prize: para dibujar la tarjeta chica en «Venta cobrada» (el sello que cae).
         return [
             'earned'  => (int) $sale['stamps'],
             'balance' => $have,
@@ -1415,6 +1441,7 @@ class ctrl extends core {
             'reward'  => $sale['reward'] ? ['name' => (string) $card['reward_name'], 'amount' => $sale['reward']['amount']] : null,
             'type'    => (string) $card['type'],
             'color'   => preg_match('/^#[0-9A-F]{6}$/i', (string) ($card['color'] ?? '')) ? strtoupper($card['color']) : '',
+            'look'    => $this->loyaltyLook($card),
             'icon'    => (string) $card['stamp_icon'],
             'prize'   => (string) $card['reward_name']
         ];
@@ -1437,9 +1464,12 @@ class ctrl extends core {
 
         // Las cuentas que ve la sucursal (de la empresa y suyas), con sus formas: tarjeta y transferencia entran a una de ellas.
         $accounts = [];
+        $covered  = [];   // forma de pago (id) => tiene al menos una cuenta en la sucursal
 
         foreach ($this->qBankAccounts($this->companyId(), $this->branchId()) as $a) {
             $accounts[(int) $a['id']] = $a + ['method_ids' => $this->bankAccountView($a)['methods']];
+
+            foreach ($accounts[(int) $a['id']]['method_ids'] as $methodId) $covered[(int) $methodId] = true;
         }
 
         $rows = [];
@@ -1450,7 +1480,8 @@ class ctrl extends core {
 
             $method  = $methods[$payment['method_id']];
             $cash    = (int) $method['is_cash'] === 1;
-            $needs   = $this->needsAccount($method);
+            // Sin ninguna cuenta dada de alta para esa forma, el pago va sin cuenta.
+            $needs   = $this->needsAccount($method) && isset($covered[(int) $payment['method_id']]);
             $account = $needs && isset($accounts[$payment['account_id']]) ? $accounts[$payment['account_id']] : null;
 
             // La cuenta tiene que ser de esa forma de pago (Catálogo › Cuentas bancarias).

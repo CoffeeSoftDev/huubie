@@ -485,11 +485,13 @@ class ctrl extends SaldoPedido{
 
         if ($pagado <= 0) return null;
 
-        // Con dinero cobrado la baja deja de ser un permiso del rol: solo procede
-        // sobre la linea repetida, que es el rastro de la doble captura, o sobre la
-        // agregada despues del ultimo cobro (lo que el cliente aun no paga). Cualquier
-        // otra correccion pasa por cancelar el folio y generar uno nuevo.
-        if (empty($linea['is_repeated']) && !$this->addedAfterLastPayment($pedidos_id, $linea)) {
+        // Con dinero cobrado, el armado normal solo quita la linea repetida (rastro de
+        // la doble captura) o la agregada despues del ultimo cobro (lo que el cliente
+        // aun no paga). Admin y supervisor, con motivo, quitan cualquier partida: lo
+        // unico que los frena es el dinero (abajo), y la baja queda en la bitacora.
+        $autorizada = in_array($_SESSION['ROLID'] ?? 0, [1, 6]) && mb_strlen($motivo) >= 5;
+
+        if (!$autorizada && empty($linea['is_repeated']) && !$this->addedAfterLastPayment($pedidos_id, $linea)) {
             return [
                 'status'  => 409,
                 'message' => 'Esta partida no se puede eliminar. Si hay que corregir el pedido, cancela el folio y genera uno nuevo.'

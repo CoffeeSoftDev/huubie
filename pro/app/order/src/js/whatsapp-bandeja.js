@@ -343,7 +343,7 @@ class WhatsAppInbox extends Templates {
         });
     }
 
-    // whatsapp.js la llama al entrar a «Conversaciones» (y al cargar: es la pestaña inicial).
+    // whatsapp.js la llama al entrar a «Conversaciones».
     showChats() {
         this.paintChatsNote();
         this.lsChats();

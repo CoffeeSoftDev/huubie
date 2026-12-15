@@ -106,7 +106,10 @@ class ctrl extends core {
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
                 'branches'      => $branches,
-                'pick_branch'   => count($branches) > 1   // false = solo la de origen: no está asignado a otra
+                'pick_branch'   => count($branches) > 1,   // false = solo la de origen: no está asignado a otra
+                // ¿A dónde entra el dinero? (como Ventas): los bancos de «Nueva cuenta»; las cuentas van en cada sucursal.
+                'banks'           => $this->bankList(),
+                'can_add_account' => $this->canAddBankAccount()
             ];
         }, 'No se pudieron abrir los pagos.');
     }
@@ -134,7 +137,9 @@ class ctrl extends core {
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
                 'branches'      => $branches,
-                'pick_branch'   => count($branches) > 1
+                'pick_branch'   => count($branches) > 1,
+                'banks'           => $this->bankList(),
+                'can_add_account' => $this->canAddBankAccount()
             ];
         }, 'No se pudieron abrir los pagos.');
     }
@@ -168,12 +173,29 @@ class ctrl extends core {
                     'opened_by' => trim((string) $turn['opened_by']),
                     'old'       => substr((string) $turn['opened_at'], 0, 10) !== date('Y-m-d')
                 ] : null,
-                'block'   => $stop ? ['title' => $stop['title'], 'message' => $stop['message'], 'day' => !empty($stop['day'])] : null,
-                'methods' => $this->qPaymentMethods($id)
+                'block'    => $stop ? ['title' => $stop['title'], 'message' => $stop['message'], 'day' => !empty($stop['day'])] : null,
+                'methods'  => $this->qPaymentMethods($id),
+                // Las cuentas bancarias que ve esa sucursal: a donde entra lo de tarjeta y transferencia.
+                'accounts' => $this->bankAccountsOf($id)
             ];
         }
 
         return $list;
+    }
+
+    // -- Cuentas destino --
+
+    // Nueva cuenta desde el cobro, como en Ventas: de la sucursal que cobra (pay_branch). Solo Dueño y Supervisor.
+    public function addBankAccount() {
+        $fail = $this->need('create', 'cobrar pedidos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        if (!$this->canAddBankAccount()) return $this->fail(403, 'Solo el Dueño o el Supervisor dan de alta cuentas bancarias.');
+
+        $branch = $this->payBranch();
+        if (isset($branch['status'])) return $branch;
+
+        return $this->bankAccountCreate($branch['id']);
     }
 
     /*  Cobrar en otra sucursal (cobro cruzado) solo donde el usuario está
@@ -334,13 +356,13 @@ class ctrl extends core {
 
                     foreach ($rows as $row) {
                         $data[] = [
-                            $id, $branch['id'], $this->userId() ?: null, (int) $turn['id'], $row['method_id'],
+                            $id, $branch['id'], $this->userId() ?: null, (int) $turn['id'], $row['method_id'], $row['account_id'],
                             $row['amount'], $row['tendered'], $row['change'], $concept, $now, 1
                         ];
                     }
 
                     $this->must($this->qCreatePayment([
-                        'values' => ['sale_id', 'branch_id', 'user_id', 'turn_id', 'payment_method_id', 'amount', 'tendered_amount', 'change_amount', 'description', 'paid_at', 'active'],
+                        'values' => ['sale_id', 'branch_id', 'user_id', 'turn_id', 'payment_method_id', 'bank_account_id', 'amount', 'tendered_amount', 'change_amount', 'description', 'paid_at', 'active'],
                         'data'   => $data
                     ]), 'payOrder payment');
 
@@ -404,6 +426,7 @@ class ctrl extends core {
             $methodId = is_array($item) && isset($item['method_id']) ? $this->intOf($item['method_id']) : null;
             $amount   = is_array($item) && isset($item['amount']) ? $this->amountOf($item['amount'], null) : null;
             $tendered = is_array($item) && isset($item['tendered']) ? $this->amountOf($item['tendered'], $amount) : $amount;
+            $account  = is_array($item) && isset($item['account_id']) ? (int) $this->intOf($item['account_id']) : 0;
 
             if ($methodId === null || $methodId <= 0) return $this->fail(422, 'Elige el método de cada pago.');
             if ($amount === null || $amount <= 0)     return $this->fail(422, 'Cada pago necesita un monto mayor a $0.');
@@ -414,7 +437,7 @@ class ctrl extends core {
             if (isset($seen[$methodId])) return $this->fail(422, 'Usa cada método una sola vez por cobro.');
 
             $seen[$methodId] = true;
-            $clean[]         = ['method_id' => $methodId, 'amount' => $amount, 'tendered' => $tendered];
+            $clean[]         = ['method_id' => $methodId, 'amount' => $amount, 'tendered' => $tendered, 'account_id' => $account];
         }
 
         return $clean;
@@ -503,14 +526,20 @@ class ctrl extends core {
             $methods[(int) $method['id']] = $method;
         }
 
+        // Tarjeta y transferencia entran a una cuenta de la sucursal que cobra (core::paymentAccount).
+        $accounts = $this->bankAccountsFor($branchId);
+
         $rows = [];
         $sum  = 0;
 
         foreach ($payments as $payment) {
             if (!isset($methods[$payment['method_id']])) return $this->fail(422, 'Uno de los métodos de pago ya no está disponible.');
 
-            $method = $methods[$payment['method_id']];
-            $cash   = (int) $method['is_cash'] === 1;
+            $method  = $methods[$payment['method_id']];
+            $cash    = (int) $method['is_cash'] === 1;
+            $account = $this->paymentAccount($payment, $method, $accounts);
+
+            if (isset($account['status'])) return $account;
 
             if ($cash && $payment['tendered'] + 0.005 < $payment['amount']) {
                 return $this->fail(422, 'Lo recibido en efectivo (' . money($payment['tendered']) . ') no alcanza para ' . money($payment['amount']) . '.');
@@ -523,9 +552,10 @@ class ctrl extends core {
                 'method_id' => $payment['method_id'],
                 'method'    => $method['name'],
                 'cash'      => $cash,
-                'amount'    => $payment['amount'],
-                'tendered'  => $tendered,
-                'change'    => round($tendered - $payment['amount'], 2)
+                'amount'     => $payment['amount'],
+                'tendered'   => $tendered,
+                'change'     => round($tendered - $payment['amount'], 2),
+                'account_id' => $account ? (int) $account['id'] : null
             ];
         }
 

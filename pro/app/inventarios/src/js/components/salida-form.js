@@ -48,6 +48,7 @@ class SalidaForm {
                 nota:           'Observaciones (opcional)',
                 placeholder:    'Buscar productos por nombre o SKU...',
                 searchHint:     'Sin resultados',
+                sugerencia:     'Tal vez quisiste decir:',
                 fotoLbl:        'Adjuntar evidencia fotografica',
                 fotoBtn:        'Evidencia',
                 quitarFoto:     'Quitar evidencia',
@@ -55,6 +56,7 @@ class SalidaForm {
                 saleDeLbl:      'Sale de',
                 categoriasLbl:  'Categorias',
                 costoRefLbl:    'Costo',
+                precioLbl:      'Precio',
                 perdidaLbl:     'Valor de salidas',
                 emptyTitle:     'Aun no has agregado productos',
                 emptyHint:      'Usa el buscador o presiona ↓ para capturar en un renglon',
@@ -314,6 +316,9 @@ class SalidaForm {
                 <td class="px-2 py-2 align-middle text-center w-20">
                     <span class="text-[11px] font-medium text-gray-600">${this.esc(p.unidad || '-')}</span>
                 </td>
+                <td class="px-2 py-2 align-middle text-right w-24 whitespace-nowrap" title="Precio de venta del Catálogo">
+                    <span class="text-gray-800 font-bold text-xs">${this.fmtMoney(this.precioOf(p))}</span>
+                </td>
                 <td class="px-2 py-2 align-middle w-28">
                     <div class="relative" title="Costo del producto (no editable)">
                         <span class="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none flex items-center">
@@ -353,6 +358,7 @@ class SalidaForm {
                         <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-36">Stock</th>
                         <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">Cantidad</th>
                         <th class="text-center px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-20">Unidad</th>
+                        <th class="text-right px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-24">${this.esc(this.opts.labels.precioLbl)}</th>
                         <th class="text-left px-2 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Costo</th>
                         <th class="text-right px-5 py-2 text-[10px] uppercase tracking-wider text-gray-500 font-bold w-28">Subtotal</th>
                         <th class="w-10 px-2 py-2"></th>
@@ -376,7 +382,7 @@ class SalidaForm {
                         <input id="${o.id}_draftInput" type="text" autocomplete="off" value="${this.esc(this.draft.term)}" placeholder="${this.esc(o.labels.draftPh)}" class="${this.cls.search}">
                     </div>
                 </td>
-                <td colspan="5"></td>
+                <td colspan="6"></td>
                 <td class="px-2 py-2 align-middle text-center w-10">
                     <button class="w-6 h-6 rounded-md inline-flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors" data-draft-remove title="${this.esc(o.labels.quitarRenglon)}">
                         <i data-lucide="x" class="w-3 h-3"></i>
@@ -385,15 +391,19 @@ class SalidaForm {
             </tr>`;
     }
 
-    renderDraftLista(items) {
+    // Sin coincidencia exacta llegan los parecidos, bajo «Tal vez quisiste decir».
+    renderDraftLista(items, parecidos = false) {
         if (!items.length) return `<div class="px-3 py-4 text-center text-[11px] text-gray-500">${this.esc(this.opts.labels.searchHint)}</div>`;
-        return `<div class="max-h-[240px] overflow-y-auto cs-scroll sf-scroll">${items.map((p, i) => this.renderSearchResult(p, i)).join('')}</div>`;
+        const lista = `<div class="max-h-[240px] overflow-y-auto cs-scroll sf-scroll">${items.map((p, i) => this.renderSearchResult(p, i)).join('')}</div>`;
+        if (!parecidos) return lista;
+        return `<div class="px-3 py-2 bg-amber-50/70 border-b border-gray-200 text-[11px] font-semibold text-amber-700 flex items-center gap-1.5"><i data-lucide="lightbulb" class="w-3 h-3"></i>${this.esc(this.opts.labels.sugerencia)}</div>${lista}`;
     }
 
     renderSearchResult(p, i) {
         const o          = this.opts;
         const stockColor = p.stock === 0 ? 'text-red-500' : p.stock < 5 ? 'text-orange-500' : 'text-green-600';
         const costoFmt   = Number(p.costo || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const precioFmt  = Number(p.precio || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         return `
             <div class="sf-cat-item flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-blue-50/60 border-b border-gray-100 last:border-b-0 transition-all group" data-add-id="${this.esc(p.id)}" data-cat-idx="${i}">
                 ${this.prodThumb(p, 'w-9 h-9', 'w-4 h-4')}
@@ -403,6 +413,10 @@ class SalidaForm {
                         <span class="font-mono">${this.esc(p.sku)}</span>${p.categoria ? `<span class="text-gray-300"> &middot; </span>${this.esc(p.categoria)}` : ''}${p.unidad ? `<span class="text-gray-300"> &middot; </span>${this.esc(p.unidad)}` : ''}<span class="text-gray-300"> &middot; </span>Stock: <strong class="${stockColor}">${p.stock || 0}</strong>
                     </p>
                     ${this.equivaleHtml(p)}
+                </div>
+                <div class="text-right flex-shrink-0">
+                    <p class="text-[10px] text-gray-400 leading-none">${this.esc(o.labels.precioLbl)}</p>
+                    <p class="text-xs font-bold text-gray-700 mt-0.5">$${precioFmt}</p>
                 </div>
                 <div class="text-right flex-shrink-0">
                     <p class="text-[10px] text-gray-400 leading-none">${this.esc(o.labels.costoRefLbl)}</p>
@@ -486,14 +500,23 @@ class SalidaForm {
             return;
         }
 
-        const catalogo = this.opts.json || [];
-        const items    = this.matchCatalogo(term);
+        const catalogo  = this.opts.json || [];
+        const exactos   = this.matchCatalogo(term);
+        // Sin resultados se ofrecen los parecidos en vez de "Sin resultados".
+        const parecidos = exactos.length ? [] : this.sugerirCatalogo(term);
+        const items     = exactos.length ? exactos : parecidos;
 
         // Mismo orden en que se pintan los .sf-cat-item: las flechas indexan por posición.
         this.catalogItems = items;
         if (this.activeIdx >= items.length) this.activeIdx = Math.max(0, items.length - 1);
 
-        const head = `
+        const head = parecidos.length ? `
+            <div class="flex items-center justify-between px-3 py-2 bg-amber-50/70 border-b border-gray-200">
+                <span class="text-[11px] font-semibold text-amber-700 flex items-center gap-1.5 truncate">
+                    <i data-lucide="lightbulb" class="w-3 h-3"></i>${this.esc(o.labels.sugerencia)}
+                </span>
+                <span class="text-[10px] text-gray-400 flex-shrink-0 ml-2">${parecidos.length} ${parecidos.length === 1 ? 'parecido' : 'parecidos'}</span>
+            </div>` : `
             <div class="flex items-center justify-between px-3 py-2 bg-blue-50/50 border-b border-gray-200">
                 <span class="text-[11px] font-semibold text-gray-600 flex items-center gap-1.5 truncate">
                     <i data-lucide="search" class="w-3 h-3 text-blue-600"></i>Resultados para "${this.esc(this.searchTerm)}"
@@ -521,14 +544,82 @@ class SalidaForm {
         this.highlightActive();
     }
 
-    // Todo el catálogo: un producto que ya está en el lote puede entrar otra vez. Con el
-    // nombre del base también salen sus presentaciones (en `equivale`).
+    // Todo el catálogo: un producto que ya está en el lote puede entrar otra vez.
+    // Nombre, SKU y sobrenombres, sin acentos ni mayúsculas (la de Entradas).
     matchCatalogo(term) {
-        const t = String(term || '').trim().toLowerCase();
+        const t = this.normTxt(term);
         if (!t) return [];
-        return (this.opts.json || []).filter(p =>
-            (p.nombre || '').toLowerCase().includes(t) || (p.sku || '').toLowerCase().includes(t) || (p.equivale || '').toLowerCase().includes(t)
-        );
+        return (this.opts.json || []).filter(p => this.textoProducto(p).includes(t));
+    }
+
+    // Con el nombre del base también salen sus presentaciones (en `equivale`).
+    textoProducto(p) {
+        return this.normTxt(`${p.nombre || ''} ${p.sku || ''} ${p.descripcion || ''} ${p.equivale || ''}`);
+    }
+
+    // Sin acentos (la ñ queda n), minúsculas y solo letras y números.
+    normTxt(s) {
+        return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    // "Tal vez quisiste decir": sin coincidencia exacta, los productos con una palabra
+    // escrita casi igual a cada palabra buscada, comparada contra el inicio de cada
+    // palabra para que sirva mientras se escribe. Las 5 más parecidas.
+    sugerirCatalogo(term) {
+        const buscadas = this.normTxt(term).split(' ').filter(w => w.length >= 3);
+        if (!buscadas.length) return [];
+
+        return (this.opts.json || [])
+            .map((p) => {
+                const palabras = this.normTxt(`${p.nombre || ''} ${p.descripcion || ''}`).split(' ').filter(Boolean);
+                if (!palabras.length) return null;
+                let total = 0;
+
+                for (const w of buscadas) {
+                    const mejor = Math.min(...palabras.map(palabra => this.distanciaInicio(w, palabra)));
+                    if (mejor > this.tolerancia(w)) return null;
+                    total += mejor;
+                }
+
+                return { p, total };
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.total - b.total)
+            .slice(0, 5)
+            .map(x => x.p);
+    }
+
+    // Letras que se le perdonan a una palabra buscada según su largo.
+    tolerancia(w) {
+        return w.length <= 5 ? 1 : (w.length <= 9 ? 2 : 3);
+    }
+
+    // Distancia contra el inicio de la palabra, para que sirva mientras se escribe.
+    distanciaInicio(w, palabra) {
+        let mejor = Infinity;
+        for (let k = w.length - 1; k <= w.length + 1; k++) {
+            mejor = Math.min(mejor, this.distancia(w, palabra.slice(0, k)));
+        }
+        return mejor;
+    }
+
+    // Cuántas letras hay que cambiar, poner o quitar para pasar de una palabra a otra.
+    distancia(a, b) {
+        let prev = Array.from({ length: b.length + 1 }, (v, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            const cur = [i];
+            for (let j = 1; j <= b.length; j++) {
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            }
+            prev = cur;
+        }
+        return prev[b.length];
+    }
+
+    // Precio de venta: el del catálogo; si el producto ya no está ahí, el que trae el renglón.
+    precioOf(p) {
+        const prod = (this.opts.json || []).find(x => String(x.id) === String(p.id));
+        return Number((prod || p).precio || 0);
     }
 
     renderLote() {
@@ -740,13 +831,15 @@ class SalidaForm {
         if (!this.draft) return;
         this.draft.term = String(value || '');
         if (!this.draft.term.trim()) { this.closeFloat(); return; }
-        const items = this.matchCatalogo(this.draft.term);
+        const exactos   = this.matchCatalogo(this.draft.term);
+        const parecidos = exactos.length ? [] : this.sugerirCatalogo(this.draft.term);
+        const items     = exactos.length ? exactos : parecidos;
         this.openFloat({
             items:    items,
             active:   0,
             $anchor:  $(`#${this.opts.id}_draftInput`),
             minWidth: 380
-        }, this.renderDraftLista(items));
+        }, this.renderDraftLista(items, parecidos.length > 0));
     }
 
     // Escape limpia lo escrito y, con el renglón ya vacío, lo quita. Arriba sin lista

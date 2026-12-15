@@ -878,8 +878,11 @@ class ctrl extends core {
         $again = $this->tokenResult($token);
         if ($again) return $again;
 
-        $answer = $this->attempt(function () use ($id) {
-            return $this->transaction(function () use ($id) {
+        // Lo que cambió, para el aviso «Pedido editado» (notifyOrderEdit): lo mismo que la bitácora, sin la nota del corte.
+        $notice = [];
+
+        $answer = $this->attempt(function () use ($id, &$notice) {
+            return $this->transaction(function () use ($id, &$notice) {
                 $order = $this->qLockOrder($id, $this->branchId());
 
                 if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
@@ -973,6 +976,9 @@ class ctrl extends core {
 
                 $this->log($id, 'edition', 'Pedido editado', implode(' · ', $changes));
 
+                $cut    = $this->cutNote($order);
+                $notice = array_values(array_filter($changes, fn ($change) => $cut === '' || $change !== $cut));
+
                 return $this->ok($pending ? "Pedido P{$id} guardado como pendiente." : "Pedido P{$id} actualizado.", ['id' => $id, 'pending' => $pending]);
             });
         }, 'No se pudo guardar el pedido.');
@@ -980,9 +986,13 @@ class ctrl extends core {
         $this->rememberToken($token, $answer);
 
         // La cotización que pasa a Pendiente sin anticipo = pedido terminado: su aviso, como addOrder.
+        // Un pedido que ya se avisó: «Pedido editado» con lo que cambió (solo si ya salió «Pedido nuevo»). Nunca tumba el guardado.
         if (!empty($answer['pending'])) {
             session_write_close();
             $this->notifyOrder((int) $answer['id']);
+        } elseif ((int) ($answer['status'] ?? 0) === 200 && empty($answer['unchanged']) && $notice) {
+            session_write_close();
+            $this->notifyOrderEdit($id, $notice);
         }
 
         return $answer;

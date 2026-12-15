@@ -10,9 +10,10 @@ require_once __DIR__ . '/core-inventarios.php';
     inventory/operacion/almacen/salidas (visor; captura salida-form.js) aplicada
     al Catálogo de pro: los opc y las respuestas llevan los nombres de inventory.
 
-    Restan al guardarse, del lote que vence primero. No se saca más de lo que
-    hay. Las salidas del sistema (venta del POS, surtido a sucursal) no se
-    capturan ni se cancelan aquí.
+    Restan al guardarse, del lote que vence primero. Se puede sacar más de lo
+    que hay: el almacén queda en negativo, como en inventory. La foto de
+    evidencia es opcional en todos los motivos. Las salidas del sistema (venta
+    del POS, surtido a sucursal) no se capturan ni se cancelan aquí.
 
     Casillas: show, create, cancel (pide contraseña), print, ver-costos. */
 class ctrl extends core {
@@ -35,7 +36,6 @@ class ctrl extends core {
                     'valor'             => $r['name'],
                     'code'              => $r['code'],
                     'is_loss'           => (int) $r['is_loss'],
-                    'requires_evidence' => (int) $r['requires_evidence'],
                     'description'       => $r['description'],
                     'capture'           => in_array($r['id'], $capture, true)
                 ];
@@ -337,7 +337,6 @@ class ctrl extends core {
         $photo = (string) ($p['evidence_b64'] ?? '');
 
         if ($photo !== '' && !$this->decodePhoto($photo)) return $this->fail(400, 'La foto no se pudo leer. Usa JPG, PNG o WEBP de hasta 5 MB.');
-        if ((int) $reason['requires_evidence'] === 1 && $photo === '') return $this->fail(400, '«' . $reason['name'] . '» pide una foto de evidencia.');
 
         $lines = $this->linesInput($p['productos'] ?? []);
         if (isset($lines['status'])) return $lines;
@@ -365,14 +364,8 @@ class ctrl extends core {
 
                 $outflowId = $this->newId('saveSalida');
 
+                // Sin existencia suficiente sale igual: el almacén queda en negativo.
                 foreach ($lines as $l) {
-                    $have = $this->qStockRow($whId, $l['product_id'], true);
-                    $have = $have ? round((float) $have['quantity'], 4) : 0.0;
-
-                    if ($have + 0.00001 < $l['quantity']) {
-                        throw new InvStop('Solo hay ' . $this->num(max(0, $have)) . ' ' . $l['unit'] . ' de «' . $l['name'] . '» en ' . $warehouse['name'] . '.');
-                    }
-
                     $lot = $this->takeLots($whId, $l['product_id'], $l['quantity']);
 
                     [$prev, $post] = $this->stockMove($whId, $l['product_id'], -$l['quantity']);
@@ -474,11 +467,7 @@ class ctrl extends core {
             ?: $this->adjustmentBlocks((int) $warehouse['id'], $date);
         if ($bad) return $this->fail(400, $bad);
 
-        // La foto nueva (si la hay) la sube la pantalla después; sin foto, la merma conserva la suya.
-        if ((int) $reason['requires_evidence'] === 1 && !$current['evidence_url'] && empty($p['has_photo'])) {
-            return $this->fail(400, '«' . $reason['name'] . '» pide una foto de evidencia.');
-        }
-
+        // La foto nueva (si la hay) la sube la pantalla después.
         $lines = $this->linesInput($p['productos'] ?? []);
         if (isset($lines['status'])) return $lines;
 
@@ -509,14 +498,8 @@ class ctrl extends core {
                 $total = 0.0;
                 $units = 0.0;
 
+                // Sin existencia suficiente sale igual: el almacén queda en negativo.
                 foreach ($lines as $l) {
-                    $have = $this->qStockRow($newWh, $l['product_id'], true);
-                    $have = $have ? round((float) $have['quantity'], 4) : 0.0;
-
-                    if ($have + 0.00001 < $l['quantity']) {
-                        throw new InvStop('Solo hay ' . $this->num(max(0, $have)) . ' ' . $l['unit'] . ' de «' . $l['name'] . '» en ' . $warehouse['name'] . '.');
-                    }
-
                     $lot = $this->takeLots($newWh, $l['product_id'], $l['quantity']);
 
                     [$prev, $post] = $this->stockMove($newWh, $l['product_id'], -$l['quantity']);
@@ -604,7 +587,6 @@ class ctrl extends core {
 
         $b64 = $this->post('evidence_b64');
 
-        if ($b64 === '' && (int) $s['is_loss'] === 1) return $this->fail(400, 'Una merma se queda con su foto: cámbiala en lugar de quitarla.');
         if ($b64 !== '' && !$this->decodePhoto($b64)) return $this->fail(400, 'La foto no se pudo leer. Usa JPG, PNG o WEBP de hasta 5 MB.');
 
         return $this->attempt(function () use ($s, $b64) {

@@ -82,7 +82,7 @@ class ctrl extends core {
     const MAX_BODY   = 2000;
     const MAX_NAME   = 80;
     const MAX_SEARCH = 60;
-    const TYPES      = ['order', 'turn', 'day'];
+    const TYPES      = ['order', 'edit', 'turn', 'day'];   // edit = Pedido editado (el 4.º aviso de alpha)
     const MEDIA      = ['image' => 'Foto', 'audio' => 'Audio', 'video' => 'Video', 'document' => 'Documento',
                         'sticker' => 'Sticker', 'location' => 'Ubicación', 'contacts' => 'Contacto', 'reaction' => 'Reacción',
                         'template' => 'Plantilla'];

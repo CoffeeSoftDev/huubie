@@ -1,9 +1,9 @@
-/*  Lealtad › Programa (sección lealtad-programa).
-
-    Arriba, cómo entran los clientes: el registro solo con el QR del mostrador
-    (registro.php). Abajo, los mensajes que salen solos por WhatsApp (tu
-    tarjeta, premio listo, cumpleaños, te extrañamos, nuevo nivel), cada uno
-    con su interruptor, y a la derecha el teléfono con el texto de su plantilla.
+/*  Lealtad › Programa (sección lealtad-programa), en tres apartados, uno a
+    la vez (renderProgram de tarjetas.js): «Registro con QR» (qué tarjeta da
+    el QR de esta sucursal, con qué tono y qué datos pide, con el teléfono en
+    vivo; registro.php), «Mensajes automáticos» (tu tarjeta, premio listo,
+    cumpleaños, te extrañamos, nuevo nivel, cada uno con su interruptor y el
+    teléfono con su plantilla) y «Este mes» (las cifras).
 
     Antes era una pestaña de Tarjetas. Su código sigue en la clase Loyalty de
     tarjetas.js, que esta página carga antes como librería (allá el arranque
@@ -56,7 +56,7 @@ class LoyaltyProgramPage extends Loyalty {
                 class: 'w-full',
                 container: [
                     { type: 'h1', class: 'cp-pagina-titulo', text: 'Programa' },
-                    { type: 'p', class: 'cp-pagina-subtitulo', text: [scope.company, 'cómo entran los clientes y los mensajes que salen solos'].filter(Boolean).join(' · ') }
+                    { type: 'p', class: 'cp-pagina-subtitulo', text: [scope.company, 'un apartado a la vez: el registro con QR, los mensajes automáticos y los resultados del mes'].filter(Boolean).join(' · ') }
                 ]
             }
         });
@@ -82,18 +82,18 @@ class LoyaltyProgramPage extends Loyalty {
         this.lsProgram();
     }
 
-    // Sin tipos activos no hay tarjeta de bienvenida que elegir: los tipos se crean en Tarjetas.
+    // Sin tipos activos no hay tarjeta de bienvenida que elegir: los tipos se crean en Mis tarjetas (?nuevo=1 abre «Nuevo tipo»).
     async needType() {
         const r = await alert({
             icon:     'info',
             title:    'Primero crea un tipo de tarjeta',
-            text:     'La tarjeta de bienvenida es un tipo de tarjeta activo. Se crean en Lealtad › Tarjetas.',
+            text:     'La tarjeta de bienvenida es un tipo de tarjeta activo. Se crean en Lealtad › Mis tarjetas.',
             btn1:     true,
-            btn1Text: 'Ir a Tarjetas',
+            btn1Text: 'Crear tipo',
             btn2:     true,
             btn2Text: 'Ahora no'
         });
 
-        if (r && r.isConfirmed) location.href = 'tarjetas.php';
+        if (r && r.isConfirmed) location.href = 'tarjetas.php?nuevo=1';
     }
 }

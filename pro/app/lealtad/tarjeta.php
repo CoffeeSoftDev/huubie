@@ -3,9 +3,11 @@
 
       tarjeta.php?t=<token de 32 caracteres>   (card.token)
 
-    Muestra la tarjeta igual que en Lealtad › Tarjetas y en Vender (340 × 214,
-    degradado del color de su tipo; ver lealtad/docs/propuesta-diseno.html) con
-    sus sellos o su beneficio y el nivel y su barra si es de nivel; debajo, en su
+    Muestra la tarjeta igual que en Lealtad › Tarjetas y en Vender (340 × 214 o
+    parada, del color y con el diseño de su tipo; ver lealtad/docs/propuesta-diseno.html) con
+    sus sellos o su beneficio y su nivel y su barra (por compras, visitas o lo que gasta, dentro de su
+    tipo) si su tipo tiene niveles; el color y lo que da salen de su nivel,
+    con el regalo de nivel por canjear si tiene uno; debajo, en su
     cuadro, un QR con el NUMERO para que en caja la lean con el lector igual que
     el plastico; despues, lo que da, el monedero si la tarjeta tiene cliente
     dueño y sus ultimas compras. Todo lo pinta PHP; el QR lo dibuja
@@ -19,6 +21,12 @@
     premio recien completado echa confeti y el nivel nuevo gira a dorado. Al
     volver a la pestaña despues de 30 s, la pagina se recarga sola.
 
+    Tarjeta formal (card_type.face; 2026-12-13_registro-discreto.sql): solo la
+    marca y el número, y la página de usted. Para el lector enseña el QR, el
+    código de barras (cs-barcode.js) o los dos (card_type.scan_code).
+    «Guárdala en tu celular»: se instala como app (?as=manifest y ?as=icon,
+    arriba) o se descarga como imagen con su código de barras.
+
     Token con formato malo, que ya se cambio, tarjeta o tipo inactivos: la misma
     pagina 404, sin decir cual fue. Las etiquetas og llevan solo el nombre de la
     tienda: el enlace se comparte por WhatsApp y la vista previa no debe mostrar
@@ -27,6 +35,7 @@
 require_once __DIR__ . '/../order/mdl/mdl-order.php';
 require_once __DIR__ . '/../order/mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../order/mdl/mdl-lealtad-niveles.php';
+require_once __DIR__ . '/../../core/helpers/_GoogleWallet.php';
 
 class PublicCardPage extends mdl {
 
@@ -46,44 +55,54 @@ class PublicCardPage extends mdl {
 
         return [
             'card'   => $card,
+            // Cómo se ve: el diseño de su tipo (sólido, degradado o imagen; horizontal o vertical; su logo y su encabezado). 3 = de lealtad/ a pro/.
+            'look'   => $this->loyaltyLook($card, 3),
             'totals' => $this->qCardTotals($id),
             'wallet' => $card['owner_id'] !== null ? $this->qCardWallet((int) $card['owner_id']) : null,
             'moves'  => $this->qCardMoves($id, self::MOVES),
             // Sellos: have (los de hoy, nunca menos de 0), goal, earned, rewards (canjeados) y saved.
             'stamps' => $goal > 0 ? ['have' => max($this->qCardStamps($id), 0), 'goal' => $goal] + $this->qCardStampTotals($id) : null,
-            'level'  => $goal > 0 ? null : $this->cardLevel($card)
+            'level'  => $goal > 0 ? null : $this->cardLevel($card),
+            // El regalo de nivel por canjear (el más viejo), con sus productos. null = ninguno.
+            'gift'   => $this->qCardGiftPending($id)
         ];
     }
 
-    /*  Su nivel, si su tipo esta en la escalera y Niveles esta encendido: el
-        nombre, su lugar, el gasto de 12 meses y el siguiente (null = el mas
-        alto). La barra va del minimo de su nivel al del siguiente. */
+    /*  Su nivel, si su tipo tiene niveles y Niveles esta encendido: el nombre,
+        su lugar en la escalera de su tipo, sus compras y el siguiente (null =
+        el mas alto) con lo que da. La barra va de las compras de su nivel a
+        las del siguiente. Sin nivel todavia (el primero pide compras): «Aún sin
+        nivel» y lo que le falta para el primero. */
     private function cardLevel($card) {
         $setting = $this->qRow("SELECT levels_enabled FROM {$this->crm}loyalty_setting WHERE company_id = ? LIMIT 1", [(int) $card['company_id']]);
 
         if (!$setting || (int) $setting['levels_enabled'] !== 1) return null;
 
         $branchId = (int) $card['branch_id'];
-        $levels   = $this->qLevels($branchId);
-        $place    = $this->levelPlace($levels, (int) $card['card_type_id']);
+        $levels   = $this->qTypeLevels($branchId, [(int) $card['card_type_id']]);
+        $none     = $card['card_level_id'] === null;
+        $place    = $none ? 0 : $this->levelPlace($levels, (int) $card['card_level_id']);
 
-        if (!$place || count($levels) < 2) return null;
+        if (!$levels || (!$none && !$place)) return null;
 
-        $row   = $this->qLevelCards($branchId, $this->levelSince(), (int) $card['id'])[0] ?? null;
-        $spend = $row ? (float) $row['spend'] : 0.0;
-        $above = $this->levelAbove($levels, (int) $card['card_type_id']);
-        $from  = (float) $levels[$place - 1]['level_min_spend'];
-        $goal  = $above ? (float) $above['level_min_spend'] : $spend;
+        $row    = $this->qLevelCards($branchId, (int) $card['id'])[0] ?? null;
+        $sales  = $row ? (int) $row['sales'] : 0;
+        $metric = $row ? (string) $row['metric'] : 'sales';
+        $above  = $none ? $levels[0] : $this->levelAbove($levels, (int) $card['card_level_id']);
+        $from   = $none ? 0 : (int) $levels[$place - 1]['min_sales'];
+        $goal   = $above ? (int) $above['min_sales'] : $sales;
 
         return [
-            'name'  => (string) $levels[$place - 1]['name'],
+            'name'  => $none ? 'Aún sin nivel' : (string) $levels[$place - 1]['name'],
             'place' => $place,
             'top'   => !$above,
-            'spend' => $spend,
+            'sales' => $sales,
             'next'  => $above ? (string) $above['name'] : '',
-            'left'  => $above ? max(0, $goal - $spend) : 0,
+            'left'  => $above ? max(0, $goal - $sales) : 0,
+            // «2 compras», «1 visita» o «$500»: lo que le falta, en la medida de su tarjeta.
+            'leftText' => $above ? $this->levelGoalText(max(0, $goal - $sales), $metric) : '',
             'perk'  => $above ? $this->levelPerk($above) : '',
-            'pct'   => $above && $goal > $from ? max(0, min(1, ($spend - $from) / ($goal - $from))) : 1
+            'pct'   => $above && $goal > $from ? max(0, min(1, ($sales - $from) / ($goal - $from))) : 1
         ];
     }
 }
@@ -100,6 +119,108 @@ try {
     $d = (new PublicCardPage())->load($token);
 } catch (Throwable $e) {
     $d = null;
+}
+
+/*  La tarjeta como app del celular («Agregar a la pantalla de inicio»): su
+    manifiesto (?t=…&as=manifest) y su icono (?t=…&as=icon&s=180|192|512),
+    del color de la tarjeta con el dibujo de una tarjeta. Sin GD, el icono
+    va en SVG. Abre directo en esta tarjeta (start_url con su token). */
+$as      = (string) ($_GET['as'] ?? '');
+$gwallet = $d ? new GoogleWallet() : null;   // no es $wallet: ese es el monedero de puntos, más abajo
+
+/*  «Agregar a Google Wallet» (?as=wallet): arma el pase de ESTA tarjeta y
+    manda a Google a guardarlo. Sin la cuenta de Google en el .env (o sin
+    tarjeta), sigue y se ve la página de siempre. El código del pase es el
+    de la tarjeta (scan_code: QR, o barras si pide barras o los dos). */
+if ($as === 'wallet' && $d && $gwallet->ready()) {
+    $c0     = $d['card'];
+    $https  = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    $host   = preg_replace('/[^A-Za-z0-9.:-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''));
+    $here   = ($https ? 'https' : 'http') . '://' . $host . rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
+    $logo0  = trim((string) $c0['company_logo']) !== '' ? $c0['company_logo'] : $c0['branch_logo'];
+    $logo0  = trim((string) $logo0);
+    $logo0  = $logo0 === '' ? '' : (preg_match('#^https://#i', $logo0) ? $logo0 : ($https ? 'https://' . $host . '/' . implode('/', array_map('rawurlencode', explode('/', ltrim($logo0, '/')))) : ''));
+    $formal = ($d['look']['face'] ?? 'full') === 'formal';
+
+    $go = $gwallet->saveUrl([
+        'id'      => (int) $c0['id'],
+        'type_id' => (int) $c0['card_type_id'],
+        'number'  => (string) $c0['number'],
+        'store'   => trim((string) $c0['company']) !== '' ? trim($c0['company']) : (trim((string) $c0['title']) !== '' ? trim($c0['title']) : trim((string) $c0['branch'])),
+        'title'   => $formal ? 'Tarjeta de cliente' : (string) $c0['type'],
+        'color'   => (string) $c0['color'],
+        'code'    => $d['look']['code'] ?? 'qr',
+        'url'     => $here . '/tarjeta.php?t=' . rawurlencode($token),
+        'logo'    => $logo0
+    ], preg_replace('/:\d+$/', '', $host));
+
+    if ($go !== '') {
+        header('Cache-Control: private, no-store');
+        header('Location: ' . $go, true, 302);
+        exit;
+    }
+}
+
+if ($d && in_array($as, ['manifest', 'icon'], true)) {
+    $c0     = $d['card'];
+    $store0 = trim((string) $c0['company']) !== '' ? trim($c0['company']) : (trim((string) $c0['title']) !== '' ? trim($c0['title']) : trim((string) $c0['branch']));
+    $color0 = preg_match('/^#[0-9A-F]{6}$/i', (string) $c0['color']) ? strtoupper($c0['color']) : '#BAE6FD';
+    $base   = 'tarjeta.php?t=' . rawurlencode($token);
+    $gd     = function_exists('imagecreatetruecolor') && function_exists('imagepng');
+
+    [$r0, $g0, $b0] = sscanf($color0, '#%02x%02x%02x');
+    $pale = (0.299 * $r0 + 0.587 * $g0 + 0.114 * $b0) > 170;   // letra oscura sobre los colores pálidos
+
+    header('X-Robots-Tag: noindex, nofollow');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=600');
+
+    if ($as === 'manifest') {
+        $icon = fn ($s, $purpose) => $gd
+            ? ['src' => "{$base}&as=icon&s={$s}", 'sizes' => "{$s}x{$s}", 'type' => 'image/png', 'purpose' => $purpose]
+            : ['src' => "{$base}&as=icon&s={$s}", 'sizes' => 'any', 'type' => 'image/svg+xml', 'purpose' => $purpose];
+
+        header('Content-Type: application/manifest+json; charset=utf-8');
+        echo json_encode([
+            'id'               => $base,
+            'name'             => $store0 . ' · Tarjeta',
+            'short_name'       => mb_substr($store0, 0, 12, 'UTF-8'),
+            'start_url'        => $base,
+            'scope'            => $base,
+            'display'          => 'standalone',
+            'background_color' => '#F3F4F6',
+            'theme_color'      => $color0,
+            'icons'            => [$icon(192, 'any'), $icon(512, 'any'), $icon(512, 'maskable')]
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $s = in_array((int) ($_GET['s'] ?? 192), [180, 192, 512], true) ? (int) $_GET['s'] : 192;
+
+    if (!$gd) {
+        header('Content-Type: image/svg+xml; charset=utf-8');
+        echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="' . $color0 . '"/>'
+           . '<g fill="none" stroke="' . ($pale ? '#0F172A' : '#FFFFFF') . '" stroke-width="5" stroke-linejoin="round"><rect x="20" y="31" width="60" height="38" rx="6"/><path d="M20 43h60"/></g></svg>';
+        exit;
+    }
+
+    // El dibujo: una tarjeta (rectángulo con su franja) al centro, dentro de la zona segura de un icono «maskable» (80 %).
+    $im = imagecreatetruecolor($s, $s);
+    imagefill($im, 0, 0, imagecolorallocate($im, $r0, $g0, $b0));
+    $fg = $pale ? imagecolorallocate($im, 15, 23, 42) : imagecolorallocate($im, 255, 255, 255);
+    $w  = (int) round($s * .6);
+    $hh = (int) round($w / 1.586);
+    $x  = (int) round(($s - $w) / 2);
+    $y  = (int) round(($s - $hh) / 2);
+    imagesetthickness($im, max(2, (int) round($s * .045)));
+    imagerectangle($im, $x, $y, $x + $w, $y + $hh, $fg);
+    imageline($im, $x, $y + (int) round($hh * .32), $x + $w, $y + (int) round($hh * .32), $fg);
+    imagefilledrectangle($im, $x + (int) round($w * .12), $y + (int) round($hh * .62), $x + (int) round($w * .45), $y + (int) round($hh * .72), $fg);
+
+    header('Content-Type: image/png');
+    imagepng($im);
+    imagedestroy($im);
+    exit;
 }
 
 if (!$d) http_response_code(404);
@@ -175,14 +296,30 @@ if ($d) {
     $glow  = !$light && $lum > 0.24;
     $ink   = $light ? "color-mix(in srgb, {$color} 22%, #0F172A)" : '#FFFFFF';
 
+    /*  El diseño de su tipo. Con imagen la letra del pase es blanca con sombra
+        ($pl, $pink y $pglow solo valen para el pase: lo demás de la página
+        sigue el color). $bgCss: la dirección de la imagen, sin nada que rompa el CSS. */
+    $look     = $d['look'];
+    $design   = $look['design'];
+    $vertical = $look['orientation'] === 'vertical';
+    // Formal (un lugar discreto): la marca y el número, nada más, y la página de usted. $code: lo que enseña para el lector.
+    $formal   = ($look['face'] ?? 'full') === 'formal';
+    $code     = in_array($look['code'] ?? 'qr', ['barcode', 'both'], true) ? $look['code'] : 'qr';
+    $pl       = $light && $design !== 'image';
+    $pink     = $design === 'image' ? '#FFFFFF' : $ink;
+    $pglow    = $design === 'image' ? true : $glow;
+    $bgCss    = preg_replace('/["\'\\\\<>\s]/', '', (string) $look['bg']);
+    $heroCss  = preg_replace('/["\'\\\\<>\s]/', '', (string) ($look['header'] ?? ''));
+
     // La empresa primero: la tarjeta vale en todas sus sucursales (la tienda en línea es de la sucursal de alta).
     $store    = trim((string) $c['company']) !== '' ? trim($c['company']) : (trim((string) $c['title']) !== '' ? trim($c['title']) : trim((string) $c['branch']));
     $logoRaw  = trim((string) $c['company_logo']) !== '' ? $c['company_logo'] : $c['branch_logo'];
     $logo     = $file($logoRaw);
     $owner    = $c['owner_id'] !== null;
     $holder   = trim((string) $c['holder']);
-    $who      = $first($owner ? $c['customer'] : $holder);
-    $onCard   = $holder !== '' ? $holder : ($owner ? $first($c['customer']) : '');
+    // Sin nombre (registro discreto: «Cliente 4821 7730»), sin saludo por nombre.
+    $who      = $first($owner && !preg_match('/^Cliente \d{4}/u', (string) $c['customer']) ? $c['customer'] : $holder);
+    $onCard   = $holder !== '' ? $holder : $who;
     $number   = (string) $c['number'];
     $discount = round((float) $c['discount_percent'], 2);
     $points   = round((float) $c['points_percent'], 2);
@@ -201,6 +338,13 @@ if ($d) {
     $level    = $d['level'];
     $wallet   = $owner && $points > 0 ? (float) $d['wallet'] : null;
 
+    /*  Regalo de nivel: $giftType = su nivel da un regalo al llegar (cortesía
+        o kit) y nada más; $gift = el que tiene por canjear, de este nivel o de uno anterior. */
+    $giftName = trim((string) $c['gift_name']);
+    $giftType = $giftName !== '' && $goal === 0 && $discount <= 0 && $points <= 0;
+    $gift     = $d['gift'];
+    $giftText = $gift ? implode(' · ', array_map(fn ($i) => (int) $i['qty'] . ' ' . trim((string) $i['name']), $gift['items'])) : '';
+
     // Arriba a la derecha: la cifra de la tarjeta. Al centro: lo grande y la frase.
     if ($goal > 0)         [$valLabel, $valText] = ['Sellos', $onCardSt . '/' . $goal];
     elseif ($discount > 0) [$valLabel, $valText] = ['Descuento', $pct($discount)];
@@ -209,6 +353,8 @@ if ($d) {
 
     if ($goal > 0) {
         $say = $ready > 0 ? '¡Premio listo: ' . $reward . '!' : ($left === 1 ? '¡Solo 1 sello para tu ' . $reward . '!' : 'Te faltan ' . $left . ' sellos para tu ' . $reward);
+    } elseif ($giftType) {
+        $say = $gift ? '¡Tu regalo está listo! Pídelo en caja.' : '';
     } elseif ($wallet !== null) {
         $say = $pct($points) . ' de lo que pagas regresa a tu monedero.';
     } elseif ($discount > 0) {
@@ -221,6 +367,7 @@ if ($d) {
     $fields = [['Titular', $onCard !== '' ? $onCard : 'Al portador']];
 
     if ($goal > 0)            array_push($fields, ['Premio', $reward], ['Vigencia', 'No caducan']);
+    elseif ($giftType)        array_push($fields, ['Regalo', $giftName], ['Compras', (string) $sales]);
     elseif ($points > 0)      array_push($fields, ['Ganado', $money($t['points'])], ['Compras', (string) $sales]);
     else                      array_push($fields, ['Ahorrado', $money($t['discount'])], ['Compras', (string) $sales]);
 
@@ -271,9 +418,11 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="<?= $h($store) ?>">
+    <link rel="manifest" href="tarjeta.php?t=<?= $h(rawurlencode($token)) ?>&amp;as=manifest">
+    <link rel="apple-touch-icon" href="tarjeta.php?t=<?= $h(rawurlencode($token)) ?>&amp;as=icon&amp;s=180">
     <meta property="og:type" content="website">
     <meta property="og:title" content="<?= $h($store) ?>">
-    <meta property="og:description" content="Tu tarjeta de cliente, siempre a la mano.">
+    <meta property="og:description" content="<?= $formal ? 'Tarjeta de cliente.' : 'Tu tarjeta de cliente, siempre a la mano.' ?>">
     <script>
         /* Logo que no carga: un intento contra huubie.com.mx (las fotos viven alla) y luego las iniciales. */
         document.addEventListener('error', function (e) {
@@ -333,6 +482,10 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
         svg { flex: none; }
         .wrap { width: 100%; max-width: 460px; margin: 0 auto; padding: 18px 16px 8px; display: grid; gap: 14px; }
 
+        /* -- Encabezado del tipo (si subió uno): a todo lo ancho, arriba de la tienda -- */
+        .hero { height: 150px; margin: -18px -16px 0; background: center / cover no-repeat var(--chip); }
+        @media (min-width: 461px) { .hero { border-radius: 0 0 var(--radius) var(--radius); } }
+
         /* -- Tienda -- */
         .store { display: flex; align-items: center; gap: 12px; padding: 2px 2px 4px; }
         .logo { width: 40px; height: 40px; flex: none; border-radius: 12px; overflow: hidden; background: var(--chip); display: grid; place-items: center; }
@@ -344,13 +497,15 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
         /*  -- La tarjeta: la misma de Lealtad › Tarjetas y de Vender (.loy-card en
             order/src/css/order.css), con sus medidas: 340 px de ancho y apaisada
             como una de plástico (85.6 × 54 mm = 1.586; si lo de adentro no cabe,
-            crece). Degradado en diagonal del color de su tipo con un brillo
-            encima; letra blanca u oscura segun el color (el mismo corte que
-            inkOf de tarjetas.js). El QR va abajo, en su cuadro blanco. -- */
+            crece), o parada (is-vertical, 214 × 340). Del color de su tipo con
+            el estilo que eligió: sólido, degradado con brillo (is-gradient) o
+            su imagen con un velo (is-image); letra blanca u oscura segun el
+            color (el mismo corte que inkOf de tarjetas.js; con imagen, blanca).
+            El QR va abajo, en su cuadro blanco. -- */
         .pass {
-            --p-ink: <?= $ink ?>;
-            --p-chip: <?= $d && $light ? 'rgba(15, 23, 42, .08)' : 'rgba(255, 255, 255, .22)' ?>;
-            --p-line: <?= $d && $light ? 'rgba(15, 23, 42, .32)' : 'rgba(255, 255, 255, .6)' ?>;
+            --p-ink: <?= $d ? $pink : $ink ?>;
+            --p-chip: <?= $d && $pl ? 'rgba(15, 23, 42, .08)' : 'rgba(255, 255, 255, .22)' ?>;
+            --p-line: <?= $d && $pl ? 'rgba(15, 23, 42, .32)' : 'rgba(255, 255, 255, .6)' ?>;
             position: relative;
             isolation: isolate;
             overflow: hidden;
@@ -363,11 +518,29 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
             border-radius: 14px;
             color: var(--p-ink);
             background: var(--card);
+            box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .1), 0 12px 24px -12px rgba(24, 12, 60, .5), 0 2px 4px rgba(24, 12, 60, .1);
+            <?= $d && !$pl ? ($pglow ? 'text-shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 0 1px rgba(0, 0, 0, .35);' : 'text-shadow: 0 1px 1px rgba(0, 0, 0, .16);') : '' ?>
+        }
+        .pass.is-gradient {
             background: linear-gradient(135deg, color-mix(in srgb, var(--card) <?= $d && $light ? '88%' : '70%' ?>, #000) 0%, var(--card) 58%, color-mix(in srgb, var(--card) <?= $d && $light ? '70%' : '78%' ?>, #FFF) 100%);
             box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 0 0 .5px rgba(0, 0, 0, .1), 0 12px 24px -12px rgba(24, 12, 60, .5), 0 2px 4px rgba(24, 12, 60, .1);
-            <?= $d && !$light ? ($glow ? 'text-shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 0 1px rgba(0, 0, 0, .35);' : 'text-shadow: 0 1px 1px rgba(0, 0, 0, .16);') : '' ?>
         }
-        .pass::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; background: linear-gradient(125deg, rgba(255, 255, 255, .2) 0%, rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, .08) 100%); }
+        .pass.is-gradient::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; background: linear-gradient(125deg, rgba(255, 255, 255, .2) 0%, rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, .08) 100%); }
+<?php if ($d && $design === 'image' && $bgCss !== ''): ?>
+        .pass.is-image { background: linear-gradient(160deg, color-mix(in srgb, var(--card) 58%, transparent) 0%, rgba(0, 0, 0, .3) 52%, rgba(0, 0, 0, .58) 100%), url("<?= $bgCss ?>") center / cover no-repeat, var(--card); }
+<?php endif; ?>
+        .pass-logo.is-img { width: auto; min-width: 30px; max-width: 42%; overflow: hidden; border-radius: 8px; background: none; }
+        .pass-logo.is-img img { width: auto; max-width: 100%; height: 30px; object-fit: contain; }
+        /* Parada: arriba el logo y la cifra, el nombre a todo lo ancho, los sellos de 5 en 5 y los campos en dos columnas (como .loy-card.is-vertical). */
+        .pass.is-vertical { width: 214px; aspect-ratio: 214 / 340; }
+        .pass.is-vertical .pass-head { flex-wrap: wrap; row-gap: 12px; padding-top: 14px; }
+        .pass.is-vertical .pass-name { order: 3; flex: 1 0 100%; }
+        .pass.is-vertical .pass-val { margin-left: auto; }
+        .pass.is-vertical .pass-big { flex-direction: column; align-items: flex-start; gap: 4px; }
+        .pass.is-vertical .pass-tier { flex-wrap: wrap; }
+        .pass.is-vertical .pass-stamps.is-many { grid-template-columns: repeat(5, minmax(0, 26px)); gap: 6px 4px; }
+        .pass.is-vertical .pass-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+        .pass.is-vertical .pass-fields > span:last-child { text-align: left; }
         .pass-head { display: flex; align-items: center; gap: 9px; padding: 12px 14px 0; }
         .pass-logo { width: 30px; height: 30px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--p-chip); }
         .pass-logo svg { width: 17px; height: 17px; }
@@ -388,7 +561,7 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
         .badge svg { width: 12px; height: 12px; }
         .badge em { display: inline-block; font-style: normal; }
         .badge.is-top { background: linear-gradient(135deg, #FFF1A8, #FFDA4A 45%, #F2B01E); color: #4A3200; text-shadow: none; }
-        .bar { height: 6px; overflow: hidden; border-radius: 6px; background: <?= $d && $light ? 'rgba(15, 23, 42, .12)' : 'rgba(255, 255, 255, .26)' ?>; }
+        .bar { height: 6px; overflow: hidden; border-radius: 6px; background: <?= $d && $pl ? 'rgba(15, 23, 42, .12)' : 'rgba(255, 255, 255, .26)' ?>; }
         .bar i { display: block; height: 100%; border-radius: inherit; background: var(--p-ink); transition: width 1.3s cubic-bezier(.3, .8, .3, 1); }
         .pass-fields { display: flex; justify-content: space-between; gap: 10px; padding: 0 14px 14px; }
         .pass-fields > span { min-width: 0; }
@@ -405,6 +578,29 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
         .pass-ready { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; height: 26px; padding: 0 12px; border-radius: 13px; background: #FFDA4A; color: #3D2C00; font-size: 12px; font-weight: 700; text-shadow: none; }
         .pass-ready svg { width: 14px; height: 14px; }
         .qr-hint { margin: 10px 0 0; max-width: 36ch; font-size: 12.5px; color: var(--soft); }
+
+        /* -- Formal: la marca arriba (versalitas) y el número abajo; como .loy-card.is-formal de order.css -- */
+        .pass.is-formal .pass-head { padding: 18px 20px 0; }
+        .pass-mark { min-width: 0; overflow: hidden; font: 700 14px/1.2 Georgia, "Times New Roman", serif; letter-spacing: .22em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+        .pass-member { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding: 0 20px 18px; }
+        .pass-member .lbl { margin: 0; letter-spacing: .2em; }
+        .pass-member b { font: 600 22px/1 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: .14em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .pass.is-vertical .pass-member b { font-size: 18px; letter-spacing: .1em; }
+
+        /* -- Código de barras (Code 128, cs-barcode.js): negro sobre blanco y ancho, para los lectores de solo barras -- */
+        .pass-barbox { width: 100%; max-width: 300px; padding: 12px 14px; border-radius: 16px; background: #FFFFFF; box-shadow: 0 0 0 1px rgba(15, 23, 42, .08), 0 8px 18px -10px rgba(0, 0, 0, .35); }
+        .pass-barbox.is-under { margin-top: 12px; }
+        .bar-code { height: 76px; }
+        .bar-code svg { display: block; width: 100%; height: 100%; }
+
+        /* -- Guardarla en el celular -- */
+        .save-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .save-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 12px; border: 0; border-radius: 14px; background: var(--card); color: var(--card-ink); font: inherit; font-size: 14px; font-weight: 700; line-height: 1.2; text-align: left; cursor: pointer; }
+        .save-btn.is-soft { background: var(--chip); color: var(--ink); }
+        .save-btn svg { flex: none; }
+        .gw-btn { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 50px; margin-bottom: 10px; border-radius: 999px; background: #000000; color: #FFFFFF; font-size: 15px; font-weight: 600; text-decoration: none; }
+        .gw-btn[hidden], .save-btn[hidden] { display: none; }
+        @media (max-width: 360px) { .save-acts { grid-template-columns: 1fr; } }
         .pass-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; font-weight: 500; color: var(--faint); }
         .pass-foot svg { width: 14px; height: 14px; }
 
@@ -502,6 +698,9 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
 <?php exit; endif; ?>
 <body>
     <main class="wrap">
+<?php if ($heroCss !== ''): ?>
+        <div class="hero" style="background-image: url('<?= $h($heroCss) ?>')" aria-hidden="true"></div>
+<?php endif; ?>
         <header class="store">
             <div class="logo<?= $logo === '' ? ' is-empty' : '' ?>">
 <?php if ($logo !== ''): ?>
@@ -512,20 +711,40 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
             </div>
             <div>
                 <b><?= $h($store) ?></b>
-                <small><?= $who !== '' ? 'Hola, ' . $h($who) . '. Esta es tu tarjeta.' : 'Esta es tu tarjeta.' ?></small>
+                <small><?= $formal ? ($who !== '' ? 'Bienvenido, ' . $h($who) . '. Esta es su tarjeta.' : 'Esta es su tarjeta.') : ($who !== '' ? 'Hola, ' . $h($who) . '. Esta es tu tarjeta.' : 'Esta es tu tarjeta.') ?></small>
             </div>
         </header>
 <?php if ($fresh !== ''): ?>
 
-        <p class="fresh" role="status"><b>¡Listo, ya es tuya!</b> <?= $fresh === 'wa' ? 'También te la mandamos por WhatsApp: ahí la tienes siempre.' : 'Guarda esta página: agrégala a tu pantalla de inicio.' ?></p>
+        <p class="fresh" role="status"><?= $formal
+            ? '<b>Listo, ya es suya.</b> ' . ($fresh === 'wa' ? 'También se la enviamos por WhatsApp.' : 'Guárdela en su celular con el botón de abajo.')
+            : '<b>¡Listo, ya es tuya!</b> ' . ($fresh === 'wa' ? 'También te la mandamos por WhatsApp: ahí la tienes siempre.' : 'Guárdala en tu celular con el botón de abajo.') ?></p>
 <?php endif; ?>
+<?php if ($formal): ?>
 
-        <section class="pass<?= $ready > 0 ? ' is-ready' : '' ?>" aria-label="Tarjeta <?= $h($c['type']) ?>"
+        <section class="pass is-formal is-<?= $h($design) ?><?= $vertical ? ' is-vertical' : '' ?>" aria-label="Tarjeta <?= $h($c['type']) ?>"
+                 data-num="<?= $h($number) ?>" data-stamps="0" data-goal="0" data-wallet="" data-level="<?= $level ? $h($level['name']) : '' ?>">
+            <div class="pass-head">
+<?php if ($look['logo'] !== ''): ?>
+                <span class="pass-logo is-img" aria-hidden="true"><img src="<?= $h($look['logo']) ?>" alt=""></span>
+<?php endif; ?>
+                <span class="pass-mark"><?= $h($store) ?></span>
+            </div>
+            <div class="pass-member"><span class="lbl">Miembro</span><b><?= $h(trim(chunk_split($number, 4, ' '))) ?></b></div>
+            <i class="pass-sheen" aria-hidden="true"></i>
+        </section>
+<?php else: ?>
+
+        <section class="pass is-<?= $h($design) ?><?= $vertical ? ' is-vertical' : '' ?><?= $ready > 0 ? ' is-ready' : '' ?>" aria-label="Tarjeta <?= $h($c['type']) ?>"
                  data-num="<?= $h($number) ?>" data-stamps="<?= $goal > 0 ? $have : 0 ?>" data-goal="<?= $goal ?>"
                  data-wallet="<?= $wallet !== null ? number_format($wallet, 2, '.', '') : '' ?>" data-level="<?= $level ? $h($level['name']) : '' ?>">
             <div class="pass-head">
+<?php if ($look['logo'] !== ''): ?>
+                <span class="pass-logo is-img" aria-hidden="true"><img src="<?= $h($look['logo']) ?>" alt=""></span>
+<?php else: ?>
                 <span class="pass-logo" aria-hidden="true"><?= $goal > 0 ? ($icon !== '' ? '<i data-lucide="' . $h($icon) . '"></i>' : $svg('gift', 20)) : ($level ? $svg('crown', 20) : $svg($points > 0 && $discount <= 0 ? 'wallet' : 'tag', 20)) ?></span>
-                <div class="pass-name"><b><?= $h($c['type']) ?></b><small><?= $h($store) ?></small></div>
+<?php endif; ?>
+                <div class="pass-name"><b><?= $h($c['type'] . ($c['level'] !== '' ? ' · ' . $c['level'] : '')) ?></b><small><?= $h($store) ?></small></div>
 <?php if ($valText !== ''): ?>
                 <div class="pass-val"><span class="lbl"><?= $h($valLabel) ?></span><b id="passVal"><?= $h($valText) ?></b></div>
 <?php endif; ?>
@@ -533,6 +752,8 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
             <div class="pass-body">
 <?php if ($goal > 0): ?>
                 <div class="pass-stamps<?= $goal > 10 ? ' is-many' : '' ?>" role="img" aria-label="Llevas <?= $onCardSt ?> de <?= $goal ?> sellos"><?= $stampRow(min($goal, 20), $onCardSt) ?></div>
+<?php elseif ($giftType): ?>
+                <div class="pass-big"><b>Regalo</b><span><?= $h($giftName) ?></span></div>
 <?php elseif ($wallet !== null): ?>
                 <div class="pass-big"><b id="passWallet"><?= $h($money($wallet)) ?></b><span>en tu monedero</span></div>
 <?php elseif ($discount > 0 || $points > 0): ?>
@@ -541,7 +762,7 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
 <?php if ($level): ?>
                 <div class="pass-tier">
                     <span class="badge<?= $level['top'] ? ' is-top' : '' ?>"><?= $svg('trophy', 13) ?><em><?= $h($level['name']) ?></em></span>
-                    <span><?= $level['top'] ? 'Tu nivel más alto' : 'Faltan ' . $h($short($level['left'])) . ' para ' . $h($level['next']) ?></span>
+                    <span><?= $level['top'] ? 'Tu nivel más alto' : 'Faltan ' . $h($level['leftText']) . ' para ' . $h($level['next']) ?></span>
                 </div>
                 <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?= (int) round($level['pct'] * 100) ?>"><i data-fill="<?= round($level['pct'] * 100, 1) ?>" style="width:<?= round($level['pct'] * 100, 1) ?>%"></i></div>
 <?php endif; ?>
@@ -556,19 +777,47 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
             </div>
             <i class="pass-sheen" aria-hidden="true"></i>
         </section>
+<?php endif; ?>
 
         <section class="box qr-box" aria-label="Código para leer en caja">
+<?php if ($code !== 'barcode'): ?>
             <div class="pass-qrbox"><div class="qr-code" id="qr" data-code="<?= $h($number) ?>"></div></div>
+<?php endif; ?>
+<?php if ($code !== 'qr'): ?>
+            <div class="pass-barbox<?= $code === 'both' ? ' is-under' : '' ?>"><div class="bar-code" id="barcode" data-code="<?= $h($number) ?>"></div></div>
+<?php endif; ?>
             <p class="pass-num"><?= $h($number) ?></p>
 <?php if ($ready > 0): ?>
             <span class="pass-ready"><?= $svg('gift', 14) ?>Listo para canjear<?= $ready > 1 ? ' · ' . $ready : '' ?></span>
+<?php elseif ($gift): ?>
+            <span class="pass-ready"><?= $svg('gift', 14) ?>Regalo por canjear</span>
 <?php endif; ?>
-            <p class="qr-hint">Enséñala en caja al pagar. Si el lector no lee el QR, sube el brillo o di el número.</p>
+            <p class="qr-hint"><?= $formal ? 'Preséntela al pagar. Si el lector no la lee, suba el brillo o dicte el número.' : 'Enséñala en caja al pagar. Si el lector no la lee, sube el brillo o di el número.' ?></p>
             <p class="pass-foot"><?= $svg('info', 14) ?><span>Actualizado hace un momento</span></p>
         </section>
 
+        <section class="box save-box" id="saveBox">
+            <h2><i><?= $svg('home') ?></i><?= $formal ? 'Guárdela en su celular' : 'Guárdala en tu celular' ?></h2>
+            <!-- Google Wallet: siempre a la vista. Sin la cuenta de Google conectada (data-off) o en iPhone, el script explica en lugar de ir. -->
+            <a class="gw-btn" id="saveWallet" href="tarjeta.php?t=<?= $h(rawurlencode($token)) ?>&amp;as=wallet" rel="nofollow"<?= $gwallet && $gwallet->ready() ? '' : ' data-off="1"' ?>>
+                <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="15" rx="3" fill="#4285F4"/><rect x="2" y="8" width="20" height="12" rx="3" fill="#34A853"/><rect x="2" y="11" width="20" height="9" rx="3" fill="#FBBC04"/><rect x="2" y="14" width="20" height="6" rx="3" fill="#EA4335"/></svg>
+                <span>Agregar a Google Wallet</span>
+            </a>
+            <div class="save-acts">
+                <button type="button" class="save-btn" id="saveHome"><?= $svg('home', 18) ?><span>Agregar a la pantalla de inicio</span></button>
+                <button type="button" class="save-btn is-soft" id="saveImg"><?= $svg('card', 18) ?><span>Descargar imagen</span></button>
+            </div>
+            <p class="note" id="saveHow" hidden></p>
+        </section>
+
         <section class="box">
-            <h2><i><?= $svg($goal > 0 ? 'gift' : ($points > 0 && $discount <= 0 ? 'wallet' : 'tag')) ?></i>Lo que te da</h2>
+            <h2><i><?= $svg($goal > 0 || $giftType ? 'gift' : ($points > 0 && $discount <= 0 ? 'wallet' : 'tag')) ?></i><?= $formal ? 'Lo que le da' : 'Lo que te da' ?></h2>
+<?php if ($giftType): ?>
+            <p class="lead">Al llegar a este nivel te regalamos: <?= $h($giftName) ?>.</p>
+<?php endif; ?>
+<?php if ($gift): ?>
+            <p class="ready">¡Tienes un regalo! <?= $h($gift['name']) ?><?= $giftText !== '' ? ' (' . $h($giftText) . ')' : '' ?>. Pídelo en caja en tu próxima compra.</p>
+<?php endif; ?>
 <?php if ($goal > 0): ?>
             <p class="lead">1 sello por cada <?= $h($short($c['stamp_amount'])) ?> que pagas. Con <?= $goal ?> sellos: <?= $h($reward) ?>.</p>
             <div class="progress">
@@ -637,12 +886,12 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
         </section>
 <?php endif; ?>
 
-        <p class="tip"><?= $svg('home') ?><span>Para tenerla a la mano, en el menú de tu navegador elige «Agregar a pantalla de inicio».</span></p>
     </main>
 
     <footer class="by">Tarjeta digital con Huubie</footer>
 
     <script src="../../assets/plugins/qrcode/qrcode.js?v=<?= (int) $qrVersion ?>"></script>
+    <script src="../../assets/components/cs-barcode.js?v=<?= (int) (@filemtime(__DIR__ . '/../../assets/components/cs-barcode.js') ?: 1) ?>"></script>
 <?php if ($icon !== ''): ?>
     <!-- El icono del sello es de Lucide: la misma copia local que usa Huubie. -->
     <script src="../../assets/plugins/lucide/lucide.min.js"></script>
@@ -659,6 +908,111 @@ $qrVersion = @filemtime(__DIR__ . '/../../assets/plugins/qrcode/qrcode.js') ?: 1
             box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
             box.setAttribute('role', 'img');
             box.setAttribute('aria-label', 'Código QR de la tarjeta ' + (box.getAttribute('data-code') || ''));
+        })();
+
+        /* El código de barras (Code 128) con el mismo número, para los lectores de solo barras. */
+        (function () {
+            var box = document.getElementById('barcode');
+            if (box && typeof csBarcodeSvg === 'function') box.innerHTML = csBarcodeSvg(box.getAttribute('data-code') || '', { height: 60 });
+        })();
+
+        /*  Guardarla en el celular. «Agregar a la pantalla de inicio»: si el
+            navegador ofrece instalar (Chrome en Android), su ventana; si no, cómo
+            se hace en ese teléfono. Ya abierta como app, el cuadro se esconde.
+            «Descargar imagen»: la tarjeta en PNG con su número y su código de
+            barras, para la galería (se lee en caja desde la foto). */
+        (function () {
+            var box  = document.getElementById('saveBox');
+            var how  = document.getElementById('saveHow');
+            var home = document.getElementById('saveHome');
+            var img  = document.getElementById('saveImg');
+            var pass = document.querySelector('.pass');
+            var ask  = null;
+
+            if (!box || !pass) return;
+
+            var ios     = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            var gwallet = document.getElementById('saveWallet');
+            var usted   = <?= $formal ? 'true' : 'false' ?>;
+
+            /*  Google Wallet siempre se ve. Si todavía no está conectada la cuenta
+                de Google (data-off), o es un iPhone (Wallet no guarda pases ahí),
+                el clic explica qué usar mientras, en lugar de ir a Google. */
+            if (gwallet) {
+                gwallet.addEventListener('click', function (e) {
+                    if (!gwallet.hasAttribute('data-off') && !ios) return;
+
+                    e.preventDefault();
+
+                    how.textContent = ios
+                        ? (usted ? 'Google Wallet es para Android. En iPhone, agréguela a su pantalla de inicio con el botón de abajo.' : 'Google Wallet es para Android. En iPhone, agrégala a tu pantalla de inicio con el botón de abajo.')
+                        : (usted ? 'Muy pronto podrá guardarla en Google Wallet. Mientras, agréguela a su pantalla de inicio o descargue la imagen.' : 'Muy pronto podrás guardarla en Google Wallet. Mientras, agrégala a tu pantalla de inicio o descarga la imagen.');
+                    how.hidden = false;
+                });
+            }
+
+            // Ya abierta como app: «Agregar a la pantalla de inicio» sobra.
+            if ((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone) home.hidden = true;
+
+            window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); ask = e; });
+
+            home.addEventListener('click', function () {
+                if (ask) {
+                    ask.prompt();
+                    ask = null;
+                    return;
+                }
+
+
+                how.textContent = ios
+                    ? (usted ? 'En Safari toque Compartir (el cuadro con la flecha) y elija «Agregar a inicio».' : 'En Safari toca Compartir (el cuadro con la flecha) y elige «Agregar a inicio».')
+                    : (usted ? 'Abra el menú del navegador (⋮) y elija «Agregar a la pantalla principal» o «Instalar app».' : 'Abre el menú del navegador (⋮) y elige «Agregar a la pantalla principal» o «Instalar app».');
+                how.hidden = false;
+            });
+
+            img.addEventListener('click', function () {
+                var number = pass.getAttribute('data-num') || '';
+                var store  = <?= json_encode($store, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+                var color  = getComputedStyle(document.documentElement).getPropertyValue('--card').trim() || '#334155';
+                var ink    = getComputedStyle(document.documentElement).getPropertyValue('--card-ink').trim() || '#FFFFFF';
+                var W = 1012, H = 1040, R = 44;
+                var cv = document.createElement('canvas');
+                cv.width = W; cv.height = H;
+                var x = cv.getContext('2d');
+
+                var round = function (px, py, w, h, r) { x.beginPath(); x.moveTo(px + r, py); x.arcTo(px + w, py, px + w, py + h, r); x.arcTo(px + w, py + h, px, py + h, r); x.arcTo(px, py + h, px, py, r); x.arcTo(px, py, px + w, py, r); x.closePath(); };
+
+                // Fondo blanco; arriba la tarjeta (85.6 × 54) de su color: la marca y el número.
+                x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, W, H);
+                round(0, 0, W, 638, R); x.fillStyle = color; x.fill();
+                x.fillStyle = ink;
+                x.font = '700 46px Georgia, serif';
+                x.fillText(store.toUpperCase().split('').join(String.fromCharCode(8202)), 64, 110, W - 128);
+                x.font = '700 24px system-ui, sans-serif';
+                x.fillText('MIEMBRO', 64, 500);
+                x.font = '600 64px ui-monospace, Consolas, monospace';
+                x.fillText(number.replace(/(\d{4})(?=\d)/g, '$1 '), 64, 578, W - 128);
+
+                // Abajo, el código de barras con su margen blanco, y el número escrito.
+                var bars = typeof csCode128Modules === 'function' ? csCode128Modules(number) : '';
+                if (bars) {
+                    var unit = Math.max(2, Math.floor((W - 160) / (bars.length + 20)));
+                    var left = Math.round((W - bars.length * unit) / 2);
+                    x.fillStyle = '#000000';
+                    for (var i = 0; i < bars.length; i++) if (bars[i] === '1') x.fillRect(left + i * unit, 700, unit, 220);
+                }
+                x.fillStyle = '#0F172A';
+                x.font = '600 34px ui-monospace, Consolas, monospace';
+                x.textAlign = 'center';
+                x.fillText(number, W / 2, 985);
+
+                var a = document.createElement('a');
+                a.download = 'tarjeta-' + number + '.png';
+                a.href = cv.toDataURL('image/png');
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            });
         })();
 
         /*  Movimiento. El telefono recuerda lo que vio la ultima vez (localStorage,

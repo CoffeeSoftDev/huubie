@@ -87,6 +87,29 @@ function ordLock(id, off, why) {
     $(`#${id}`).prop('disabled', !!off).parent().toggleClass('ord-locked', !!off).attr('title', off && why ? why : null);
 }
 
+/*  El aviso negro de Configuración (Rosy, page.css › .pg-toast): abajo al
+    centro, dice lo que pasó y se va solo. No tapa la pantalla ni pide clic.
+    html ya va escapado; ms = cuánto se queda. Su CSS es .ord-toast (order.css). */
+let ordToastTimer = null;
+
+function ordToast(html, ms = 2600) {
+    const box = $('#ordToast').length
+        ? $('#ordToast')
+        : $('<div>', { id: 'ordToast', class: 'ord-toast', role: 'status', 'aria-live': 'polite' }).appendTo('body');
+
+    box.html(`<i data-lucide="circle-check"></i><span>${html}</span>`);
+
+    if (window.lucide) lucide.createIcons({ root: box[0] });
+
+    // Reinicia la entrada aunque ya hubiera uno en pantalla.
+    box.removeClass('is-on');
+    void box[0].offsetWidth;
+    box.addClass('is-on');
+
+    clearTimeout(ordToastTimer);
+    ordToastTimer = setTimeout(() => box.removeClass('is-on'), ms);
+}
+
 // El porqué de un aviso de «no se puede editar», con quién sí puede resaltado (order.css › .ord-who-can). Devuelve HTML.
 function ordWhoCan(text) {
     return esc(text).replace(/Dueño o Supervisor|Dueño|Supervisor/g, (who) => `<b class="ord-who-can">${who}</b>`);
@@ -365,7 +388,6 @@ function ordTicketHtml(t, opts = {}) {
                 ${balance}
                 ${points ?`<div>Puntos al monedero: ${amount(money(t.points))}</div>` : ''}
                 ${stamps}
-                ${Number(t.saved) > 0.005 ? `<div class="tk-bold">Ahorraste: ${money(t.saved)}</div>` : ''}
             </div>
             <div class="tk-foot">
                 <p>${draft ? 'PRE-CUENTA · NO ES COMPROBANTE' : 'ESTE NO ES UN COMPROBANTE FISCAL'}</p>
