@@ -556,9 +556,18 @@ class core extends mdl {
         return in_array($this->qRoleCode($this->userId(), (int) ($_SESSION['branch_id'] ?? 0)), ['owner', 'dueno'], true);
     }
 
-    // root = la cuenta de Developer (administra la plataforma). Es la única que elimina pedidos y reabre días.
+    // root = la cuenta de Developer (administra la plataforma). Es la única que reabre días.
     protected function isRoot() {
         return !empty($_SESSION['is_root']);
+    }
+
+    /*  '' = el rol puede eliminar el pedido. root (Developer) cualquiera; el
+        Dueño solo el cancelado, como las ventas en Vendido. El dinero lo revisa deleteBlock. */
+    protected function deleteRole($o) {
+        if ($this->isRoot())   return '';
+        if (!$this->isOwner()) return 'Solo el Dueño o root (Developer) pueden eliminar pedidos.';
+
+        return (int) $o['sale_status_id'] === self::CANCELLED ? '' : 'Solo se elimina un pedido cancelado: primero cancélalo.';
     }
 
     /*  Palomea «ya se elaboró»: Producción ('update' del calendario) y el Dueño.
@@ -865,11 +874,41 @@ class core extends mdl {
         return ['undo' => $undo, 'undone' => $undone, 'kept' => round((float) $o['paid'] - $undone, 2)];
     }
 
-    // '' = se puede eliminar. Con abonos no: se cancela, para conservar el rastro del dinero.
-    protected function deleteBlock($o) {
-        if (abs((float) $o['paid']) >= 0.005) return 'Un pedido cobrado no se elimina: cancélalo para conservar el rastro del dinero.';
+    /*  '' = se puede eliminar. Sin dinero, sí. Con dinero, solo el cancelado
+        (15/12/2026): sus pagos se anulan y salen del corte, y el saldo a favor
+        que dejó la cancelación se le quita al cliente (deleteRefund): la caja le
+        devuelve el dinero. Por eso todos deben ser de un turno abierto y el
+        cliente debe conservar ese saldo completo. Sin $payments (la fila) no se
+        sabe: lo revisan el detalle y deleteOrder. $wallet = saldo a favor del cliente. */
+    protected function deleteBlock($o, $payments = null, $wallet = null) {
+        if (abs((float) $o['paid']) < 0.005) return '';
+        if ((int) $o['sale_status_id'] !== self::CANCELLED) return 'Un pedido cobrado no se elimina: cancélalo para conservar el rastro del dinero.';
+        if ($payments === null) return '';
+
+        $closed = array_filter($payments, fn ($p) => $p['turn_status'] !== 'open');
+
+        if ($closed) {
+            $sum = round(array_sum(array_map(fn ($p) => (float) $p['amount'], $closed)), 2);
+
+            return 'Tiene ' . money($sum) . ' cobrados en turnos ya cerrados: ese corte no cambia, así que no se elimina.';
+        }
+
+        $refund = $this->deleteRefund($payments);
+        if ($refund <= 0) return '';
+
+        $customerId = (int) $o['customer_id'];
+        $wallet     = $wallet ?? ($customerId > 0 ? $this->qCustomerWallet($customerId) : 0.0);
+
+        if ($wallet + 0.005 < $refund) {
+            return 'Al cancelarlo quedaron ' . money($refund) . ' de saldo a favor y al cliente le quedan ' . money(max($wallet, 0)) . ': ya los usó, así que no se elimina.';
+        }
 
         return '';
+    }
+
+    // Lo que la cancelación dejó a favor y se quita al eliminar: los pagos que no son del Monedero (PUNTOS).
+    protected function deleteRefund(array $payments) {
+        return round(array_sum(array_map(fn ($p) => ($p['method_code'] ?? '') === 'PUNTOS' ? 0 : (float) $p['amount'], $payments)), 2);
     }
 
     /*  Opcion "multiple" del pastel: se suma por cantidad, no por porcion.
@@ -1371,7 +1410,7 @@ class core extends mdl {
         $alive   = (int) $order['sale_status_id'] !== self::CANCELLED;
         $given   = (int) $order['delivery_status'] === 1;
         $state   = $update ? $this->deliveryStateBlock($order) : 'Tu rol no puede cambiar la entrega.';
-        $delete  = $this->isRoot() ? $this->deleteBlock($order) : 'Solo root (Developer) puede eliminar pedidos.';
+        $delete  = $this->deleteRole($order) ?: $this->deleteBlock($order, $payments);
         $lockOld = $update && $this->lockOld($order, $actions);
 
         // Datos de entrega: el pagado lo edita solo Dueño o Supervisor, con contraseña.

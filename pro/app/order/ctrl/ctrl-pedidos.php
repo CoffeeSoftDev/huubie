@@ -314,8 +314,9 @@ class ctrl extends core {
             $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderForm.cancel({$id})"];
         }
 
-        // Eliminar: solo root (Developer), con contraseña y sin abonos.
-        if ($this->isRoot() && $this->deleteBlock($o) === '') {
+        // Eliminar: root cualquiera, el Dueño solo el cancelado (core::deleteRole). Con dinero, solo el
+        // cancelado: aquí no hay pagos, así que el clic (orderForm.remove) dice si de verdad se puede.
+        if ($this->deleteRole($o) === '' && $this->deleteBlock($o) === '') {
             $menu[] = ['icon' => 'icon-trash', 'text' => 'Eliminar', 'onclick' => "orderForm.remove({$id})"];
         }
 
@@ -1106,10 +1107,14 @@ class ctrl extends core {
         }, 'No se pudo cancelar el pedido.');
     }
 
-    /*  Solo root (Developer), con motivo y su contraseña. Es borrado lógico
-        (active = 0): el pedido sale de las listas y la bitácora guarda quién y por qué. */
+    /*  root (Developer) cualquiera; el Dueño solo el cancelado (core::deleteRole).
+        Con motivo y su contraseña. Es borrado lógico (active = 0): el pedido sale
+        de las listas y la bitácora guarda quién y por qué. Un cancelado con dinero
+        (15/12/2026, core::deleteBlock): sus pagos del turno abierto se anulan y
+        salen del corte, y se le quita al cliente el saldo a favor que dejó la
+        cancelación; la caja le devuelve el dinero. */
     public function deleteOrder() {
-        if (!$this->isRoot()) return ['status' => 403, 'message' => 'Solo root (Developer) puede eliminar pedidos.', 'row' => []];
+        if (!$this->isOwner()) return ['status' => 403, 'message' => 'Solo el Dueño o root (Developer) pueden eliminar pedidos.', 'row' => []];
 
         $fail = $this->needBranch();
         if ($fail) return $fail;
@@ -1121,7 +1126,15 @@ class ctrl extends core {
         if (mb_strlen($reason, 'UTF-8') < 5) return $this->fail(422, 'Escribe el motivo de la eliminación (mínimo 5 caracteres).');
         if ($this->tooLong($reason, 255))    return $this->fail(422, 'El motivo admite hasta 255 caracteres.');
 
-        $fail = $this->adoptOrderBranch($id, 'delete') ?: $this->needKey('eliminar');
+        $fail = $this->adoptOrderBranch($id, 'delete');
+        if ($fail) return $fail;
+
+        // Rol y dinero se revisan antes de la contraseña: un intento que no podía pasar no gasta intentos.
+        $peek = $this->qGetOrder($id, $this->branchId());
+        $role = $peek ? ($this->deleteRole($peek) ?: $this->deleteBlock($peek, $this->qPayments($id))) : '';
+        if ($role !== '') return $this->fail(409, $role);
+
+        $fail = $this->needKey('eliminar');
         if ($fail) return $fail;
 
         return $this->attempt(function () use ($id, $reason) {
@@ -1130,8 +1143,40 @@ class ctrl extends core {
 
                 if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
 
-                $block = $this->deleteBlock($order);
+                // Todo se valida antes de escribir: transaction() confirma lo hecho aunque se devuelva un fail.
+                $payments   = $this->qPayments($id);
+                $customerId = (int) $order['customer_id'];
+                $wallet     = $customerId > 0 ? $this->qCustomerWallet($customerId, true) : 0.0;
+
+                $block = $this->deleteRole($order) ?: $this->deleteBlock($order, $payments, $wallet);
                 if ($block !== '') return $this->fail(409, $block);
+
+                foreach ($payments as $payment) {
+                    $this->must($this->qUpdatePayment([
+                        'values' => ['active', 'deleted_at = NOW()', 'deleted_user_id', 'updated_at = NOW()'],
+                        'where'  => ['id'],
+                        'data'   => [0, $this->userId() ?: null, (int) $payment['id']]
+                    ]), 'deleteOrder payment');
+
+                    $this->log($id, 'deletion', 'Pago anulado', ($payment['method'] ?: 'Sin método') . ' ' . money($payment['amount'])
+                        . ' del turno ' . $payment['turn_folio'] . ' · por la eliminación del pedido. Sale del corte del turno.');
+                }
+
+                $refund = $this->deleteRefund($payments);
+                $back   = '';
+
+                if ($refund > 0) {
+                    $this->must($this->qUpdateCustomer([
+                        'values' => ['wallet = IFNULL(wallet, 0) - ?', 'updated_at = NOW()'],
+                        'where'  => ['id'],
+                        'data'   => [$refund, $customerId]
+                    ]), 'deleteOrder wallet');
+
+                    $name = $this->qCustomerName($customerId) ?: 'el cliente';
+                    $back = 'Se quitan ' . money($refund) . ' del saldo a favor de ' . $name . ': la caja se los devuelve.';
+
+                    $this->log($id, 'payment', 'Saldo a favor', $back);
+                }
 
                 $this->log($id, 'deletion', 'Pedido eliminado', 'Motivo: ' . $reason);
 
@@ -1144,7 +1189,7 @@ class ctrl extends core {
                 // Un pedido entregado sin cobro (total 0) ya había salido del almacén: regresa.
                 $this->invSaleBack($id, "Pedido P{$id} eliminado: {$reason}");
 
-                return $this->ok("Pedido P{$id} eliminado.", ['id' => $id]);
+                return $this->ok("Pedido P{$id} eliminado." . ($back !== '' ? ' ' . $back : ''), ['id' => $id, 'refund' => $refund]);
             });
         }, 'No se pudo eliminar el pedido.');
     }

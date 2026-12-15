@@ -1369,6 +1369,13 @@ class mdl extends CRUD {
         return $row ? (string) $row['name'] : '';
     }
 
+    // El saldo a favor del cliente. $lock = FOR UPDATE (dentro de la transacción que lo va a mover).
+    public function qCustomerWallet($customerId, $lock = false) {
+        $row = $this->qRow("SELECT IFNULL(wallet, 0) AS wallet FROM {$this->pos}customer WHERE id = ? LIMIT 1" . ($lock ? ' FOR UPDATE' : ''), [$customerId]);
+
+        return $row ? round((float) $row['wallet'], 2) : 0.0;
+    }
+
     // La contraseña cifrada de quien opera. '' = no tiene.
     public function qUserPassword($userId) {
         $row = $this->qRow("SELECT password FROM {$this->bd}users WHERE id = ? LIMIT 1", [$userId]);

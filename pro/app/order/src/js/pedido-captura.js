@@ -698,8 +698,8 @@ class OrderForm extends Templates {
             class:  'grid grid-cols-12 gap-x-[10px] gap-y-[12px]',
             json: [
                 ...(branches ? [{ opc: 'select', id: 'of_branch', lbl: 'Sucursal', class: 'col-12', data: branches.list, value: branches.current }] : []),
-                { opc: 'select', id: 'of_customer_id', lbl: 'Cliente', class: 'col-8', select2: true, selected: '— Elige o busca un cliente —', data: this.opts.customers || [], value: o ? o.customer_id : '' },
-                { opc: 'button', id: 'btnOfCustomer', class: 'col-4', text: 'Nuevo', icon: 'icon-user-add', color_btn: 'outline', onClick: () => this.customer() },
+                { opc: 'select', id: 'of_customer_id', lbl: 'Cliente', class: 'col-9', select2: true, selected: '— Elige o busca un cliente —', data: this.opts.customers || [], value: o ? o.customer_id : '' },
+                { opc: 'button', id: 'btnOfCustomer', class: 'col-3', text: 'Nuevo', icon: 'icon-user-add', color_btn: 'outline', onClick: () => this.customer() },
                 { opc: 'input', id: 'of_delivery_date', lbl: 'Fecha de entrega', type: 'date', class: 'col-6', value: o ? String(o.delivery_date || '').slice(0, 10) : this.opts.today },
                 { opc: 'input', id: 'of_delivery_time', lbl: 'Hora', type: 'time', class: 'col-6', value: o ? String(o.delivery_time || '').slice(0, 5) : '' },
                 { opc: 'select', id: 'of_delivery_method', lbl: 'Entrega', class: 'col-12', data: [{ id: '0', valor: 'Recoge en sucursal' }, { id: '1', valor: 'Envío a domicilio' }], value: o ? String(Number(o.delivery_method) === 1 ? 1 : 0) : '0' },
@@ -1732,7 +1732,7 @@ class OrderForm extends Templates {
         orderTurn.touch();
     }
 
-    // Eliminar: solo root (Developer), con motivo y su contraseña.
+    // Eliminar: root cualquiera, el Dueño solo el cancelado; con motivo y su contraseña.
     async remove(id) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -1746,6 +1746,12 @@ class OrderForm extends Templates {
             return;
         }
 
+        // Cancelado con dinero: sus pagos se anulan y salen del corte; lo que no es Monedero se devuelve.
+        const back = (data.payments || []).reduce((sum, p) => sum + (p.method_code === 'PUNTOS' ? 0 : Number(p.amount) || 0), 0);
+        const info = back > 0.005
+            ? `Es permanente. Sus pagos se anulan y salen del corte del turno, y se quitan ${money(back)} del saldo a favor de ${o.customer || 'el cliente'}: devuélvele ese dinero.`
+            : 'Es permanente: el pedido sale de la lista y no se puede recuperar.';
+
         this.csModal({
             id:         'modalOrderRemove',
             title:      `Eliminar pedido #P${o.folio || o.id}`,
@@ -1754,7 +1760,7 @@ class OrderForm extends Templates {
             width:      'max-w-lg',
             saveText:   'Eliminar pedido',
             cancelText: 'Volver',
-            info:       'Es permanente: el pedido sale de la lista y no se puede recuperar.',
+            info:       info,
             json: [
                 { id: 'od_reason', lbl: 'Motivo de la eliminación', tipo: 'textarea', required: true, maxlength: 255, rows: 3, ph: 'Ej. Pedido capturado por error', class: 'w-full' },
                 { id: 'od_key', lbl: 'Tu contraseña', tipo: 'text', required: true, class: 'w-full', help: 'La misma con la que entras a Huubie.' }
@@ -1804,7 +1810,9 @@ class OrderForm extends Templates {
 
         close();
 
-        alert({ icon: 'success', title: data.message, timer: 1600 });
+        // Con devolución el aviso se queda: dice cuánto entregar al cliente.
+        if (Number(data.refund) > 0) alert({ icon: 'success', title: `Pedido #P${o.folio || o.id} eliminado`, text: data.message, btn1: true, btn1Text: 'Entendido' });
+        else                         alert({ icon: 'success', title: data.message, timer: 1600 });
 
         orders.lsOrders();
         orderTurn.touch();

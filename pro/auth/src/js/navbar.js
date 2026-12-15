@@ -807,8 +807,12 @@ class Navbar {
 
         if (typeof Swal === 'undefined') return go();
 
+        // Con ancho propio: así la medida estándar de los avisos de Pedidos
+        // (order.css, mínimo 368 px de alto) no lo estira; mide lo que lleva.
         Swal.fire({
             ...this.swalTheme(),
+            width:              360,
+            customClass:        { popup: 'nav-swal' },
             title:              '¿Cerrar sesión?',
             text:               'Se cerrará tu sesión actual y volverás al inicio.',
             icon:               'question',
@@ -1111,7 +1115,15 @@ class Navbar {
                 .nav-branch { position:static; }
                 .nav-user { position:static; }
                 .branch-dd, .nav-panel, .nav-dropdown { position:fixed; left:10px; right:10px; top:70px; width:auto; }
-            }`;
+            }
+
+            /* ── Aviso «¿Cerrar sesión?» ──
+               Letra del alertBox del framework: titulo 14, texto 12, botones 12.
+               compact.css pone 1.1rem / .85rem / .8rem con !important. */
+            .swal2-popup.nav-swal .swal2-title { font-size:14px !important; font-weight:700; }
+            .swal2-popup.nav-swal .swal2-html-container { font-size:12px !important; }
+            .swal2-popup.nav-swal .swal2-confirm,
+            .swal2-popup.nav-swal .swal2-cancel { font-size:12px !important; font-weight:700; }`;
 
         const tag = document.createElement('style');
 

@@ -671,7 +671,7 @@ body.dark-mode .ord-branch-turn.is-none { color: #A8A29E; background: rgba(255, 
    Los campos sin encabezado (la pestaña ya dice qué es), el cliente con
    «Nuevo», «Continuar con la captura» a todo lo ancho y la nota abajo sobre gris. */
 .ord-who { padding: 12px 16px 16px; }
-.ord-who #btnOfCustomer { height: 38px; padding: 0 12px !important; }   /* el px-4 de Bootstrap no dejaba caber «Nuevo» */
+.ord-who #btnOfCustomer { height: 38px; padding: 0 8px !important; }   /* en 3 de 12 columnas (~81 px) «Nuevo» no cabía con 12 px de relleno */
 .ord-who #btnOfNext { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; }
 .ord-who #btnOfNext svg { width: 16px; height: 16px; }
 .ord-who-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 16px 12px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); background: rgb(var(--gray-50, 250 250 249)); font-size: 12px; line-height: 1.45; color: rgb(var(--gray-500, 120 113 108)); }
