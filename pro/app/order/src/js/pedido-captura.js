@@ -1423,12 +1423,16 @@ class OrderForm extends Templates {
                 dual:        due,
                 cancelLabel: 'Cotización',
                 okLabel:     due ? 'Pendiente' : 'Cotización',
+                okBg:        due ? 'ord-how-pending' : 'ord-how-quote',
                 onOk:        () => finish(due ? 'pending' : 'quote'),
                 onCancel:    () => finish('quote')
             });
 
             // El fondo del alertBox elige un botón; aquí solo cierra.
             const box = $('#' + id);
+
+            // Cada botón con el color de su estado en la tabla (Pago): azul Cotización, ámbar Pendiente.
+            box.find('[data-ab-cancel]').attr('class', 'flex-1 min-w-[110px] whitespace-nowrap py-2.5 rounded-xl text-[12px] font-bold text-white transition-all ord-how-quote');
 
             box.find('[data-ab-backdrop]').off('click').on('click', leave);
             document.addEventListener('keydown', onKey, true);

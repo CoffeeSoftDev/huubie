@@ -1041,13 +1041,15 @@ class core extends mdl {
     // Los tres estados de alpha en sale.delivery_status.
     const DELIVERY_STATES = [0 => 'No entregado', 1 => 'Entregado', 2 => 'Para producir'];
 
-    // '' = se puede cambiar el estado de entrega. Como alpha: en cotización y cancelado no aplica.
+    /*  '' = se puede cambiar el estado de entrega. Como alpha: en cotización y cancelado no aplica.
+        Ya entregado, solo el Dueño o root (isOwner incluye root) lo regresan. */
     protected function deliveryStateBlock($o) {
         $status = (int) $o['sale_status_id'];
 
         if ($status === self::CANCELLED) return 'Un pedido cancelado no se entrega.';
         if ($status === self::QUOTE)     return 'Una cotización no se entrega.';
         if (!in_array($status, [self::PENDING, self::PAID], true)) return 'Este pedido no cambia de entrega en su estado actual.';
+        if ((int) $o['delivery_status'] === 1 && !$this->isOwner()) return 'Ya se entregó: solo el Dueño o root (Developer) cambian su estado.';
 
         return '';
     }

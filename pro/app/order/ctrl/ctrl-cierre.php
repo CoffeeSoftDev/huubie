@@ -577,10 +577,15 @@ class ctrl extends core {
 
         $this->rememberToken($token, $answer);
 
-        // Cierre del dia por WhatsApp, ya guardado (nunca tumba el cierre).
+        // Cierre del dia por WhatsApp, ya guardado (nunca tumba el cierre). Con las cifras del Corte Z, como alpha.
         if ($answer['status'] === 200) {
             session_write_close();
-            $this->notifyDay($day, $note);
+            $this->notifyDay($day, $note, function () use ($day) {
+                $branchId    = $this->branchId();
+                [$from, $to] = $this->dayRange($day);
+
+                return $this->dayReport($branchId, $to, $this->dayTurns($branchId, $from, $to));
+            });
         }
 
         return $answer;

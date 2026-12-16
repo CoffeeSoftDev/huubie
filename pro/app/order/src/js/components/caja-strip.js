@@ -20,7 +20,7 @@
     (pedido.php, un pedido nuevo), no la lista. Lo ve quien ve esa sección,
     tenga o no create.
     Quien llegó a Pedidos por ese botón (pedido.php?from=ventas, y la lista
-    a la que regresa) ve «Ventas» al principio, junto a «Abrir turno», para regresar.
+    a la que regresa) ve «Ir a Ventas» al final, junto a «Cierre del día», para regresar.
 
     Quien no tiene create (Consulta) no ve Abrir, Cerrar, «Cierre del día» ni «Ir a Cortes». */
 
@@ -171,11 +171,6 @@ class CajaStrip extends Templates {
         const can  = this.canCreate();
         const list = [];
 
-        // Pedidos › llegó desde Ventas: «Ventas» va primero, junto a «Abrir turno», para regresar.
-        if (this.fromSale()) {
-            list.push({ id: 'btnCajaSales', icon: 'shopping-bag', text: 'Ventas', kind: 'is-nav', on: true, onClick: () => { location.href = 'ventas.php'; } });
-        }
-
         if (can) {
             list.push({ id: 'btnCajaOpen', key: 'F2', icon: 'clock', text: 'Abrir turno', kind: 'is-open', on: s.open, onClick: () => orderTurn.open() });
             // declare: con el turno abierto, la declaración de caja sale directo (el módulo queda atrás).
@@ -199,6 +194,11 @@ class CajaStrip extends Templates {
             const page = (dataInit.actions || []).includes('create') ? 'pedido.php' : 'lista-pedidos.php';
 
             list.push({ id: 'btnCajaOrders', icon: 'clipboard-list', text: 'Ir a Pedidos', kind: 'is-nav', on: true, onClick: () => { location.href = `${page}?from=ventas`; } });
+        }
+
+        // Pedidos › llegó desde Ventas: «Ir a Ventas» va al final, junto a «Cierre del día», para regresar (como «Ir a Pedidos» en Ventas).
+        if (this.fromSale()) {
+            list.push({ id: 'btnCajaSales', icon: 'shopping-bag', text: 'Ir a Ventas', kind: 'is-nav', on: true, onClick: () => { location.href = 'ventas.php'; } });
         }
 
         this.coffeeForm({

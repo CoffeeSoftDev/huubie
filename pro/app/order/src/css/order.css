@@ -240,11 +240,19 @@ body.dark-mode button.ord-dstate.is-done { border-color: rgb(16 185 129 / .35); 
 body.dark-mode button.ord-dstate.is-make { border-color: rgb(236 72 153 / .35); background: rgb(236 72 153 / .12); color: #F9A8D4; }
 body.dark-mode button.ord-dstate.is-wait { border-color: rgb(239 68 68 / .35); background: rgb(239 68 68 / .12); color: #FCA5A5; }
 
-/* Leyenda del punto verde del folio, entre «Mostrar N» y el buscador. lsOrders
-   la enciende (is-on) solo si alguna fila trae el punto. */
-#searchOrders .ord-dt-legend { display: none; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
-#searchOrders .ord-dt-legend.is-on { display: inline-flex; }
-body.dark-mode #searchOrders .ord-dt-legend { color: var(--dk-muted, #9CA3AF); }
+/* Simbología de la tabla (punto verde del folio, pastel morado del cliente),
+   letra chica en el hueco derecho de la barra de filtros, a la altura de los
+   campos: columnas 9 a 12 de la rejilla; en pantallas menores, renglón propio
+   a la derecha. lsOrders enciende (is-on) cada leyenda solo si alguna fila la
+   trae; sin ninguna encendida no ocupa lugar. */
+#fbOrders > .ord-fb-legends { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: flex-end; }
+#fbOrders > .ord-fb-legends:not(:has(.is-on)) { display: none; }
+@media (min-width: 1280px) { #fbOrders > .ord-fb-legends { grid-column: 9 / -1; } }
+.ord-fb-legends > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 14px; min-height: 34px; }
+.ord-fb-legends .ord-dt-legend { display: none; align-items: center; gap: 6px; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-fb-legends .ord-dt-legend.is-on { display: inline-flex; }
+.ord-fb-legends .ord-dt-cake { gap: 4px; }
+body.dark-mode .ord-fb-legends .ord-dt-legend { color: var(--dk-muted, #9CA3AF); }
 
 /* "Mostrar N registros" y el buscador en una sola fila, uno junto al otro.
    El buscador vive fuera de #tableOrders (se reescribe en cada busqueda) y
@@ -1870,6 +1878,16 @@ body.dark-mode .cs-modal-save kbd.ord-key { border-color: rgb(255 255 255 / .35)
 /* El tercer botón (btn3) del alert de Ventas, donde alert() es SaleNotice (alertBox; ventas.js › show). */
 button.sale-notice-deny { background-color: #2A55A3; }
 button.sale-notice-deny:hover { background-color: #234A8F; }
+
+/* «Sí, entregado» de ¿Marcar como entregado? (pedido-cobro › askDeliver): el verde de Entregado. */
+button.sale-notice-done { background-color: #059669; }
+button.sale-notice-done:hover { background-color: #047857; }
+
+/* «¿Cómo se guarda el pedido?» (pedido-captura › askHow): el color de cada estado en la columna Pago. */
+button.ord-how-quote   { background-color: #2A55A3; }
+button.ord-how-quote:hover   { background-color: #234A8F; }
+button.ord-how-pending { background-color: #B45309; }
+button.ord-how-pending:hover { background-color: #92400E; }
 
 body.dark-mode .ord-close-rows,
 body.dark-mode .ord-close-row + .ord-close-row,

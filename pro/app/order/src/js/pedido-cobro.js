@@ -411,9 +411,11 @@ class OrderPay extends Templates {
         orderTurn.touch();
     }
 
-    // Al liquidar, ¿se pregunta si ya se entregó? Solo sin entregar y con permiso de entregar (update). Ventas no entrega.
+    // Al liquidar, ¿se pregunta si ya se entregó? Solo sin entregar, con permiso de entregar (update) y si se entrega HOY. Ventas no entrega.
     asksDeliver() {
-        return !this.o.delivered && orders.can('update');
+        const today = (typeof dataInit !== 'undefined' && dataInit && dataInit.today) || moment().format('YYYY-MM-DD');
+
+        return !this.o.delivered && orders.can('update') && String(this.o.delivery || '').slice(0, 10) === today;
     }
 
     // -- Textos (Ventas los cambia) --
@@ -2007,7 +2009,8 @@ class OrderPay extends Templates {
             title:    '¿Marcar como entregado?',
             text:     `${this.noun()} ${this.prefix()}${this.o.folio || id} quedó liquidado. ¿Ya se le entregó al cliente?`,
             btn1Text: 'Sí, entregado',
-            btn2Text: 'Todavía no'
+            btn2Text: 'Todavía no',
+            okBg:     'sale-notice-done'
         });
 
         if (answer && answer.isConfirmed) return orderDetail.deliverNow(id, () => this.back());
@@ -2698,6 +2701,9 @@ class SaleNotice extends Templates {
                 onOk:        () => finish(ok),
                 onCancel:    () => finish(false)
             };
+
+            // okBg: el color del botón principal cuando no es el primario (p. ej. el verde de «Entregado»).
+            if (o.okBg) opts.okBg = o.okBg;
 
             // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
             if (html) opts.width = 'w-[380px]';

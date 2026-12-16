@@ -80,13 +80,18 @@ trait WhatsAppNotices {
             'day' => [
                 'name' => 'Cierre del día',
                 'when' => 'Sale al cerrar el día de la sucursal.',
+                // Las de alpha (ctrl-cierre › notifyDailyClosed): el «Resumen del día» del Corte Z. Después, las que pro sabe de más.
                 'vars' => [
-                    'sucursal' => 'Sucursal', 'fecha' => 'Día', 'cajero' => 'Quién cerró', 'vendido' => 'Vendido',
-                    'descuento' => 'Descuentos', 'propina' => 'Propinas', 'abonos' => 'Abonos de otros días',
-                    'cobrado' => 'Cobrado', 'efectivo' => 'Efectivo', 'metodos' => 'Métodos de pago',
-                    'pedidos' => 'Pedidos', 'ventas' => 'Ventas de mostrador', 'pagadas' => 'Pagadas',
-                    'pendientes' => 'Pendientes', 'cotizaciones' => 'Cotizaciones', 'canceladas' => 'Canceladas',
-                    'ticket_promedio' => 'Ticket promedio', 'turnos' => 'Turnos', 'nota' => 'Nota del cierre'
+                    'sucursal' => 'Sucursal', 'fecha' => 'Día', 'cajero' => 'Quién cerró',
+                    'venta_bruta' => 'Venta bruta', 'pendiente' => 'Pendiente por cobrar', 'pedidos_dia' => 'Cobrado de pedidos y ventas del día',
+                    'abonos_ant' => 'Abonos a pedidos anteriores', 'en_caja' => 'En caja (todo lo cobrado)',
+                    'metodos' => 'Métodos de pago (uno por renglón)', 'fondo_inicial' => 'Fondo inicial',
+                    'pagadas' => 'Pagadas', 'pendientes' => 'Pendientes', 'cotizaciones' => 'Cotizaciones', 'canceladas' => 'Canceladas',
+                    'cuentas' => 'Cuentas (pagadas, pendientes y cotizaciones)', 'con_descuento' => 'Cuentas con descuento',
+                    'ticket_promedio' => 'Ticket promedio', 'turnos' => 'Turnos',
+                    'vendido' => 'Vendido', 'descuento' => 'Descuentos', 'propina' => 'Propinas', 'abonos' => 'Abonos de otros días',
+                    'cobrado' => 'Cobrado', 'efectivo' => 'Efectivo', 'pedidos' => 'Pedidos', 'ventas' => 'Ventas de mostrador',
+                    'nota' => 'Nota del cierre'
                 ]
             ]
         ];
@@ -107,7 +112,9 @@ trait WhatsAppNotices {
             // pinta «💵 Efectivo: $X» como sus tres renglones fijos, más las formas que alpha no tenía (Mercado Pago).
             'turn' => "*CIERRE DE TURNO*\n📍 {sucursal} · 📅 {fecha}\n👤 {cajero} · 🕒 {apertura} – {cierre}\n💼 Inicio de caja: \${fondo_inicial}\n\n*TOTALES*\n💰 Venta del turno: \${ventas}\n🛍️ Cobrado de pedidos: \${cobrado_turno}\n↩️ Abonos ant. ({abonos_n}): \${abonos_ant}\n✅ *Total caja: \${total_caja}*\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*PEDIDOS DEL TURNO*\n🧾 Pedidos: {pedidos}\n✔️ Pagados: {pagados}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Cancelados: {cancelados}",
 
-            'day' => "*CIERRE DEL DÍA*\n📍 {sucursal}\n📅 {fecha}\n👤 Cerró: {cajero}\n\n*TOTALES*\n💰 Vendido: \${vendido}\n🏷️ Descuentos: \${descuento}\n🤝 Propinas: \${propina}\n↩️ Abonos de otros días: \${abonos}\n✅ *Cobrado: \${cobrado}*\n💵 Efectivo: \${efectivo}\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*CUENTAS*\n🧾 Pedidos: {pedidos}\n🛒 Ventas: {ventas}\n✔️ Pagadas: {pagadas}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Canceladas: {canceladas}\n🎟️ Ticket promedio: \${ticket_promedio}\n\n🔄 *Turnos:* {turnos}\n🗒️ {nota}"
+            // La de alpha (admin/ctrl-wa-config › defaultTemplates 'cierre'), renglón por renglón. {metodos}
+            // pinta «💵 Efectivo (21): $X» como sus tres renglones fijos, más las formas que alpha no tenía.
+            'day' => "*CIERRE DEL DÍA*\n📍 {sucursal} · 📅 {fecha}\n👤 Cerró: {cajero}\n\n*TOTALES*\n💰 Venta bruta: \${venta_bruta}\n⏳ Pendiente: \${pendiente}\n🛍️ Pedidos del día: \${pedidos_dia}\n↩️ Abonos ant.: \${abonos_ant}\n✅ *En caja: \${en_caja}*\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*CUENTAS*\n✔️ Pagadas: {pagadas}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Canceladas: {canceladas}\n🎟️ Ticket promedio: \${ticket_promedio}\n\n🔄 *Turnos:* {turnos}"
         ];
     }
 
@@ -151,6 +158,8 @@ trait WhatsAppNotices {
         }
 
         return [
+            'venta_bruta' => '15,980.00', 'pendiente' => '2,620.00', 'pedidos_dia' => '13,360.00', 'abonos_ant' => '1,200.00',
+            'en_caja' => '14,560.00', 'fondo_inicial' => '1,000.00', 'cuentas' => '46', 'con_descuento' => '4',
             'sucursal' => $branch, 'fecha' => dmy($today), 'cajero' => 'Ana López', 'vendido' => '15,980.00',
             'descuento' => '320.00', 'propina' => '', 'abonos' => '1,200.00', 'cobrado' => '14,560.00', 'efectivo' => '8,110.00',
             'metodos' => "💵 Efectivo (21): $8,110.00\n💳 Tarjeta (9): $4,650.00\n🏦 Transferencia (4): $1,800.00",
@@ -516,8 +525,11 @@ trait WhatsAppNotices {
         }
     }
 
-    // Cierre del dia $day ('AAAA-MM-DD'), en vivo: el cierre se acaba de guardar con estas mismas cifras.
-    protected function notifyDay($day, $note = null) {
+    /*  Cierre del dia $day ('AAAA-MM-DD'), en vivo: el cierre se acaba de guardar con estas mismas cifras.
+        $report (opcional) devuelve el Corte Z del día (ctrl-cierre › dayReport): de ahí salen las
+        cifras del «Resumen del día», como alpha (ctrl-cierre › dailyNoticeSummary). Va dentro del
+        try: si falla, el aviso sale con las de abajo. */
+    protected function notifyDay($day, $note = null, ?callable $report = null) {
         try {
             $branchId    = $this->branchId();
             [$from, $to] = $this->dayRange($day);
@@ -574,11 +586,55 @@ trait WhatsAppNotices {
                 'nota'            => $this->waOneLine($note)
             ];
 
-            return $this->waSend('day', $vars, 'Día ' . dmy($day));
+            // Las del Corte Z ganan: cuentas por saldo (no por estado) y los métodos con su conteo.
+            $summary = [];
+
+            try {
+                if ($report) $summary = $this->waDaySummary($report());
+            } catch (Throwable $e) {
+                $this->writeToLog('[ WHATSAPP notifyDay Corte Z ] :: ' . $e->getMessage());
+            }
+
+            return $this->waSend('day', array_merge($vars, $summary), 'Día ' . dmy($day));
         } catch (Throwable $e) {
             $this->writeToLog('[ WHATSAPP notifyDay ] :: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /*  El «Resumen del día» del Corte Z (pedido-cierre.js › dayReport) con los nombres
+        de alpha: venta bruta y pendiente de lo vendido (pagado o pendiente), lo
+        cobrado del día y de días anteriores, en caja, las cuentas por saldo al
+        terminar el día y el ticket promedio. Ceros como «-», igual que alpha. */
+    private function waDaySummary($r) {
+        if (!is_array($r)) return [];
+
+        $sales   = $r['sales'] ?? [];
+        $methods = $r['methods'] ?? [];
+        $sold    = array_values(array_filter($sales, fn ($s) => in_array((int) $s['status_id'], [2, 3], true)));
+        $gross   = array_sum(array_column($sold, 'total'));
+        $ofDay   = array_sum(array_column($methods, 'sale_amount'));
+        $ofPrev  = array_sum(array_column($methods, 'prev_amount'));
+        $paidOff = count(array_filter($sold, fn ($s) => (float) $s['left'] <= 0.005));
+        $owing   = count($sold) - $paidOff;
+        $quotes  = count(array_filter($sales, fn ($s) => (int) $s['status_id'] === 1));
+
+        return [
+            'venta_bruta'     => $this->waAmount($gross),
+            'pendiente'       => $this->waAmount(array_sum(array_column($sold, 'left'))),
+            'pedidos_dia'     => $this->waAmount($ofDay),
+            'abonos_ant'      => $this->waAmount($ofPrev),
+            'en_caja'         => $this->waAmount($ofDay + $ofPrev),
+            'metodos'         => $this->waTurnMethodLines($methods, true),
+            'fondo_inicial'   => $this->waAmount($r['opening'] ?? 0),
+            'pagadas'         => $this->waCount($paidOff),
+            'pendientes'      => $this->waCount($owing),
+            'cotizaciones'    => $this->waCount($quotes),
+            'canceladas'      => $this->waCount(count(array_filter($sales, fn ($s) => (int) $s['status_id'] === 4))),
+            'cuentas'         => $this->waCount($paidOff + $owing + $quotes),
+            'con_descuento'   => $this->waCount(count(array_filter($sold, fn ($s) => (float) $s['discount'] > 0.005))),
+            'ticket_promedio' => $sold ? $this->waAmount($gross / count($sold)) : '-'
+        ];
     }
 
     // -- Formato --
@@ -658,18 +714,20 @@ trait WhatsAppNotices {
         return implode("\n", $lines);
     }
 
-    /*  {metodos} del cierre de turno, como los renglones fijos de alpha
+    /*  {metodos} de los cierres, como los renglones fijos de alpha
         («💵 Efectivo: $4,250.00», cero = «$-»): todas las formas dadas de alta en
-        la sucursal, en su orden, y después las cobradas que no están en la lista. */
-    private function waTurnMethodLines(array $methods) {
+        la sucursal, en su orden, y después las cobradas que no están en la lista.
+        $counted (cierre del día): con cuántos cobros, «💵 Efectivo (21): $8,110.00». */
+    private function waTurnMethodLines(array $methods, $counted = false) {
         $paid = [];
 
         foreach ($methods as $method) {
             $key = $method['id'] === null ? 'none' : (int) $method['id'];
 
-            if (!isset($paid[$key])) $paid[$key] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'] ?? '', 'amount' => 0];
+            if (!isset($paid[$key])) $paid[$key] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'] ?? '', 'amount' => 0, 'payments' => 0];
 
-            $paid[$key]['amount'] += (float) $method['amount'];
+            $paid[$key]['amount']   += (float) $method['amount'];
+            $paid[$key]['payments'] += (int) ($method['payments'] ?? 0);
         }
 
         $list = [];
@@ -677,7 +735,7 @@ trait WhatsAppNotices {
         foreach ($this->qPaymentMethods($this->branchId()) as $method) {
             $id = (int) $method['id'];
 
-            $list[] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'], 'amount' => $paid[$id]['amount'] ?? 0];
+            $list[] = ['name' => $method['name'], 'is_cash' => $method['is_cash'], 'code' => $method['code'], 'amount' => $paid[$id]['amount'] ?? 0, 'payments' => $paid[$id]['payments'] ?? 0];
 
             unset($paid[$id]);
         }
@@ -685,7 +743,8 @@ trait WhatsAppNotices {
         $lines = [];
 
         foreach (array_merge($list, array_values($paid)) as $method) {
-            $lines[] = $this->waMethodIcon($method) . ' ' . $this->waOneLine($method['name']) . ': $' . $this->waAmount($method['amount']);
+            $count   = $counted ? ' (' . $this->waCount($method['payments']) . ')' : '';
+            $lines[] = $this->waMethodIcon($method) . ' ' . $this->waOneLine($method['name']) . $count . ': $' . $this->waAmount($method['amount']);
         }
 
         return implode("\n", $lines);
