@@ -9,10 +9,16 @@
       Roles          los roles propios y lo que deja hacer cada uno
       Plan y pagos   el plan, pagar, la forma de pago y el historial
       Mi inicio      que tarjetas ve el dueño al entrar y donde, arrastrandolas
+      Impresoras     las de ESTA PC para tickets y hojas (Huubie Impresión)
 
     Cada pestaña pide lo suyo al abrirse (ctrl-configuracion) y se vuelve a
     pedir despues de cada cambio: la lista en pantalla siempre es la del
-    servidor. Los formularios de alta y edicion van en un modal (cfgModal). */
+    servidor. Los formularios de alta y edicion van en un modal (cfgModal).
+
+    Impresoras no le pide nada al ctrl: habla con el programa de la PC
+    (huubie-impresion.js). La ve el dueño y quien tiene la casilla «Configurar
+    impresoras de la PC» (Supervisor): ese entra y solo ve esta pestaña
+    (init le contesta owner = 0). */
 const CFG_API = 'ctrl/ctrl-configuracion.php';
 
 const CFG_TABS = [
@@ -21,8 +27,14 @@ const CFG_TABS = [
     { id: 'usuarios',   icon: 'users',        label: 'Usuarios' },
     { id: 'roles',      icon: 'shield-check', label: 'Roles y permisos' },
     { id: 'pagos',      icon: 'credit-card',  label: 'Plan y pagos' },
-    { id: 'inicio',     icon: 'layout-dashboard', label: 'Mi inicio' }
+    { id: 'inicio',     icon: 'layout-dashboard', label: 'Mi inicio' },
+    { id: 'impresoras', icon: 'printer',      label: 'Impresoras' }
 ];
+
+// Las pestañas de quien entró: el dueño, todas; quien solo configura impresoras, esa.
+function cfgTabs() {
+    return cfg.base && cfg.base.owner === 0 ? CFG_TABS.filter((t) => t.id === 'impresoras') : CFG_TABS;
+}
 
 const CFG_PAGOS   = { paid: ['Pagado', 'is-ok'], pending: ['Pendiente', 'is-warn'], failed: ['Rechazado', 'is-bad'], refunded: ['Reembolsado', 'is-off'] };
 const CFG_PLAN    = { active: ['Activo', 'is-ok'], trial: ['En prueba', 'is-ok'], past_due: ['Pago vencido', 'is-warn'], cancelled: ['Cancelado', 'is-off'], expired: ['Expirado', 'is-off'] };
@@ -50,15 +62,17 @@ $(async () => {
 
     cfg.base = res.data;
 
+    const sub = cfg.base.owner === 0 ? 'las impresoras de esta PC' : 'todo lo de tu empresa en un solo lugar';
+
     root.innerHTML = `
         <div class="pg-head">
             <div>
                 <h1 class="pg-h1">Configuración</h1>
-                <p class="pg-sub" id="cfgSub">${Page.esc(cfg.base.company.name)} · todo lo de tu empresa en un solo lugar</p>
+                <p class="pg-sub" id="cfgSub">${Page.esc(cfg.base.company.name)} · ${sub}</p>
             </div>
         </div>
         <nav class="pg-tabs" role="tablist" aria-label="Secciones de configuración">
-            ${CFG_TABS.map((t) => `<a class="pg-tab" role="tab" href="#${t.id}" data-tab="${t.id}"><i data-lucide="${t.icon}"></i><span>${t.label}</span></a>`).join('')}
+            ${cfgTabs().map((t) => `<a class="pg-tab" role="tab" href="#${t.id}" data-tab="${t.id}"><i data-lucide="${t.icon}"></i><span>${t.label}</span></a>`).join('')}
         </nav>
         <div id="cfgPanel" role="tabpanel"></div>`;
 
@@ -79,8 +93,10 @@ $(async () => {
 // -- Pestañas --
 
 function cfgTab() {
-    const id = window.location.hash.replace('#', '');
-    return CFG_TABS.some((t) => t.id === id) ? id : 'empresa';
+    const id   = window.location.hash.replace('#', '');
+    const tabs = cfgTabs();
+
+    return tabs.some((t) => t.id === id) ? id : tabs[0].id;
 }
 
 async function cfgRoute() {
@@ -101,7 +117,7 @@ async function cfgRoute() {
         el.setAttribute('aria-selected', on ? 'true' : 'false');
     });
 
-    ({ empresa: cfgEmpresa, sucursales: cfgSucursales, usuarios: cfgUsuarios, roles: cfgRoles, pagos: cfgPagos, inicio: cfgInicio })[tab]();
+    ({ empresa: cfgEmpresa, sucursales: cfgSucursales, usuarios: cfgUsuarios, roles: cfgRoles, pagos: cfgPagos, inicio: cfgInicio, impresoras: cfgImpresoras })[tab]();
 }
 
 function cfgPanel(html) {
@@ -2352,4 +2368,250 @@ function hmScroller(el) {
     }
 
     return document.scrollingElement || document.documentElement;
+}
+
+// ============================================================== Impresoras
+
+/*  Las impresoras de ESTA PC (Huubie Impresión, assets/js/huubie-impresion.js).
+    No pasa por el ctrl: el programa de la caja guarda qué impresora va con cada
+    tipo, y esta PC guarda si imprime directo (localStorage de huubiePrint).
+
+    Cuatro estados: buscando, sin programa (pasos para instalarlo), sin permiso
+    de este sitio (el aviso lo da el PROGRAMA, no la página) y listo (elegir,
+    probar y guardar). Si el cajero imprime con el programa cerrado, ordPrintDoc
+    cae al diálogo de siempre con un aviso. */
+const cfgPrn = { data: null };
+
+// La tarjeta de la pestaña, a todo lo ancho como las demás.
+const CFG_PRN_CARD = 'class="pg-card"';
+
+// Cada tipo en su recuadro; los dos lado a lado (uno abajo del otro si no caben).
+const CFG_PRN_GRID = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:16px';
+const CFG_PRN_BOX  = 'display:flex;flex-direction:column;gap:14px;padding:16px;border:1px solid var(--line);border-radius:var(--radius-ctl,12px)';
+
+async function cfgImpresoras() {
+    cfgPanel(`<div ${CFG_PRN_CARD}><div class="pg-empty"><i data-lucide="loader-circle"></i>Buscando Huubie Impresión en esta PC…</div></div>`);
+
+    const s = await huubiePrint.status();
+
+    if (cfgTab() !== 'impresoras') return;
+    if (!s.ok || s.app !== 'huubie-impresion') return cfgPrnMissing();
+    if (!s.permitido) return cfgPrnAllow(s);
+
+    const data = await huubiePrint.printers();
+
+    if (cfgTab() !== 'impresoras') return;
+    if (!data.ok) return cfgPrnMissing();
+
+    cfgPrn.data = Object.assign({ version: s.version }, data);
+    cfgPrnReady();
+}
+
+function cfgPrnMissing() {
+    const off = huubiePrint.on() ? '<button type="button" class="pg-btn is-ghost" id="prnOff">Dejar de usarlo en esta PC</button>' : '';
+
+    cfgPanel(`
+        <div ${CFG_PRN_CARD}>
+            <div class="pg-card-head">
+                <p class="pg-card-title"><span class="pg-ico is-warn"><i data-lucide="plug-zap"></i></span>Huubie Impresión no está abierto en esta PC</p>
+            </div>
+            <p class="pg-dim pg-small">Es un programa chico para la caja: imprime los tickets y el Corte Z directo, sin la vista previa de Chrome, y manda cada uno a su impresora.</p>
+            <ol class="pg-small" style="display:flex;flex-direction:column;gap:6px;margin:14px 0 0;padding-left:20px;list-style:decimal">
+                <li><a class="pg-link" style="display:inline" href="${Page.esc(huubiePrint.download('../../'))}" download>Descarga el instalador</a> y ábrelo. Si Windows dice «Windows protegió tu PC»: «Más información» › «Ejecutar de todas formas».</li>
+                <li>Queda un ícono de impresora junto al reloj.</li>
+                <li>Da «Buscar otra vez». Si Chrome pregunta por <b>dispositivos de tu red local</b>, elige «Permitir».</li>
+            </ol>
+            <div class="pg-form-foot" style="margin-top:18px">
+                <p class="pg-dim pg-small" style="margin:0 auto 0 0">Mientras tanto se imprime como siempre, con la vista previa.</p>
+                ${off}
+                <button type="button" class="pg-btn is-primary" id="prnRetry"><i data-lucide="refresh-cw"></i>Buscar otra vez</button>
+            </div>
+        </div>`);
+
+    document.getElementById('prnRetry').addEventListener('click', cfgImpresoras);
+
+    const btnOff = document.getElementById('prnOff');
+
+    if (btnOff) btnOff.addEventListener('click', () => {
+        huubiePrint.set(false);
+        cfgToast('Esta PC imprime con la vista previa.', true);
+        cfgPrnMissing();
+    });
+}
+
+function cfgPrnAllow(s) {
+    cfgPanel(`
+        <div ${CFG_PRN_CARD}>
+            <div class="pg-card-head">
+                <p class="pg-card-title"><span class="pg-ico"><i data-lucide="shield-check"></i></span>Falta dejar que este sitio imprima</p>
+                <span class="pg-chip is-ok"><i data-lucide="plug"></i>Huubie Impresión ${Page.esc(s.version || '')}</span>
+            </div>
+            <p class="pg-dim pg-small">El programa ya está abierto en esta PC. Para que <b>${Page.esc(location.host)}</b> mande a imprimir, el programa tiene que permitirlo: al dar el botón sale su aviso, elige «Permitir».</p>
+            ${cfgPrnDownload()}
+            <div class="pg-form-foot" style="margin-top:18px">
+                <p class="pg-msg is-err" id="prnMsg" role="alert" hidden></p>
+                <button type="button" class="pg-btn is-primary" id="prnAllow"><i data-lucide="shield-check"></i>Permitir este sitio</button>
+            </div>
+        </div>`);
+
+    document.getElementById('prnAllow').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+
+        btn.disabled    = true;
+        btn.textContent = 'Contesta el aviso de Huubie Impresión…';
+
+        const r = await huubiePrint.allow();
+
+        if (r.permitido) return cfgImpresoras();
+
+        btn.disabled  = false;
+        btn.innerHTML = '<i data-lucide="shield-check"></i>Permitir este sitio';
+        Page.icons();
+
+        cfgPrnMsg(r.error === 'sin-programa'
+            ? 'Huubie Impresión dejó de contestar.'
+            : 'No se permitió. Si fue por error, se puede volver a pedir en 10 minutos.', false);
+    });
+}
+
+function cfgPrnReady() {
+    const d  = cfgPrn.data;
+    const on = huubiePrint.chosen() !== '0';   // la primera vez, encendido
+
+    cfgPanel(`
+        <div ${CFG_PRN_CARD}>
+            <div class="pg-card-head">
+                <p class="pg-card-title"><span class="pg-ico is-ok"><i data-lucide="printer"></i></span>Impresoras de esta PC</p>
+                <span class="pg-chip is-ok"><i data-lucide="plug"></i>Huubie Impresión ${Page.esc(d.version || '')} · conectado</span>
+            </div>
+            <p class="pg-dim pg-small">Se guardan en esta computadora: cada caja elige las suyas.</p>
+            <div style="${CFG_PRN_GRID}">
+                ${cfgPrnBox('ticket', 'receipt', 'Tickets', 'Ventas, pedidos y cortes de turno')}
+                ${cfgPrnBox('hoja', 'file-text', 'Hojas', 'Corte Z en hojas tamaño carta')}
+            </div>
+            <div class="pg-row" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+                <div class="pg-row-text">
+                    <b class="pg-small">Imprimir directo en esta PC</b>
+                    <p class="pg-dim pg-small" style="margin:2px 0 0">Apagado, se imprime con la vista previa de Chrome. Los PDF quedan en <b style="overflow-wrap:anywhere">${Page.esc(d.config.carpetaPdf || '')}</b>.</p>
+                </div>
+                ${cfgSwitch(on, 'id="prnOn"', 'Imprimir directo en esta PC')}
+            </div>
+            ${cfgPrnDownload()}
+            <div class="pg-form-foot" style="margin-top:16px">
+                <p class="pg-msg" id="prnMsg" role="status" hidden></p>
+                <button type="button" class="pg-btn is-primary" id="prnSave"><i data-lucide="check"></i>Guardar</button>
+            </div>
+        </div>`);
+
+    document.getElementById('prnOn').addEventListener('click', (e) => {
+        const sw = e.currentTarget;
+        const v  = !sw.classList.contains('is-on');
+
+        sw.classList.toggle('is-on', v);
+        sw.setAttribute('aria-checked', v ? 'true' : 'false');
+    });
+
+    document.querySelectorAll('[data-prn-test]').forEach((btn) => btn.addEventListener('click', () => cfgPrnTest(btn)));
+    document.getElementById('prnSave').addEventListener('click', cfgPrnSave);
+}
+
+// Un recuadro: el tipo, la impresora que le toca y «Probar».
+function cfgPrnBox(kind, icon, title, help) {
+    const d     = cfgPrn.data;
+    const value = d.config[kind] || '';
+    const known = value === '' || value === '__pdf__' || d.impresoras.some((p) => p.nombre === value);
+    const opt   = (v, text) => `<option value="${Page.esc(v)}" ${v === value ? 'selected' : ''}>${Page.esc(text)}</option>`;
+
+    const options = [
+        opt('', `Predeterminada de Windows${d.predeterminada ? ` (${d.predeterminada})` : ''}`),
+        ...d.impresoras.map((p) => opt(p.nombre, p.visible)),
+        known ? '' : opt(value, `${value} (ya no está en esta PC)`),
+        opt('__pdf__', 'Guardar PDF (sin imprimir)')
+    ].join('');
+
+    return `
+        <div style="${CFG_PRN_BOX}">
+            <div class="pg-row">
+                <span class="pg-ico"><i data-lucide="${icon}"></i></span>
+                <div class="pg-row-text">
+                    <label class="pg-small" for="prn_${kind}" style="font-weight:700;margin:0">${Page.esc(title)}</label>
+                    <p class="pg-dim pg-small" style="margin:2px 0 0">${Page.esc(help)}</p>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+                <select class="pg-input" id="prn_${kind}" style="flex:1 1 auto;min-width:0">${options}</select>
+                <button type="button" class="pg-btn is-ghost" data-prn-test="${kind}" style="flex-shrink:0"><i data-lucide="printer"></i>Probar</button>
+            </div>
+        </div>`;
+}
+
+/*  El instalador, siempre a la mano: con el programa ya abierto sirve para
+    bajarlo para otra caja. Sin el programa va en el paso 1 (cfgPrnMissing). */
+function cfgPrnDownload() {
+    return `
+        <div class="pg-row" style="flex-wrap:wrap;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+            <div class="pg-row-text" style="min-width:220px">
+                <b class="pg-small">Instalador para otra caja</b>
+                <p class="pg-dim pg-small" style="margin:2px 0 0">Huubie Impresión para Windows. Se instala en cada PC donde se imprime.</p>
+            </div>
+            <a class="pg-btn is-ghost" id="prnDownload" href="${Page.esc(huubiePrint.download('../../'))}" download style="flex-shrink:0"><i data-lucide="download"></i>Descargar instalador</a>
+        </div>`;
+}
+
+function cfgPrnPicked() {
+    return { ticket: document.getElementById('prn_ticket').value, hoja: document.getElementById('prn_hoja').value };
+}
+
+// html ya escapado (huubiePrint.why).
+function cfgPrnMsg(html, ok) {
+    const msg = document.getElementById('prnMsg');
+
+    if (!msg) return;
+
+    msg.className = 'pg-msg ' + (ok ? 'is-ok' : 'is-err');
+    msg.innerHTML = html;
+    msg.hidden    = false;
+}
+
+// «Probar» guarda lo elegido en el programa y manda la hoja de prueba a esa impresora.
+async function cfgPrnTest(btn) {
+    const kind = btn.dataset.prnTest;
+
+    btn.disabled = true;
+
+    const saved = await huubiePrint.save(cfgPrnPicked());
+    const r     = saved.ok ? await huubiePrint.test(kind) : saved;
+
+    btn.disabled = false;
+
+    if (!r.ok) return cfgPrnMsg(huubiePrint.why(r), false);
+
+    document.getElementById('prnMsg').hidden = true;
+
+    cfgToast(r.archivo
+        ? `PDF guardado: ${r.archivo.split(/[\\/]/).pop()}`
+        : `Prueba enviada a ${huubiePrint.label(r.impresora, cfgPrn.data.predeterminada)}`, true);
+}
+
+async function cfgPrnSave() {
+    const btn  = document.getElementById('prnSave');
+    const pick = cfgPrnPicked();
+
+    btn.disabled = true;
+
+    const r = await huubiePrint.save(pick);
+
+    btn.disabled = false;
+
+    if (!r.ok) return cfgPrnMsg(huubiePrint.why(r), false);
+
+    const on   = document.getElementById('prnOn').classList.contains('is-on');
+    const pred = cfgPrn.data.predeterminada;
+
+    huubiePrint.set(on);
+    document.getElementById('prnMsg').hidden = true;
+
+    cfgToast(on
+        ? `Tickets en ${huubiePrint.label(pick.ticket, pred)} · hojas en ${huubiePrint.label(pick.hoja, pred)}`
+        : 'Guardado. Esta PC imprime con la vista previa.', true);
 }

@@ -2420,6 +2420,19 @@ body.dark-mode .ord-desk-day { border-color: var(--dk-line, #374151); }
 #modalOrderDetails .cs-modal-foot > div:last-child { justify-content: flex-end; margin-left: auto; }
 .ord-detail-side { display: flex; align-items: center; gap: 6px; }
 
+/* Información del pedido (OrderDetail.infoRow): un nombre o correo largo se parte dentro de la tarjeta. */
+.ord-info-val { overflow-wrap: anywhere; }
+
+/* Comentar en la Bitácora (OrderDetail.commentBox): el campo y su botón, arriba de los movimientos.
+   Los !important le ganan al tamaño que compact.css fija a los input. */
+.ord-comment { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.ord-comment > input { flex: 1; min-width: 0; height: 32px !important; padding: 0 10px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--gray-800, 41 37 36)); font-size: 12.5px !important; }
+.ord-comment > input:focus { outline: none; border-color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-comment-go { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-comment-go:hover { background: rgb(var(--gray-100, 245 245 244)); }
+button.ord-comment-go:disabled { opacity: .5; cursor: wait; }
+body.dark-mode button.ord-comment-go { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
+
 button.ord-deliver,
 button.ord-produce,
 button.ord-undeliver,

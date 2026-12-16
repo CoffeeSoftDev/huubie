@@ -605,7 +605,7 @@ class OrderPay extends Templates {
             +       '<p class="pa-head-meta">'
             +         (this.draft && !this.draft.edit
                 ? `<span>${this.ico('file-text')}<b>Pedido nuevo</b> · se guarda al cobrar</span>`
-                : `<span>${this.ico('file-text')}Folio <b>#${this.prefix()}${esc(o.folio)}</b></span>`)
+                : `<span>${this.ico('file-text')}Folio <b>${this.prefix()}${esc(o.folio)}</b></span>`)
             +         `<span class="is-client">${this.ico('user')}<em>${esc(o.customer || this.noClient())}</em></span>`
             +         (day ? `<span>${this.ico('calendar')}Entrega ${day}</span>` : '')
             +       '</p>'
@@ -1304,7 +1304,7 @@ class OrderPay extends Templates {
             ? (disc ? `¿Guardar ${what} y aplicar descuento?` : `¿Guardar ${what} y registrar pago?`)
             : (disc ? '¿Aplicar descuento?' : '¿Registrar pago?');
         const yes   = draft ? 'Sí, guardar' : (disc ? 'Sí, aplicar' : 'Sí, registrar');
-        const tag   = fresh ? 'Pedido nuevo' : `#${this.prefix()}${esc(o.folio)}`;
+        const tag   = fresh ? 'Pedido nuevo' : `${this.prefix()}${esc(o.folio)}`;
         const name  = (id) => { const m = this.methodOf(id); return m ? esc(m.name) : 'Pago'; };
         const row   = (dt, dd, rowCls = '', ddCls = '') => `<div${rowCls ? ` class="${rowCls}"` : ''}><dt>${dt}</dt><dd${ddCls ? ` class="${ddCls}"` : ''}>${dd}</dd></div>`;
 
@@ -2113,7 +2113,7 @@ class OrderPay extends Templates {
         const settled  = same && Number(d.order.total) > 0 && ordRound(Number(d.order.total) - Number(d.order.paid)) <= 0.005;
         const key      = settled && this.keyOnSettled();
         const back     = () => orderDetail.show(orderId);
-        const subtitle = `${this.noun()} #${this.prefix()}${(same && d.order.folio) || orderId}${p ? ' · ' + p.method + ' ' + money(p.amount) : ''}`;
+        const subtitle = `${this.noun()} ${this.prefix()}${(same && d.order.folio) || orderId}${p ? ' · ' + p.method + ' ' + money(p.amount) : ''}`;
         const json     = [];
 
         if (key) json.push({ id: 'pd_key', lbl: 'Contraseña', class: 'w-full' });
@@ -2218,7 +2218,7 @@ class OrderPay extends Templates {
         this.csModal({
             id:         'modalOrderPayMethod',
             title:      'Cambiar forma de pago',
-            subtitle:   `${this.noun()} #${this.prefix()}${d.order.folio || orderId} · ${p.method || 'Sin método'} ${money(p.amount)}`,
+            subtitle:   `${this.noun()} ${this.prefix()}${d.order.folio || orderId} ·${p.method || 'Sin método'} ${money(p.amount)}`,
             lucideIcon: 'arrow-left-right',
             width:      'max-w-lg',
             saveText:   'Guardar',

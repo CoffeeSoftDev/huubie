@@ -752,6 +752,11 @@ class SaleDetail extends OrderDetail {
         return { main: [], side: side };
     }
 
+    // «Editar entrega» (encabezado de Información en Pedidos): aquí el pedido es solo para ver.
+    deliveryButton() {
+        return '';
+    }
+
     async show(id) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -860,8 +865,8 @@ class SaleDetail extends OrderDetail {
         if (o.due_date) rows.push(this.infoRow('calendar', 'Fecha de pago', ordDate(o.due_date)));
 
         const note = o.note
-            ? `<div class="ord-well mt-2 p-[10px] rounded-lg bg-[#fff] border-[1px] border-gray-200 text-[12.5px] text-gray-600">
-                   <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">Nota</span>${esc(o.note)}
+            ? `<div class="ord-well mt-2 p-[10px] rounded-lg bg-[#fff] border-[1px] border-gray-200 text-[12px] text-gray-600">
+                   <span class="block text-[10.5px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">Nota</span>${esc(o.note)}
                </div>`
             : '';
 
@@ -969,8 +974,9 @@ class SaleDetail extends OrderDetail {
         const balance   = ordRound(due - paid);
         const payments  = data.payments || [];
 
+        // Letra de 12 px y totales de 14, como en Pedidos (pedido-detalle.js › infoSales).
         const line = (label, value, cls) => `
-            <div class="flex items-center justify-between text-[13px] py-1">
+            <div class="flex items-center justify-between text-[12px] py-1">
                 <span class="text-gray-500">${label}</span><span class="${cls || 'text-gray-800'}">${value}</span>
             </div>`;
 
@@ -981,26 +987,26 @@ class SaleDetail extends OrderDetail {
                 .filter(Boolean).map(esc).join(' · ');
 
             discountHtml = line('Descuento', `−${money(discount)}`, 'font-semibold text-amber-600')
-                         + (why ? `<p class="text-[11.5px] text-amber-600 text-right -mt-0.5 mb-1">${why}</p>` : '');
+                         + (why ? `<p class="text-[11px] text-amber-600 text-right -mt-0.5 mb-1">${why}</p>` : '');
         }
 
         const tipHtml = tip > 0.005
-            ? line('Propina', money(tip)) + line('Cobrado', money(due), 'text-base font-bold text-gray-900')
+            ? line('Propina', money(tip)) + line('Cobrado', money(due), 'text-[14px] font-bold text-gray-900')
             : '';
 
         // A crédito o pendiente: lo que falta es la cuenta del cliente. Apartado: lo que resta para llevárselo.
-        const owes = Number(o.layaway) === 1 ? line('Resta', money(balance), 'text-base font-bold text-violet-700')
-                   : Number(o.on_credit) === 1 ? line('A crédito', money(balance), 'text-base font-bold text-amber-600')
-                   : Number(o.on_pending) === 1 ? line('Pendiente', money(balance), 'text-base font-bold text-amber-600')
-                   : line('Saldo', money(balance), 'text-base font-bold text-red-600');
+        const owes = Number(o.layaway) === 1 ? line('Resta', money(balance), 'text-[14px] font-bold text-violet-700')
+                   : Number(o.on_credit) === 1 ? line('A crédito', money(balance), 'text-[14px] font-bold text-amber-600')
+                   : Number(o.on_pending) === 1 ? line('Pendiente', money(balance), 'text-[14px] font-bold text-amber-600')
+                   : line('Saldo', money(balance), 'text-[14px] font-bold text-red-600');
 
         const balanceHtml = cancelled
             ? line('Saldo', 'No se cobra', 'font-semibold text-gray-400')
             : balance > 0.005
                 ? owes
                 : balance < -0.005
-                    ? line('Saldo a favor', money(Math.abs(balance)), 'text-base font-bold text-sky-700')
-                    : line('Saldo', '-', 'text-base font-bold text-gray-400');
+                    ? line('Saldo a favor', money(Math.abs(balance)), 'text-[14px] font-bold text-sky-700')
+                    : line('Saldo', '-', 'text-[14px] font-bold text-gray-400');
 
         // La papelera solo en pagos de un turno abierto: el corte cerrado no se mueve.
         const rows = payments.map((p) => this.paymentRow(p, o.id, can.delete_payment && p.turn_status !== 'closed')).join('');
@@ -1008,13 +1014,13 @@ class SaleDetail extends OrderDetail {
         const body = `
             ${line('Subtotal', money(o.subtotal))}
             ${discountHtml}
-            ${line('Total', money(total), tip > 0.005 ? 'font-semibold text-gray-800' : 'text-base font-bold text-gray-900')}
+            ${line('Total', money(total), tip > 0.005 ? 'font-semibold text-gray-800' : 'text-[14px] font-bold text-gray-900')}
             ${tipHtml}
 
-            <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mt-[12px] mb-1">Pagos (${payments.length})</p>
+            <p class="text-[10.5px] font-semibold uppercase tracking-wide text-gray-400 mt-[12px] mb-1">Pagos (${payments.length})</p>
             ${payments.length
                 ? `<div class="border-l-2 border-gray-200 pl-[12px] flex flex-col gap-2">${rows}</div>`
-                : '<p class="text-[12.5px] text-gray-400 mb-0">Sin pagos registrados.</p>'}
+                : '<p class="text-[12px] text-gray-400 mb-0">Sin pagos registrados.</p>'}
 
             <div class="border-t-[1px] border-gray-200 mt-[12px] pt-2">
                 ${line('Pagado', money(paid), 'font-semibold text-emerald-700')}

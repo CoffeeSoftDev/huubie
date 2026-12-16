@@ -16,7 +16,7 @@
     Bitácora y «Capturó / Produjo» salen solo con su permiso (data.see, hoy
     Dueño y Supervisor): sin él, el ctrl ni siquiera los manda.
 
-    «Editar entrega» (como alpha) va al pie de Informacion y sale tambien en
+    «Editar entrega» va al pie de Informacion (abajo, a la derecha) y sale tambien en
     el calendario: editDelivery() cambia solo fecha, hora, tipo, direccion y
     nota. En un pagado la misma ventana pide la contraseña. «Editar» un
     pagado (editPaid, alpha › editOrderPaid) usa la misma ventana: lo hace
@@ -89,15 +89,15 @@ function ordLock(id, off, why) {
 
 /*  El aviso negro de Configuración (Rosy, page.css › .pg-toast): abajo al
     centro, dice lo que pasó y se va solo. No tapa la pantalla ni pide clic.
-    html ya va escapado; ms = cuánto se queda. Su CSS es .ord-toast (order.css). */
+    html ya va escapado; ms = cuánto se queda; icon = nombre Lucide. Su CSS es .ord-toast (order.css). */
 let ordToastTimer = null;
 
-function ordToast(html, ms = 2600) {
+function ordToast(html, ms = 2600, icon = 'circle-check') {
     const box = $('#ordToast').length
         ? $('#ordToast')
         : $('<div>', { id: 'ordToast', class: 'ord-toast', role: 'status', 'aria-live': 'polite' }).appendTo('body');
 
-    box.html(`<i data-lucide="circle-check"></i><span>${html}</span>`);
+    box.html(`<i data-lucide="${esc(icon)}"></i><span>${html}</span>`);
 
     if (window.lucide) lucide.createIcons({ root: box[0] });
 
@@ -132,16 +132,58 @@ function ordPrint(title, body) {
     ordPrintDoc(title, css, body);
 }
 
-/*  Escribe la hoja en el iframe oculto y la manda a imprimir. La usan ordPrint
-    (pedido, cortes y cierre) y ordPrintTicket (venta); cada una trae su CSS.
-    Si la hoja lleva imágenes (el logo del ticket) espera a que carguen, 2 s
-    como mucho: con solo el tiempo fijo el logo podía salir en blanco.
-    done (opcional): se llama una vez, al cerrar el diálogo de impresión
-    (afterprint, o al regresar print() si el navegador espera al diálogo). */
-function ordPrintDoc(title, css, body, done) {
+/*  Manda a imprimir una hoja. La usan ordPrint (pedido, cortes y cierre) y
+    ordPrintTicket (venta); cada una trae su CSS.
+    kind: 'ticket' (por omisión) u 'hoja' (Corte Z en carta). Con «Huubie
+    Impresión» encendido en esta PC (assets/js/huubie-impresion.js; se
+    configura en Configuración › Impresoras) sale directo en
+    la impresora de ese tipo, sin vista previa. Si no está encendido, o el
+    programa no contesta o la impresora falla, va al diálogo de siempre
+    (ordPrintFrame) con un aviso del porqué. Si el programa la recibió y tardó
+    en contestar NO se repite: saldría dos veces.
+    done (opcional): se llama una vez, al terminar (impresa, o al cerrar el diálogo). */
+function ordPrintDoc(title, css, body, done, kind = 'ticket') {
     const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${esc(title)}</title>
         <style>${css}</style></head><body>${body}</body></html>`;
 
+    let finished = false;
+
+    const finish = () => {
+        if (finished) return;
+
+        finished = true;
+
+        if (typeof done === 'function') done();
+    };
+
+    if (typeof huubiePrint === 'undefined' || !huubiePrint.on()) return ordPrintFrame(html, finish);
+
+    // pending: hay una impresión en camino. pedido.js no regresa a la lista hasta que salga.
+    ordPrintDoc.pending = true;
+
+    huubiePrint.print(kind, title, html).then((r) => {
+        if (r.ok) {
+            ordPrintDoc.pending = false;
+            return finish();
+        }
+
+        if (r.error === 'tarda') {
+            ordPrintDoc.pending = false;
+            ordToast(`${huubiePrint.why(r)} Revisa la impresora antes de volver a imprimir.`, 5200, 'clock');
+            return finish();
+        }
+
+        ordToast(`${huubiePrint.why(r)} Va con la vista previa.`, 5200, 'triangle-alert');
+        ordPrintFrame(html, finish);
+    });
+}
+
+/*  Escribe la hoja en el iframe oculto y abre el diálogo de impresión de Chrome.
+    Si la hoja lleva imágenes (el logo del ticket) espera a que carguen, 2 s
+    como mucho: con solo el tiempo fijo el logo podía salir en blanco.
+    finish: se llama al cerrar el diálogo (afterprint, o al regresar print()
+    si el navegador espera al diálogo). */
+function ordPrintFrame(html, finish) {
     $('#ordPrintFrame').remove();
 
     const frame = $('<iframe>', { id: 'ordPrintFrame', title: 'Impresión', 'aria-hidden': 'true' })
@@ -158,18 +200,7 @@ function ordPrintDoc(title, css, body, done) {
     const images = Promise.all(Array.from(doc.images).map((img) => img.decode().catch(() => { })));
     const limit  = new Promise((resolve) => setTimeout(resolve, 2000));
 
-    // pending: hay una impresión en camino. pedido.js no regresa a la lista hasta que salga.
     ordPrintDoc.pending = true;
-
-    let finished = false;
-
-    const finish = () => {
-        if (finished) return;
-
-        finished = true;
-
-        if (typeof done === 'function') done();
-    };
 
     Promise.race([images, limit]).then(() => setTimeout(() => {
         // Otra impresión ya quitó este iframe.
@@ -466,6 +497,7 @@ class OrderDetail extends Templates {
         this.editable       = true;   // false en el calendario: la captura vive en Pedidos
         this.delivering     = false;
         this.savingDelivery = false;
+        this.commenting     = false;
         this.limited        = false;  // true = el pedido llego sin dinero (Produccion)
         this.all            = false;  // «Todas las sucursales»: abre también el de otra (solo lectura)
     }
@@ -514,7 +546,7 @@ class OrderDetail extends Templates {
         // Las acciones van en el pie, junto a «Cerrar» (footActions): el detalle empieza justo bajo el título.
         this.csModal({
             id: 'modalOrderDetails',
-            title: `Pedido #P${folio}`,
+            title: `Pedido P${folio}`,
             lucideIcon: 'cake',
             width: 'max-w-5xl',
             saveText: false,
@@ -528,7 +560,7 @@ class OrderDetail extends Templates {
                     <div class="lg:w-1/3 flex flex-col gap-[16px] min-w-0">
                         ${this.infoOrder(data)}
                         ${this.limited ? '' : this.infoSales(data)}
-                        ${data.see && data.see.history ? this.historyCard(data.history || []) : ''}
+                        ${data.see && data.see.history ? `<div id="ordHistory">${this.historyCard(data.history || [], this.commentBox(o.id))}</div>` : ''}
                     </div>
                     <div class="lg:w-2/3 min-w-0">
                         ${this.listProducts(data.lines || [])}
@@ -589,15 +621,16 @@ class OrderDetail extends Templates {
             </section>`;
     }
 
-    // Icono + etiqueta a la izquierda, valor a la derecha.
+    // Icono + etiqueta a la izquierda, valor a la derecha. Un nombre o correo largo se parte dentro de la tarjeta (order.css › .ord-info-val).
+    // Letra de 12 px (antes 13): la usan Pedidos y Ventas (historial.js).
     infoRow(icon, label, value, sub) {
         return `
-            <div class="flex items-start gap-2 py-1.5 text-[13px]">
-                <i data-lucide="${icon}" class="w-4 h-4 text-gray-400 shrink-0 mt-0.5"></i>
+            <div class="flex items-start gap-2 py-1.5 text-[12px]">
+                <i data-lucide="${icon}" class="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5"></i>
                 <span class="text-gray-500 shrink-0">${label}</span>
-                <div class="ml-auto text-right min-w-0">
+                <div class="ord-info-val ml-auto text-right min-w-0">
                     <div class="font-semibold text-gray-800 break-words">${value}</div>
-                    ${sub ? `<div class="text-[11.5px] text-gray-400">${sub}</div>` : ''}
+                    ${sub ? `<div class="text-[11px] text-gray-400">${sub}</div>` : ''}
                 </div>
             </div>`;
     }
@@ -605,17 +638,17 @@ class OrderDetail extends Templates {
     // -- Informacion del pedido --
 
     infoOrder(data) {
-        const o       = data.order;
-        const none    = '<span class="font-normal text-gray-400">Sin registro</span>';
-        const ship    = Number(o.delivery_method) === 1;
-        const contact = [o.phone, o.email].filter(Boolean).map(esc).join(' · ');
+        const o    = data.order;
+        const none = '<span class="font-normal text-gray-400">Sin registro</span>';
+        const ship = Number(o.delivery_method) === 1;
 
         // Capturó y Produjo: solo con su permiso (data.see.staff; hoy Dueño y Supervisor, como alpha).
         const staff = !!(data.see && data.see.staff);
 
         const rows = [
             this.infoRow('file-text', 'Folio', `P${esc(o.folio || o.id)}`),
-            this.infoRow('user', 'Cliente', esc(o.customer || 'Sin cliente'), contact),
+            this.infoRow('user', 'Cliente', esc(o.customer || 'Sin cliente'), o.email ? esc(o.email) : ''),
+            this.infoRow('phone', 'Teléfono', o.phone ? esc(o.phone) : none),
             this.infoRow('clock', 'Creado', ordDate(o.created_at, true)),
             staff ? this.infoRow('user-pen', 'Capturó', o.created_by ? esc(o.created_by) : none) : '',
             staff ? this.infoRow('cake', 'Produjo', o.produced_by ? esc(o.produced_by) : none, o.produced_at ? ordDate(o.produced_at, true) : '') : '',
@@ -626,12 +659,40 @@ class OrderDetail extends Templates {
         if (o.birthday_date)    rows.push(this.infoRow('party-popper', 'Cumpleaños', ordDate(o.birthday_date)));
 
         const note = o.note
-            ? `<div class="ord-well mt-2 p-[10px] rounded-lg bg-[#fff] border-[1px] border-gray-200 text-[12.5px] text-gray-600">
-                   <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">Nota</span>${esc(o.note)}
+            ? `<div class="ord-well mt-2 p-[10px] rounded-lg bg-[#fff] border-[1px] border-gray-200 text-[12px] text-gray-600">
+                   <span class="block text-[10.5px] font-semibold uppercase tracking-wide text-gray-400 mb-0.5">Nota</span>${esc(o.note)}
                </div>`
             : '';
 
-        return this.card('info', 'Información del pedido', `<div class="divide-y divide-gray-200">${rows.join('')}</div>${note}${this.cancelBox(o)}`);
+        // «Editar entrega» abajo, a la derecha, después de la nota y de la cancelación.
+        const edit = this.deliveryButton(data);
+        const foot = edit ? `<div class="flex justify-end mt-[12px]">${edit}</div>` : '';
+
+        return this.card('info', 'Información del pedido', `<div class="divide-y divide-gray-200">${rows.join('')}</div>${note}${this.cancelBox(o)}${foot}`);
+    }
+
+    /*  «Editar entrega» al pie de Información (antes en su encabezado, y antes
+        en el pie del modal). Sale aunque la captura no (calendario).
+        Cotización o pendiente que el rol no puede tocar: apagado con su porqué;
+        el apagado no recibe el mouse, el title va en su caja (order.css › .ord-locked). */
+    deliveryButton(data) {
+        const o   = data.order;
+        const can = data.can || {};
+        const id  = Number(o.id);
+
+        if (can.delivery) {
+            const title = can.delivery_key ? 'Editar datos de entrega (pide tu contraseña)' : 'Editar datos de entrega';
+
+            return `<button type="button" class="ord-edit-delivery" title="${title}" onclick="orderDetail.editDelivery(${id}, { fromDetail: true })">
+                <i data-lucide="${can.delivery_key ? 'lock' : 'pencil'}" class="w-4 h-4"></i>Editar entrega
+            </button>`;
+        }
+
+        if (![1, 2].includes(Number(o.sale_status_id))) return '';
+
+        return `<span class="ord-locked" title="${esc(can.delivery_reason || 'Tu rol no puede editar la entrega.')}">
+            <button type="button" class="ord-edit-delivery" disabled><i data-lucide="lock" class="w-4 h-4"></i>Editar entrega</button>
+        </span>`;
     }
 
     // -- Acciones del pie --
@@ -651,8 +712,8 @@ class OrderDetail extends Templates {
         buttons.append(main.join(''));
     }
 
-    /*  «Ya se elaboró» solo a Producción y al Dueño (data.producer, del
-        calendario). «Estado de entrega» abre la ventana de alpha: Entregado,
+    /*  «Ya se elaboró» solo a Producción (data.producer, del calendario).
+        «Estado de entrega» abre la ventana de alpha: Entregado,
         Para producir o No entregado (deliveryState). */
     actions(data) {
         const o    = data.order;
@@ -685,18 +746,7 @@ class OrderDetail extends Templates {
         // Como alpha (Eliminar descuento): el total vuelve al subtotal.
         if (!this.limited && can.remove_discount) side.push(btn('ord-act', 'percent', 'Quitar descuento', `orderDetail.removeDiscount(${id}, { fromDetail: true })`));
 
-        // Sale aunque la captura no (calendario).
-        if (can.delivery) {
-            side.push(btn('ord-edit-delivery', can.delivery_key ? 'lock' : 'pencil', 'Editar entrega', `orderDetail.editDelivery(${id}, { fromDetail: true })`,
-                can.delivery_key ? 'Editar datos de entrega (pide tu contraseña)' : 'Editar datos de entrega'));
-        } else if ([1, 2].includes(Number(o.sale_status_id))) {
-            /*  Cotización o pendiente que el rol no puede tocar: el botón se ve
-                apagado con su porqué. El apagado no recibe el mouse: el title
-                va en su caja (order.css › .ord-locked). */
-            side.push(`<span class="ord-locked" title="${esc(can.delivery_reason || 'Tu rol no puede editar la entrega.')}">
-                <button type="button" class="ord-edit-delivery" disabled><i data-lucide="lock" class="w-4 h-4"></i>Editar entrega</button>
-            </span>`);
-        }
+        // «Editar entrega» ya no va aquí: está al pie de Información (deliveryButton).
 
         if ((data.actions || []).includes('print')) side.push(btn('ord-act', 'printer', 'Imprimir', 'orderDetail.printData(orderDetail.last)'));
 
@@ -763,10 +813,10 @@ class OrderDetail extends Templates {
         const when = o.cancelled_at ? ordDate(o.cancelled_at, true) : 'sin fecha';
 
         return `
-            <div class="mt-[12px] p-[12px] rounded-lg bg-red-50 border-[1px] border-red-200 text-[12.5px]">
-                <div class="flex items-center gap-1.5 font-semibold text-red-700"><i data-lucide="circle-x" class="w-4 h-4"></i>Pedido cancelado</div>
+            <div class="mt-[12px] p-[12px] rounded-lg bg-red-50 border-[1px] border-red-200 text-[12px]">
+                <div class="flex items-center gap-1.5 font-semibold text-red-700"><i data-lucide="circle-x" class="w-3.5 h-3.5"></i>Pedido cancelado</div>
                 <p class="text-red-800 mt-1 mb-0">${o.cancel_reason ? esc(o.cancel_reason) : 'Sin motivo registrado.'}</p>
-                <p class="text-red-500 text-[11.5px] mt-1 mb-0">${who} · ${when}</p>
+                <p class="text-red-500 text-[11px] mt-1 mb-0">${who} · ${when}</p>
             </div>`;
     }
 
@@ -781,8 +831,9 @@ class OrderDetail extends Templates {
         const pct      = total > 0 ? Math.min(100, Math.round(paid / total * 100)) : (paid > 0 ? 100 : 0);
         const payments = data.payments || [];
 
+        // Letra de 12 px y totales de 14 (antes 13 y 16), como en Ventas (historial.js › infoSales).
         const line = (label, value, cls) => `
-            <div class="flex items-center justify-between text-[13px] py-1">
+            <div class="flex items-center justify-between text-[12px] py-1">
                 <span class="text-gray-500">${label}</span><span class="${cls || 'text-gray-800'}">${value}</span>
             </div>`;
 
@@ -793,7 +844,7 @@ class OrderDetail extends Templates {
                 .filter(Boolean).map(esc).join(' · ');
 
             discountHtml = line('Descuento', `−${money(discount)}`, 'font-semibold text-amber-600')
-                         + (why ? `<p class="text-[11.5px] text-amber-600 text-right -mt-0.5 mb-1">${why}</p>` : '');
+                         + (why ? `<p class="text-[11px] text-amber-600 text-right -mt-0.5 mb-1">${why}</p>` : '');
         }
 
         // "Faltan", "Liquidado" o "A favor".
@@ -802,19 +853,19 @@ class OrderDetail extends Templates {
                    : 'Liquidado';
 
         const balanceHtml = balance > 0
-            ? line('Saldo', money(balance), 'text-base font-bold text-red-600')
+            ? line('Saldo', money(balance), 'text-[14px] font-bold text-red-600')
             : balance < 0
-                ? line('Saldo a favor', money(Math.abs(balance)), 'text-base font-bold text-sky-700')
-                : line('Saldo', '$0.00', 'text-base font-bold text-gray-400');
+                ? line('Saldo a favor', money(Math.abs(balance)), 'text-[14px] font-bold text-sky-700')
+                : line('Saldo', '$0.00', 'text-[14px] font-bold text-gray-400');
 
         // Sin importe ni abonos la barra diria "Pagado: 0%" y "Liquidado" a la vez.
         const progressHtml = (total <= 0 && paid <= 0)
-            ? '<p class="text-[11.5px] text-gray-400 mt-1 mb-[12px]">Sin importe por cobrar.</p>'
+            ? '<p class="text-[11px] text-gray-400 mt-1 mb-[12px]">Sin importe por cobrar.</p>'
             : `<div class="mt-2 mb-[12px]">
                 <div class="h-1.5 rounded-full bg-gray-200 overflow-hidden">
                     <div class="h-full rounded-full bg-emerald-500" style="width:${pct}%"></div>
                 </div>
-                <div class="flex justify-between text-[11.5px] mt-1">
+                <div class="flex justify-between text-[11px] mt-1">
                     <span class="text-emerald-700 font-semibold">Pagado: ${pct}%</span>
                     <span class="${balance > 0 ? 'text-red-600' : balance < 0 ? 'text-sky-700' : 'text-gray-400'} font-semibold">${rest}</span>
                 </div>
@@ -823,14 +874,14 @@ class OrderDetail extends Templates {
         const body = `
             ${line('Subtotal', money(o.subtotal))}
             ${discountHtml}
-            ${line('Total', money(total), 'text-base font-bold text-gray-900')}
+            ${line('Total', money(total), 'text-[14px] font-bold text-gray-900')}
 
             ${progressHtml}
 
-            <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Abonos (${payments.length})</p>
+            <p class="text-[10.5px] font-semibold uppercase tracking-wide text-gray-400 mb-1">Abonos (${payments.length})</p>
             ${payments.length
                 ? `<div class="border-l-2 border-gray-200 pl-[12px] flex flex-col gap-2">${payments.map((p) => this.paymentRow(p, o.id, data.can && data.can.delete_payment, data.can && data.can.payment_method)).join('')}</div>`
-                : '<p class="text-[12.5px] text-gray-400 mb-0">Sin abonos registrados.</p>'}
+                : '<p class="text-[12px] text-gray-400 mb-0">Sin abonos registrados.</p>'}
 
             <div class="border-t-[1px] border-gray-200 mt-[12px] pt-2">
                 ${line('Abonado', money(paid), 'font-semibold text-emerald-700')}
@@ -856,11 +907,11 @@ class OrderDetail extends Templates {
         const [icon, tone] = this.paymentIcon(p);
 
         const change = Number(p.change_amount) > 0
-            ? `<div class="text-[11.5px] text-gray-400">Recibió ${money(p.tendered_amount)} · cambio ${money(p.change_amount)}</div>`
+            ? `<div class="text-[11px] text-gray-400">Recibió ${money(p.tendered_amount)} · cambio ${money(p.change_amount)}</div>`
             : '';
 
         const who = p.received_by && String(p.received_by).trim()
-            ? `<div class="text-[11.5px] text-gray-400">Cobró ${esc(p.received_by)}</div>`
+            ? `<div class="text-[11px] text-gray-400">Cobró ${esc(p.received_by)}</div>`
             : '';
 
         const remove = canDelete
@@ -876,11 +927,11 @@ class OrderDetail extends Templates {
             : '';
 
         return `
-            <div class="flex items-start gap-2 text-[12.5px]">
-                <i data-lucide="${icon}" class="w-4 h-4 ${tone} shrink-0 mt-0.5"></i>
+            <div class="flex items-start gap-2 text-[12px]">
+                <i data-lucide="${icon}" class="w-3.5 h-3.5 ${tone} shrink-0 mt-0.5"></i>
                 <div class="min-w-0">
                     <div class="font-semibold text-gray-700">${esc(p.method || 'Sin método')}</div>
-                    <div class="text-[11.5px] text-gray-400">${ordDate(p.paid_at, true)}${p.description ? ' · ' + esc(p.description) : ''}</div>
+                    <div class="text-[11px] text-gray-400">${ordDate(p.paid_at, true)}${p.description ? ' · ' + esc(p.description) : ''}</div>
                     ${change}${who}
                 </div>
                 <span class="ml-auto font-semibold text-gray-800 whitespace-nowrap">${money(p.amount)}</span>
@@ -909,12 +960,12 @@ class OrderDetail extends Templates {
         return icons[type] || ['circle-dot', 'text-gray-400'];
     }
 
-    // Se ven 5; el resto con "Ver N más".
-    historyCard(history) {
+    // Se ven 5; el resto con "Ver N más". box: el campo para comentar (commentBox), arriba de los movimientos.
+    historyCard(history, box = '') {
         const SHOWN = 5;
 
         if (!history.length) {
-            return this.card('history', 'Bitácora', '<p class="text-[12.5px] text-gray-400 mb-0">Sin movimientos registrados.</p>');
+            return this.card('history', 'Bitácora', `${box}<p class="text-[12.5px] text-gray-400 mb-0">Sin movimientos registrados.</p>`);
         }
 
         const items = history.map((h, i) => {
@@ -937,8 +988,55 @@ class OrderDetail extends Templates {
             +   `onclick="orderDetail.toggleHistory(this)" data-more="${history.length - SHOWN}">Ver ${history.length - SHOWN} más</button>`
             : '';
 
-        return this.card('history', 'Bitácora', `<ul class="flex flex-col gap-[10px] mb-0 pl-0 list-none">${items}</ul>${more}`,
+        return this.card('history', 'Bitácora', `${box}<ul class="flex flex-col gap-[10px] mb-0 pl-0 list-none">${items}</ul>${more}`,
             `<span class="text-[11.5px] text-gray-400">${history.length}</span>`);
+    }
+
+    /*  Comentar en la Bitácora: Enter o el botón guardan. Sale a quien la ve
+        (Dueño y Supervisor). El detalle de Vendido no lo lleva: ahí solo se consulta. */
+    commentBox(id) {
+        if (this.limited) return '';
+
+        return `
+            <div class="ord-comment">
+                <input type="text" id="ordComment" maxlength="255" autocomplete="off" placeholder="Escribe un comentario" aria-label="Comentario para la bitácora"
+                    onkeydown="if (event.key === 'Enter') { event.preventDefault(); orderDetail.saveComment(${Number(id)}); }">
+                <button type="button" class="ord-comment-go" title="Guardar comentario" aria-label="Guardar comentario" onclick="orderDetail.saveComment(${Number(id)})">
+                    <i data-lucide="send-horizontal" class="w-4 h-4"></i>
+                </button>
+            </div>`;
+    }
+
+    // Siempre por ctrl-pedidos: el detalle también se abre desde el calendario. Solo se repinta la bitácora.
+    async saveComment(id) {
+        if (this.commenting) return;
+
+        const comment = String($('#ordComment').val() || '').trim();
+
+        if (!comment) return $('#ordComment').trigger('focus');
+
+        this.commenting = true;
+        $('#ordHistory .ord-comment-go').prop('disabled', true);
+
+        const data = await useFetch({ url: 'ctrl/ctrl-pedidos.php', data: { opc: 'addComment', id: id, comment: comment } });
+
+        this.commenting = false;
+        $('#ordHistory .ord-comment-go').prop('disabled', false);
+
+        if (!data || data.status != 200) {
+            alert({ icon: 'error', title: 'No se guardó el comentario', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        // Mientras se guardaba pudo abrirse otro pedido: su bitácora no se toca.
+        if (!this.last || Number(this.last.order.id) !== Number(id)) return;
+
+        this.last.history = data.history || [];
+
+        $('#ordHistory').html(this.historyCard(this.last.history, this.commentBox(id)));
+        $('#ordComment').trigger('focus');
+
+        if (window.lucide) lucide.createIcons();
     }
 
     toggleHistory(btn) {
@@ -1310,7 +1408,7 @@ class OrderDetail extends Templates {
             cancelText:  'Volver',
             footerNote:  'Queda como entregado y ya no se edita.',
             json: [
-                { opc: 'display', id: 'folio', lbl: 'Pedido', icon: '<i data-lucide="receipt" class="w-4 h-4"></i>', value: `#P${id}` },
+                { opc: 'display', id: 'folio', lbl: 'Pedido', icon: '<i data-lucide="receipt" class="w-4 h-4"></i>', value: `P${id}` },
                 { opc: 'html', html: '<p class="text-[12px] text-gray-500 mb-0">Marca que el pedido ya se entregó al cliente.</p>' }
             ],
             onConfirm: (values, modal) => { this.saveDeliver(id, modal, back); },
@@ -1405,7 +1503,7 @@ class OrderDetail extends Templates {
         const ask = alert({
             icon:     'info',
             title:    'Estado de entrega',
-            html:     `<p class="mb-2">Pedido <b>#P${id}</b></p><div class="ord-dstates">${options}</div>`,
+            html:     `<p class="mb-2">Pedido <b>P${id}</b></p><div class="ord-dstates">${options}</div>`,
             btn2:     true,
             btn2Text: 'Volver'
         });
@@ -1544,7 +1642,7 @@ class OrderDetail extends Templates {
         this.csModal({
             id:         'modalOrderDelivery',
             title:      paid ? 'Editar pedido pagado' : 'Editar datos de entrega',
-            subtitle:   `Pedido #P${o.folio || o.id} · ${o.customer || 'Sin cliente'}`,
+            subtitle:   `Pedido P${o.folio || o.id} · ${o.customer || 'Sin cliente'}`,
             lucideIcon: 'calendar-clock',
             width:      'max-w-lg',
             saveText:   'Guardar',

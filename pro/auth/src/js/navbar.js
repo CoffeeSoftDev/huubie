@@ -255,7 +255,8 @@ class Navbar {
 
         document.getElementById('btnEmpresas').hidden = !d.is_root;
         document.getElementById('rowEmpresas').hidden = !d.is_root;
-        document.getElementById('rowSettings').hidden = !d.is_owner;
+        // settings: el dueño, o quien configura las impresoras de la PC (ctrl-nav :: seesSettings).
+        document.getElementById('rowSettings').hidden = !(d.is_owner || d.settings);
 
         this.renderBranch();
         this.renderNotices();

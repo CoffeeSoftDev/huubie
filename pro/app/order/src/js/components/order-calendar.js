@@ -5,7 +5,7 @@
     buscador que salta al folio aunque esté en otra fecha. Clic en un pedido
     abre el mismo detalle que Pedidos (orderDetail), servido por ctrl-calendario.
 
-    Producción y el Dueño palomean «ya se elaboró» en la esquina de la tarjeta;
+    Solo Producción palomea «ya se elaboró» en la esquina de la tarjeta;
     los demás solo ven la marca. Entregar, y cobrar antes si hay saldo, sale del detalle.
     Quien no ve Pedidos (Producción) ve solo pendientes y pagados.
 

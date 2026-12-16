@@ -570,12 +570,14 @@ class core extends mdl {
         return (int) $o['sale_status_id'] === self::CANCELLED ? '' : 'Solo se elimina un pedido cancelado: primero cancélalo.';
     }
 
-    /*  Palomea «ya se elaboró»: Producción ('update' del calendario) y el Dueño.
+    /*  Palomea «ya se elaboró»: solo Producción ('update' del calendario). El
+        Dueño trae todas las acciones sin filas, por eso se descarta aparte; el
+        Supervisor no tiene esa casilla. root (Developer) la conserva.
         Lo mandan el detalle de Pedidos y el del calendario: el visor es uno solo. */
     protected function producer() {
-        if (Permission::can(self::CALENDAR, 'update')) return true;
+        if (!Permission::can(self::CALENDAR, 'update')) return false;
 
-        return Permission::can(self::CALENDAR, 'show') && $this->isOwner();
+        return $this->isRoot() || !$this->isOwner();
     }
 
     // -- Reglas de cobro --
@@ -1128,8 +1130,9 @@ class core extends mdl {
         $paidEdit = «Editar» de un pedido pagado (alpha › editOrderPaid): los
         mismos campos, pero lo hace quien edita pedidos, con su contraseña y el
         turno de hoy abierto. Todo se valida antes de escribir: transaction()
-        confirma lo hecho aunque se devuelva un fail. */
-    protected function editDelivery($id, $paidEdit = false) {
+        confirma lo hecho aunque se devuelva un fail.
+        $notice: al guardar, los renglones de la bitácora (lo que avisa «Pedido editado» por WhatsApp en ctrl-pedidos). */
+    protected function editDelivery($id, $paidEdit = false, &$notice = null) {
         $fail = $this->need('update', $paidEdit ? 'editar pedidos' : 'editar la entrega de pedidos') ?: $this->needBranch();
         if ($fail) return $fail;
 
@@ -1160,8 +1163,8 @@ class core extends mdl {
             'note'     => $note
         ];
 
-        return $this->attempt(function () use ($id, $in, $paidEdit) {
-            return $this->transaction(function () use ($id, $in, $paidEdit) {
+        return $this->attempt(function () use ($id, $in, $paidEdit, &$notice) {
+            return $this->transaction(function () use ($id, $in, $paidEdit, &$notice) {
                 $order = $this->qLockOrder($id, $this->branchId());
 
                 if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
@@ -1202,6 +1205,8 @@ class core extends mdl {
                 $shown = array_map(function ($c) {
                     return ['field' => $c['field'], 'before' => $c['before'], 'after' => $c['after']];
                 }, $changes);
+
+                $notice = array_column($changes, 'log');
 
                 return $this->ok($paidEdit ? "Pedido P{$id} actualizado." : "Entrega del pedido P{$id} actualizada.", ['id' => $id, 'changes' => $shown]);
             });

@@ -8,6 +8,8 @@ require_once __DIR__ . '/../../../core/helpers/_WhatsApp.php';
       ctrl-cobro    payOrder           el primer cobro de una cotizacion = pedido nuevo.
       ctrl-pedidos  addOrder           el pedido que se guarda Pendiente sin anticipo.
       ctrl-pedidos  resendOrderNotice  «Enviar por WhatsApp» del detalle (lo manda otra vez).
+      ctrl-pedidos  editOrderDelivery / editPaidOrder, y ctrl-calendario editOrderDelivery:
+                    «Pedido editado» con lo que cambió de la entrega (notifyOrderEdit).
       ctrl-turno    closeTurn          el corte Z.
       ctrl-turno    fixCount           la corrección de la declaración de caja.
       ctrl-cierre   closeDay           el cierre del dia.
@@ -715,7 +717,7 @@ trait WhatsAppNotices {
     }
 
     /*  {metodos} de los cierres, como los renglones fijos de alpha
-        («💵 Efectivo: $4,250.00», cero = «$-»): todas las formas dadas de alta en
+        («💵 Efectivo: $4,250.00», sin cobro = «-» sin el signo): todas las formas dadas de alta en
         la sucursal, en su orden, y después las cobradas que no están en la lista.
         $counted (cierre del día): con cuántos cobros, «💵 Efectivo (21): $8,110.00». */
     private function waTurnMethodLines(array $methods, $counted = false) {
@@ -744,7 +746,8 @@ trait WhatsAppNotices {
 
         foreach (array_merge($list, array_values($paid)) as $method) {
             $count   = $counted ? ' (' . $this->waCount($method['payments']) . ')' : '';
-            $lines[] = $this->waMethodIcon($method) . ' ' . $this->waOneLine($method['name']) . $count . ': $' . $this->waAmount($method['amount']);
+            $amount  = $this->waAmount($method['amount']);
+            $lines[] = $this->waMethodIcon($method) . ' ' . $this->waOneLine($method['name']) . $count . ': ' . ($amount === '-' ? '-' : '$' . $amount);
         }
 
         return implode("\n", $lines);

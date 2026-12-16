@@ -3,24 +3,27 @@ require_once __DIR__ . '/../../../core/security/_Session.php';
 if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-order.php';
+require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
 
 /*  Pedidos › Calendario (Etapa 4: producir y entregar). Como alpha.
 
     Reglas que no se ven en el codigo de un vistazo:
       - La seccion es pos-calendario: entra quien la vea, aunque no vea Pedidos
         (Produccion). El detalle lo sirve este ctrl con el mismo armado que Pedidos.
-      - Palomear «ya se elaboro» pide 'update' del CALENDARIO (Produccion) o
-        ser el Dueño (core::isOwner). Solo llena produced_at y quien; no cambia la entrega.
+      - Palomear «ya se elaboro» es solo de Produccion: 'update' del CALENDARIO
+        y no ser el Dueño (core::producer). Solo llena produced_at y quien; no cambia la entrega.
       - Entregar pide 'update' de PEDIDOS y sin saldo (decision 5: el saldo se
         cobra al entregar; la pantalla encadena cobro y entrega). Sin contraseña.
       - «Editar entrega» (fecha, hora, tipo, direccion y nota) tambien se hace
         desde aqui: pide 'update' de PEDIDOS (core::editDelivery). Un pagado lo
-        edita Dueño o Supervisor, con su contraseña.
+        edita Dueño o Supervisor, con su contraseña. Lo que cambie avisa
+        «Pedido editado» por WhatsApp, como en Pedidos.
       - Quien no ve Pedidos ve solo pendientes y pagados: ni cotizaciones ni
         cancelados, como Produccion en alpha. Tampoco ve dinero: el calendario
         le llega sin total, abonado ni saldo, y el detalle sin importes, abonos
         ni los renglones de cobro de la bitacora (core::withoutMoney). */
 class ctrl extends core {
+    use WhatsAppNotices;
 
     // CALENDAR ('pos-calendario') y producer() viven en core: el detalle de Pedidos también palomea.
     const RANGE_MAX = 62;
@@ -194,7 +197,7 @@ class ctrl extends core {
     /*  produced = 1 lo marca, 0 lo desmarca. Dos clics seguidos no escriben dos
         veces: si ya esta como se pide, contesta igual sin tocar la base. */
     public function toggleProduced() {
-        $fail = ($this->producer() ? null : $this->needCalendar('update', 'marcar pedidos como elaborados')) ?: $this->needBranch();
+        $fail = ($this->producer() ? null : $this->fail(403, 'Solo Producción marca pedidos como elaborados.')) ?: $this->needBranch();
         if ($fail) return $fail;
 
         $id   = $this->postId();
@@ -223,7 +226,7 @@ class ctrl extends core {
                     'data'   => [$want ? $now : null, $want ? ($this->userId() ?: null) : null, $id]
                 ]), 'produced');
 
-                // Lo marca Producción o el Dueño: quién, lo dice el usuario del renglón.
+                // Quién lo marcó, lo dice el usuario del renglón.
                 $this->log($id, 'production',
                     $want ? 'Pedido elaborado' : 'Se quitó «elaborado»',
                     $want ? 'Marcado como elaborado el ' . date('d/m/Y') . ' a las ' . hour12(date('H:i:s')) . '.'
@@ -245,8 +248,17 @@ class ctrl extends core {
         return $this->setDeliveryState($this->postId());
     }
 
+    // «Pedido editado» por WhatsApp con lo que cambió (ctrl-pedidos › deliveryNotice). Nunca tumba el guardado.
     public function editOrderDelivery() {
-        return $this->editDelivery($this->postId());
+        $notice = [];
+        $answer = $this->editDelivery($this->postId(), false, $notice);
+
+        if ((int) ($answer['status'] ?? 0) === 200 && empty($answer['unchanged']) && $notice) {
+            session_write_close();
+            $this->notifyOrderEdit($this->postId(), $notice);
+        }
+
+        return $answer;
     }
 
     // -- Ayudantes --

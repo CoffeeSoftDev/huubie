@@ -24,6 +24,8 @@
     <script src="<?= $asset('assets/js/coffeeSoft.js') ?>"></script>
     <script src="<?= $asset('assets/js/plugins.js') ?>"></script>
     <script src="<?= $asset('assets/js/complementos.js') ?>"></script>
+    <!-- Huubie Impresión: ordPrintDoc le manda los tickets y hojas (se configura en Configuración › Impresoras). -->
+    <script src="<?= $asset('assets/js/huubie-impresion.js') ?>"></script>
 
     <!-- Barra y rail: los de pro, los mismos de todas las paginas. Cada uno trae su propio CSS. -->
     <script src="<?= $asset('auth/src/js/navbar.js') ?>"></script>

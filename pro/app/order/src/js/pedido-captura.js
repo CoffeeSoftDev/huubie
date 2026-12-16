@@ -612,7 +612,7 @@ class OrderForm extends Templates {
         this.ticketBox = this.posTicket({
             parent:   'posOrderTicket',
             id:       'posOrderTk',
-            title:    o ? `Pedido #P${o.folio || o.id}` : 'Nuevo pedido',
+            title:    o ? `Pedido P${o.folio || o.id}` : 'Nuevo pedido',
             subtitle: `Sucursal ${this.opts.branch}`,
             tag:      o ? 'Editando' : '',
             icon:     'receipt-text',
@@ -1655,7 +1655,7 @@ class OrderForm extends Templates {
 
         this.csModal({
             id:         'modalOrderCancel',
-            title:      `Cancelar pedido${isPaid ? ' pagado' : ''} #P${o.folio || o.id}`,
+            title:      `Cancelar pedido${isPaid ? ' pagado' : ''} P${o.folio || o.id}`,
             subtitle:   `${o.customer || 'Sin cliente'} · Total ${money(o.total)}`,
             lucideIcon: 'ban',
             width:      'max-w-lg',
@@ -1758,7 +1758,7 @@ class OrderForm extends Templates {
 
         this.csModal({
             id:         'modalOrderRemove',
-            title:      `Eliminar pedido #P${o.folio || o.id}`,
+            title:      `Eliminar pedido P${o.folio || o.id}`,
             subtitle:   `${o.customer || 'Sin cliente'} · Total ${money(o.total)}`,
             lucideIcon: 'trash-2',
             width:      'max-w-lg',
@@ -1815,7 +1815,7 @@ class OrderForm extends Templates {
         close();
 
         // Con devolución el aviso se queda: dice cuánto entregar al cliente.
-        if (Number(data.refund) > 0) alert({ icon: 'success', title: `Pedido #P${o.folio || o.id} eliminado`, text: data.message, btn1: true, btn1Text: 'Entendido' });
+        if (Number(data.refund) > 0) alert({ icon: 'success', title: `Pedido P${o.folio || o.id} eliminado`, text: data.message, btn1: true, btn1Text: 'Entendido' });
         else                         alert({ icon: 'success', title: data.message, timer: 1600 });
 
         orders.lsOrders();

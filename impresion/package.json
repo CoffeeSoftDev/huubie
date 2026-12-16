@@ -1,0 +1,20 @@
+{
+  "name": "huubie-impresion",
+  "productName": "Huubie Impresión",
+  "version": "0.1.1",
+  "description": "Imprime los tickets y las hojas de Huubie sin vista previa, cada uno en su impresora.",
+  "author": "CoffeeSoft",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "prueba": "node prueba/prueba-servidor.js",
+    "prueba:electron": "electron prueba/prueba-electron.js",
+    "instalador": "node build/instalador.js"
+  },
+  "devDependencies": {
+    "electron": "44.7.0",
+    "electron-builder": "26.18.0"
+  }
+}

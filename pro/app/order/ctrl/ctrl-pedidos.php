@@ -517,6 +517,36 @@ class ctrl extends core {
         }, 'No se pudo abrir el pedido.');
     }
 
+    // -- Bitácora --
+
+    /*  Un comentario en la Bitácora del detalle. Lo escribe quien la ve (SEE_LOG:
+        Dueño y Supervisor). No cambia el pedido: sirve en cualquier estado y
+        también en el de otra sucursal. Devuelve la bitácora para repintarla. */
+    public function addComment() {
+        $fail = $this->need(self::SEE_LOG, 'escribir en la bitácora') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id      = $this->postId();
+        $comment = trim((string) preg_replace('/\s+/u', ' ', $this->post('comment')));
+
+        if ($id <= 0)                      return $this->fail(422, 'Falta el pedido.');
+        if ($comment === '')               return $this->fail(422, 'Escribe el comentario.');
+        if ($this->tooLong($comment, 255)) return $this->fail(422, 'El comentario admite hasta 255 caracteres.');
+
+        $fail = $this->adoptOrderBranch($id, null);
+        if ($fail) return $fail;
+
+        return $this->attempt(function () use ($id, $comment) {
+            return $this->transaction(function () use ($id, $comment) {
+                if (!$this->qGetOrder($id, $this->branchId())) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
+
+                $this->log($id, 'comment', 'Comentario', $comment);
+
+                return $this->ok('Comentario guardado.', ['id' => $id, 'history' => $this->qHistory($id)]);
+            });
+        }, 'No se pudo guardar el comentario.');
+    }
+
     // -- WhatsApp --
 
     /*  «Enviar por WhatsApp» del detalle (el «Reenviar» de alpha): manda otra vez
@@ -1001,14 +1031,30 @@ class ctrl extends core {
 
     // Solo fecha, hora, tipo de entrega, dirección y nota. Lo mismo que en el calendario.
     public function editOrderDelivery() {
-        return $this->editDelivery($this->postId());
+        $notice = [];
+        $answer = $this->editDelivery($this->postId(), false, $notice);
+
+        return $this->deliveryNotice($answer, $notice);
     }
 
     /*  «Editar» un pedido pagado (alpha › editOrderPaid): quien edita pedidos,
         con su contraseña y el turno de hoy abierto. Solo cambian fecha, hora,
         tipo de entrega, dirección y nota; productos, cliente y pagos quedan. */
     public function editPaidOrder() {
-        return $this->editDelivery($this->postId(), true);
+        $notice = [];
+        $answer = $this->editDelivery($this->postId(), true, $notice);
+
+        return $this->deliveryNotice($answer, $notice);
+    }
+
+    // «Pedido editado» por WhatsApp con lo que cambió de la entrega, como editOrder (solo si ya salió «Pedido nuevo»). Nunca tumba el guardado.
+    private function deliveryNotice($answer, array $notice) {
+        if ((int) ($answer['status'] ?? 0) === 200 && empty($answer['unchanged']) && $notice) {
+            session_write_close();
+            $this->notifyOrderEdit($this->postId(), $notice);
+        }
+
+        return $answer;
     }
 
     /*  Cancelar no borra: el pedido queda en la lista como Cancelado. Lo

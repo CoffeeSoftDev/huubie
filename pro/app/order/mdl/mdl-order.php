@@ -1330,14 +1330,25 @@ class mdl extends CRUD {
 
     // Las cuentas bancarias (qBankAccounts y demás) vienen del trait BankAccounts.
 
+    /*  Los de la empresa y las plantillas de Huubie que no ha cambiado: la copia
+        que hizo en Catálogo › Descuentos (misma clave) reemplaza a la plantilla,
+        activa o no, y sale en su mismo lugar de la lista. */
     public function qDiscountReasons($companyId) {
         return $this->qRows("
-            SELECT id, name, IFNULL(max_percent, 100) AS max_percent, IFNULL(requires_authorization, 0) AS requires_authorization
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
-            ORDER BY id
-        ", [$companyId]);
+            SELECT d.id, d.name, IFNULL(d.max_percent, 100) AS max_percent, IFNULL(d.requires_authorization, 0) AS requires_authorization
+            FROM {$this->pos}discount_reason d
+            WHERE IFNULL(d.active, 1) = 1
+                AND (d.company_id = ? OR (d.company_id IS NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}discount_reason o
+                    WHERE o.company_id = ? AND o.code = d.code
+                )))
+            ORDER BY IFNULL((
+                SELECT MIN(t.id)
+                FROM {$this->pos}discount_reason t
+                WHERE t.company_id IS NULL AND t.code = d.code
+            ), d.id), d.id
+        ", [$companyId, $companyId]);
     }
 
     // Un pago vivo del pedido, con el estado del turno en que entro y la sucursal que lo cobro.

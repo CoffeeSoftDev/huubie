@@ -1027,7 +1027,8 @@ class OrderClosure extends Templates {
             () => {
                 this.printing = false;
                 this.printLock(false);
-            }
+            },
+            'hoja'
         );
     }
 
@@ -1039,8 +1040,13 @@ class OrderClosure extends Templates {
 
         if (!on) return;
 
+        // Con Huubie Impresión (assets/js/huubie-impresion.js) no hay diálogo: va directo a la impresora de hojas.
+        const how = typeof huubiePrint !== 'undefined' && huubiePrint.on()
+            ? 'Va directo a la impresora de hojas.'
+            : 'Termina o cancela en el diálogo de impresión.';
+
         $('<div>', { id: 'ordPrintLock', class: 'ord-print-lock', role: 'alert', 'aria-live': 'assertive' })
-            .html('<div class="ord-print-lock-card"><i data-lucide="printer"></i><b>Imprimiendo el Corte Z…</b><span>Termina o cancela en el diálogo de impresión.</span></div>')
+            .html(`<div class="ord-print-lock-card"><i data-lucide="printer"></i><b>Imprimiendo el Corte Z…</b><span>${how}</span></div>`)
             .on('click', () => {
                 this.printing = false;
                 this.printLock(false);
