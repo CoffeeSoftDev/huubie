@@ -146,6 +146,8 @@
         var contraido     = 'html:not(.rail-open) #menu-sidebar:not([data-rail="static"])';
         var colOscuro     = 'html:not(.rail-open) body.dark-mode #menu-sidebar:not([data-rail="static"])';
         var colRailOscuro = 'html:not(.rail-open)[data-sidebar="dark"] body #menu-sidebar:not([data-rail="static"])';
+        // Solo el contraido claro: ahi van los bloques tonales con el color de cada modulo.
+        var colClaro      = 'html:not(.rail-open):not([data-sidebar="dark"]) body:not(.dark-mode) #menu-sidebar:not([data-rail="static"])';
 
         var css = ''
             /*  El contenedor. general.css ya lo deja fijo a la izquierda, de
@@ -377,6 +379,26 @@
             +   colRailOscuro + ' .menu-rail-mod.is-open { background:rgb(255 255 255 / .06); }'
             +   colRailOscuro + ' .is-open > .menu-rail-mod-head, ' + colRailOscuro + ' .menu-rail-grp.is-open > .menu-rail-grp-head { color:#FFFFFF; }'
             +   colRailOscuro + ' .menu-rail-grp.is-open { background:rgb(255 255 255 / .08); box-shadow:none; }'
+
+            /*  Contraido claro: bloques tonales sin bordes ni sombras. Cada
+                nivel es un tono mas profundo del color de su modulo (--mod-c,
+                lo pone moduloHTML): bandeja 5%, submodulo 11%, activo 24%.
+                El color dice en que modulo estas sin leer. */
+            +   colClaro + ' .menu-rail-mod { --mc:var(--mod-c, var(--brand-600, 80 48 165)); }'
+            +   colClaro + ' .menu-rail-mod:not(.is-open) > .menu-rail-mod-head { color:rgb(var(--mc) / .85); }'
+            +   colClaro + ' .menu-rail-mod:not(.is-open) > .menu-rail-mod-head.is-current { color:rgb(var(--mc)); background:rgb(var(--mc) / .10); border-color:transparent; }'
+            +   colClaro + ' .menu-rail-mod-head:hover { color:rgb(var(--mc)); background:rgb(var(--mc) / .08); border-color:transparent; }'
+            +   colClaro + ' .menu-rail-mod.is-open { padding:3px 0 5px; background:rgb(var(--mc) / .05); }'
+            +   colClaro + ' .is-open > .menu-rail-mod-head, ' + colClaro + ' .is-open > .menu-rail-mod-head.is-current { color:rgb(var(--mc)); }'
+            +   colClaro + ' .menu-rail-grp.is-open { margin:3px 0; padding-bottom:3px; background:rgb(var(--mc) / .11); box-shadow:none; }'
+            +   colClaro + ' .menu-rail-grp.is-open > .menu-rail-grp-head { color:rgb(var(--mc)); }'
+            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head { color:#8A8799; }'
+            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head.is-current { color:rgb(var(--mc)); }'
+            +   colClaro + ' .menu-rail-grp-head:hover { color:rgb(var(--mc)); background:rgb(var(--mc) / .08); }'
+            +   colClaro + ' .menu-rail-leaf { color:#6E6A85 !important; }'
+            +   colClaro + ' a.menu-rail-leaf:hover { color:rgb(var(--mc)) !important; background:rgb(var(--mc) / .08); }'
+            +   colClaro + ' .menu-rail-leaf.is-active { color:rgb(var(--mc)) !important; background:rgb(var(--mc) / .24); }'
+            +   colClaro + ' .menu-rail-leaf.is-active span { font-weight:700; }'
             + '}'
             + '@media (prefers-reduced-motion:reduce) { #menu-sidebar .menu-rail-fold, #menu-sidebar .menu-rail-caret { transition:none !important; } }'
 
@@ -540,7 +562,12 @@
         return '<div class="menu-rail-fold"><div class="menu-rail-fold-in' + (clase ? ' ' + clase : '') + '">' + contenido + '</div></div>';
     }
 
-    function moduloHTML(m, activa, estado) {
+    /*  El color de cada modulo en el contraido claro (R G B). El primero usa
+        el acento del tema (sin --mod-c cae a --brand-600); los demas, tonos
+        distintos para reconocer el modulo de un vistazo. */
+    var TONOS = ['', '176 108 18', '196 58 112', '15 130 120', '40 100 200', '150 70 190'];
+
+    function moduloHTML(m, activa, estado, i) {
         var groups = m.groups || [];
 
         // Sin secciones, o con candado, no hay que desplegar: es un enlace (o va apagado).
@@ -574,7 +601,9 @@
                  + '</div>';
         }).join('');
 
-        return '<div class="menu-rail-mod' + (open ? ' is-open' : '') + '">'
+        var tono = TONOS[(i || 0) % TONOS.length];
+
+        return '<div class="menu-rail-mod' + (open ? ' is-open' : '') + '"' + (tono ? ' style="--mod-c:' + tono + '"' : '') + '>'
              +   '<button type="button" class="menu-rail-item menu-rail-mod-head' + (dentro ? ' is-current' : '') + '"'
              +          ' data-mod="' + Number(m.id) + '" data-llave="' + llave + '" aria-label="' + esc(m.name) + '" aria-expanded="' + open + '">'
              +     etiqueta(m.icon, m.name) + CARET
@@ -590,7 +619,7 @@
 
         var enInicio = marca === 'inicio' || (!marca && !activa && tree.mode === 'home' && coincide('app/home') >= 0);
 
-        var mods = (tree.menu || []).map(function (m) { return moduloHTML(m, activa, estado); }).join('');
+        var mods = (tree.menu || []).map(function (m, i) { return moduloHTML(m, activa, estado, i); }).join('');
 
         var pie = (tree.extras || []).map(function (s) {
             return itemHTML(s, s.route === activa || (marca === 'perfil' && norma(s.route) === 'app/perfil') || (marca === 'configuracion' && norma(s.route) === 'app/configuracion'));
@@ -914,6 +943,48 @@
             nodo.classList.toggle('is-open', open);
             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
             estado.open[llave] = open;
+
+            if (open && !estaAbierto()) exclusivo(nodo);
+        }
+
+        /*  Contraido: un solo modulo y un solo submodulo abiertos a la vez
+            (ley de Miller / Hick: pocas opciones a la vista). Al abrir uno se
+            cierran sus hermanos; al abrir un modulo queda abierto solo su
+            submodulo actual, o el primero. */
+        function cerrarNodo(n) {
+            var head = n.querySelector(':scope > [data-llave], :scope > [data-grp]');
+
+            n.classList.remove('is-open');
+            if (!head) return;
+            head.setAttribute('aria-expanded', 'false');
+            estado.open[head.dataset.llave || head.dataset.grp] = false;
+        }
+
+        function exclusivo(nodo) {
+            var clase = nodo.classList.contains('menu-rail-mod') ? 'menu-rail-mod' : 'menu-rail-grp';
+
+            nodo.parentNode.querySelectorAll(':scope > .' + clase + '.is-open').forEach(function (n) {
+                if (n !== nodo) cerrarNodo(n);
+            });
+
+            if (clase !== 'menu-rail-mod') return;
+
+            var grps  = nodo.querySelectorAll('.menu-rail-grp');
+            var queda = nodo.querySelector('.menu-rail-grp > .menu-rail-grp-head.is-current');
+            queda = queda ? queda.parentNode : nodo.querySelector('.menu-rail-grp.is-open') || grps[0];
+
+            grps.forEach(function (n) {
+                if (n === queda) {
+                    if (!n.classList.contains('is-open')) {
+                        var h = n.querySelector(':scope > [data-grp]');
+                        n.classList.add('is-open');
+                        h.setAttribute('aria-expanded', 'true');
+                        estado.open[h.dataset.grp] = true;
+                    }
+                } else if (n.classList.contains('is-open')) {
+                    cerrarNodo(n);
+                }
+            });
         }
 
         /* Delegado sobre el menu: el markup se regenera, los listeners no.
