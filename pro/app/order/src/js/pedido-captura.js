@@ -627,6 +627,9 @@ class OrderForm extends Templates {
 
         // Ventas arma su propio ticket y no lo usa.
         this.twoTabs = true;
+
+        // En la lista: los productos (posTicketLines rehace su contenedor) y debajo la nota del pedido.
+        $('#posOrderTkLines').html('<div id="posOrderTkList"></div><div id="posOrderTkNote" class="ord-tk-note"></div>');
     }
 
     // -- Pasos del ticket --
@@ -681,7 +684,7 @@ class OrderForm extends Templates {
     }
 
     /*  La pestaña «Datos del pedido»: los campos sin encabezado (la pestaña ya
-        dice qué es), «Continuar con la captura» y la nota abajo. */
+        dice qué es) y «Continuar con la captura». La nota va en «Lista del pedido». */
     ticketForm() {
         const o        = this.order;
         const branches = this.branchOptions();
@@ -704,8 +707,16 @@ class OrderForm extends Templates {
                 { opc: 'input', id: 'of_delivery_time', lbl: 'Hora', type: 'time', class: 'col-6', value: o ? String(o.delivery_time || '').slice(0, 5) : '' },
                 { opc: 'select', id: 'of_delivery_method', lbl: 'Entrega', class: 'col-12', data: [{ id: '0', valor: 'Recoge en sucursal' }, { id: '1', valor: 'Envío a domicilio' }], value: o ? String(Number(o.delivery_method) === 1 ? 1 : 0) : '0' },
                 { opc: 'input', id: 'of_location', lbl: 'Dirección de envío', class: 'col-12', required: false, placeholder: 'Calle, número, colonia y referencias', value: o ? o.location || '' : '' },
-                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 5, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' },
                 { opc: 'button', id: 'btnOfNext', class: 'col-12', text: 'Continuar con la captura', color_btn: 'primary', onClick: () => this.toList() }
+            ]
+        });
+
+        this.coffeeForm({
+            parent: 'posOrderTkNote',
+            id:     'formOrderNote',
+            class:  'grid grid-cols-12',
+            json: [
+                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 3, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' }
             ]
         });
 
@@ -830,7 +841,7 @@ class OrderForm extends Templates {
 
     renderLines() {
         this.posTicketLines({
-            parent:   'posOrderTkLines',
+            parent:   'posOrderTkList',
             id:       'posOrderLines',
             json:     this.lines.map((line, i) => this.lineView(line, i)),
             onUpdate: (index, quantity) => this.setQuantity(index, quantity),

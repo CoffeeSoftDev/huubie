@@ -688,6 +688,11 @@ body.dark-mode .ord-branch-turn.is-none { color: #A8A29E; background: rgba(255, 
 body.dark-mode .ord-who-note { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-who-note { background: rgb(255 255 255 / .03); border-color: rgb(255 255 255 / .10); }
 
+/* Nota del pedido en «Lista del pedido», debajo de los productos. */
+.ord-tk-note { padding: 12px 16px 14px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
+.ord-tk-note textarea { resize: vertical; }
+body.dark-mode .ord-tk-note { border-color: rgb(255 255 255 / .10); }
+
 /* -- Captura: línea de un día anterior (OrderForm.renderLines, lockOld) --
    Los botones se ven apagados pero reciben el clic: así sale el aviso «Queda fijo».
    El #id gana al hover de pos-ticket.js (button.pos-tkl-step.is-del:hover). */
@@ -4123,6 +4128,20 @@ body.dark-mode #viewsOrders #viewTabsOrders > button[data-state="active"] svg { 
 .ord-board-filters { flex: 1 1 480px; max-width: 600px; min-width: 0; }
 .ord-board-hint { display: flex; align-items: center; gap: 4px; margin: 0 0 8px auto; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
 .ord-board-hint svg { width: 14px; height: 14px; }
+
+/* «Ver por»: Estado del pago | Estado de entrega. Etiqueta arriba, como los filtros de al lado. */
+.ord-board-mode { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ord-board-mode-lbl { font-size: 12px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); }
+.ord-board-mode-seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-100, 245 245 244)); }
+.ord-board-mode-seg button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 7px; background: transparent; font-size: 13px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
+.ord-board-mode-seg button svg { width: 15px; height: 15px; }
+.ord-board-mode-seg button:hover { color: rgb(var(--gray-900, 28 25 23)); }
+.ord-board-mode-seg button.is-on { background: #FFFFFF; color: var(--po-brand-ink, #5B21B6); box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 0 0 1px rgb(0 0 0 / .04); }
+.ord-board-mode-seg button:focus-visible { outline: 2px solid var(--po-brand, #7C3AED); outline-offset: 1px; }
+body.dark-mode .ord-board-mode-lbl { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-board-mode-seg { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-board-mode-seg button { color: var(--dk-text-soft, #D1D5DB); }
+body.dark-mode .ord-board-mode-seg button.is-on { background: rgb(255 255 255 / .10); color: #FFFFFF; box-shadow: none; }
 
 .ord-board { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 10px; transition: opacity .15s ease; scrollbar-width: thin; scrollbar-color: #C7CCD9 transparent; }
 .ord-board.is-loading { opacity: .55; }
