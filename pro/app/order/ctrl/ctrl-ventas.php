@@ -43,8 +43,10 @@ if (is_file(__DIR__ . '/../mdl/mdl-lealtad-whatsapp.php')) require_once __DIR__ 
       - La propina va aparte del total (tip_amount): los pagos suman total + propina.
         El corte la reparte entre los pagos (qDayMethods).
       - Descuento: uno por venta, con motivo y tope (max_percent sobre el subtotal).
-        Un motivo con requires_authorization lo aplica solo quien tiene
-        «Autorizar descuento» en pos-ventas (core::AUTH_DISCOUNT; hoy Dueño y Supervisor).
+        Un motivo con requires_authorization (Cortesía) lo autoriza ahí mismo
+        quien tiene «Autorizar descuento» en pos-ventas (hoy Dueño y Supervisor)
+        con su contraseña: authorizeDiscount da un pase que viaja como auth
+        (core::discountAuthorize / discountPass).
       - Descuento por producto: cada renglon puede traer el suyo, con las mismas
         reglas pero sobre su importe (precio × cantidad). Se guarda en detail_sale
         (discount_amount, discount_percent, discount_reason_id). El subtotal de la
@@ -213,7 +215,11 @@ class ctrl extends core {
                 'methods'       => $methods,
                 'wallet_method' => $purse ? ['id' => (int) $purse['id'], 'name' => $purse['name'], 'code' => $purse['code'], 'is_cash' => 0] : null,
                 'reasons'       => $this->qDiscountReasons($this->companyId()),
-                'can_authorize' => $this->needSales(self::AUTH_DISCOUNT) === null,
+                // Quién puede autorizar Cortesía (y todo motivo que pide autorización) con su contraseña; user_id: quien cobra, sale elegido si autoriza.
+                'authorizers'   => $this->discountAuthorizers(self::SALES),
+                'user_id'       => $this->userId(),
+                // El Dueño que cobra autoriza él mismo: no se le pide contraseña.
+                'self_auth'     => $this->selfAuthorizes(),
                 // Formas de dejar saldo (plan-ventas-saldo.html): el anticipo mínimo y si este rol puede vender a crédito.
                 'balance'       => [
                     'layaway_min' => $this->qLayawayMinPercent($this->branchId()),
@@ -405,6 +411,16 @@ class ctrl extends core {
         }
 
         return null;
+    }
+
+    // -- Autorizar un descuento (Cortesía) --
+
+    // Un Dueño o Supervisor con su contraseña, desde «Aplicar descuento» (core::discountAuthorize).
+    public function authorizeDiscount() {
+        $fail = $this->needSales('create') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        return $this->discountAuthorize(self::SALES);
     }
 
     // -- Cobrar la venta --
@@ -652,6 +668,9 @@ class ctrl extends core {
             return $done;
         }, 'No se pudo registrar la venta.');
 
+        // La venta quedó: las autorizaciones que usó (Cortesía) ya no sirven para otra.
+        if ((int) ($answer['status'] ?? 0) === 200) $this->passSpend();
+
         $this->rememberToken($token, $answer);
 
         return $answer;
@@ -683,8 +702,8 @@ class ctrl extends core {
                 $applied ? $applied['percent'] : 0,
                 $applied ? $applied['reason_id'] : null,
                 $applied ? $applied['note'] : null,
-                // La promo por monto la pone el sistema: nadie la autorizó.
-                $applied && empty($applied['promotion_id']) ? $userId : null,
+                // La promo por monto la pone el sistema: nadie la autorizó. Cortesía: quien la autorizó con su contraseña.
+                $applied && empty($applied['promotion_id']) ? (!empty($applied['auth']) ? $applied['auth']['user_id'] : $userId) : null,
                 $applied['promotion_id'] ?? null,
                 $in['tip'], $sale['total'],
                 $sale['card'] ? (int) $sale['card']['id'] : null,
@@ -720,7 +739,7 @@ class ctrl extends core {
             ]), 'addSale line');
 
             // El regalo de nivel va en la bitácora de la tarjeta (cardText), no como descuento.
-            if ($off && empty($line['gift'])) $cuts[] = $line['name'] . ' −' . money($off['amount']) . ' (' . $off['percent'] . ' %) · Motivo: ' . $off['reason'];
+            if ($off && empty($line['gift'])) $cuts[] = $line['name'] . ' −' . money($off['amount']) . ' (' . $off['percent'] . ' %) · Motivo: ' . $off['reason'] . (!empty($off['auth']) ? ' · Autorizó: ' . $off['auth']['name'] : '');
 
             if ($promo && $promo['amount'] > 0) $promos[$promo['name']][] = $line['name'] . ' −' . money($promo['amount']);
         }
@@ -952,10 +971,6 @@ class ctrl extends core {
 
         if (!$reason) return $this->fail(422, "{$pos}: ese motivo de descuento ya no existe.");
 
-        if ((int) $reason['requires_authorization'] === 1 && $this->needSales(self::AUTH_DISCOUNT) !== null) {
-            return $this->fail(403, "{$pos}: el motivo «{$reason['name']}» lo autoriza un Dueño o Supervisor.");
-        }
-
         $amount = $mode === 'percent' ? round($gross * $value / 100, 2) : $value;
         $cap    = round($gross * (float) $reason['max_percent'] / 100, 2);
 
@@ -965,11 +980,20 @@ class ctrl extends core {
         }
         if ($amount > $gross + 0.005) return $this->fail(422, "{$pos}: el descuento no puede ser mayor que el importe.");
 
+        // Cortesía (o el motivo que pida autorización): el pase de quien autorizó, hasta el monto que autorizó.
+        $auth = null;
+
+        if ((int) $reason['requires_authorization'] === 1) {
+            $auth = $this->discountPass($raw['auth'] ?? '', $reason, $amount, $pos);
+            if (isset($auth['status'])) return $auth;
+        }
+
         return [
             'reason_id' => (int) $reason['id'],
             'reason'    => $reason['name'],
             'amount'    => $amount,
-            'percent'   => $gross > 0 ? round($amount / $gross * 100, 2) : 0
+            'percent'   => $gross > 0 ? round($amount / $gross * 100, 2) : 0,
+            'auth'      => $auth
         ];
     }
 
@@ -1027,7 +1051,10 @@ class ctrl extends core {
         if ($percent !== null && $percent > 100)   return $this->fail(422, 'El descuento no puede pasar de 100 %.');
         if ($this->tooLong($note, 255))            return $this->fail(422, 'La nota del descuento admite hasta 255 caracteres.');
 
-        return ['reason_id' => $reasonId, 'percent' => $percent, 'amount' => $amount, 'note' => $note === '' ? null : $note];
+        return [
+            'reason_id' => $reasonId, 'percent' => $percent, 'amount' => $amount, 'note' => $note === '' ? null : $note,
+            'auth'      => isset($raw['auth']) ? (string) $raw['auth'] : ''
+        ];
     }
 
     // El descuento contra su motivo y su tope, o la respuesta de error.
@@ -1039,10 +1066,6 @@ class ctrl extends core {
         }
 
         if (!$reason) return $this->fail(422, 'Ese motivo de descuento ya no existe.');
-
-        if ((int) $reason['requires_authorization'] === 1 && $this->needSales(self::AUTH_DISCOUNT) !== null) {
-            return $this->fail(403, 'El motivo «' . $reason['name'] . '» lo autoriza un Dueño o Supervisor.');
-        }
 
         $amount = $discount['percent'] !== null ? round($subtotal * $discount['percent'] / 100, 2) : $discount['amount'];
         $cap    = round($subtotal * (float) $reason['max_percent'] / 100, 2);
@@ -1057,9 +1080,18 @@ class ctrl extends core {
 
         if ($total < 0) return $this->fail(422, 'El descuento no puede ser mayor que el total.');
 
+        // Cortesía (o el motivo que pida autorización): el pase de quien autorizó, hasta el monto que autorizó.
+        $auth = null;
+
+        if ((int) $reason['requires_authorization'] === 1) {
+            $auth = $this->discountPass($discount['auth'], $reason, $amount);
+            if (isset($auth['status'])) return $auth;
+        }
+
         $percent = $subtotal > 0 ? round($amount / $subtotal * 100, 2) : 0;
         $text    = 'Descuento de ' . money($amount) . ' (' . $percent . ' %) · Motivo: ' . $reason['name'] . '.';
 
+        if ($auth) $text .= ' Autorizó: ' . $auth['name'] . '.';
         if ($discount['note'] !== null) $text .= ' Nota: ' . $discount['note'] . '.';
 
         return [
@@ -1069,7 +1101,8 @@ class ctrl extends core {
             'percent'   => $percent,
             'note'      => $discount['note'],
             'total'     => $total,
-            'text'      => $text
+            'text'      => $text,
+            'auth'      => $auth
         ];
     }
 

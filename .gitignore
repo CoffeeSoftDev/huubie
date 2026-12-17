@@ -54,3 +54,9 @@ imagelab/uploads/
 imagelab/data/*.sqlite
 imagelab/data/*.sqlite-wal
 imagelab/data/*.sqlite-shm
+
+# Huubie Impresión (programa de la caja): dependencias y lo que arma el instalador.
+impresion/node_modules/
+impresion/dist/
+# Su instalador para el enlace de descarga de pro (lo copia npm run instalador; en el servidor se sube a mano).
+pro/descargas/*.exe

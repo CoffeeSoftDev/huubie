@@ -46,6 +46,7 @@ class Orders extends Templates {
         this.PROJECT_NAME = 'Orders';
         this.rangeKey     = 'pro:pedidos:range:v1';
         this.backKey      = 'pro:pedidos:regreso:v1';   // filtros al ir a editar (keepFilters)
+        this.tableKey     = 'pro:pedidos:tabla:v1';     // orden, página y registros por página de la tabla (tableState)
         this.ranges       = { today: 'Hoy', yesterday: 'Ayer', week: 'Semana actual', month: 'Mes actual', lastMonth: 'Mes anterior' };
         this.request      = 0;
         this.searchTimer  = null;
@@ -141,8 +142,6 @@ class Orders extends Templates {
                         children: [
                             // dataTables_wrapper: el selector movido conserva el estilo de DataTables y de compact.css.
                             { type: 'div', id: `length${this.PROJECT_NAME}`, class: 'ord-dt-length dataTables_wrapper' },
-                            // Leyenda del punto verde del folio: lsOrders la enciende si algún pedido lo trae.
-                            { type: 'div', id: `legend${this.PROJECT_NAME}`, class: 'ord-dt-legend', html: '<span class="ord-dot"></span>Pedido del turno abierto' },
                             { type: 'div', id: `searchBox${this.PROJECT_NAME}`, class: 'ord-dt-search' }
                         ]
                     },
@@ -191,6 +190,16 @@ class Orders extends Templates {
         if (this.can('create')) {
             data.push({ opc: 'button', id: 'btnNewOrder', class: col, text: 'Nuevo pedido', icon: 'icon-plus', color_btn: 'primary', onClick: () => orderForm.add() });
         }
+
+        // Simbología de la tabla, en el hueco derecho de la barra, a la altura de los campos (order.css › .ord-fb-legends).
+        // lsOrders enciende cada leyenda solo si alguna fila la trae: el punto verde del folio y el pastel morado del cliente.
+        data.push({
+            opc:   'div',
+            id:    `legends${this.PROJECT_NAME}`,
+            class: 'ord-fb-legends',
+            html:  `<span id="legend${this.PROJECT_NAME}" class="ord-dt-legend"><span class="ord-dot"></span>Pedido del turno abierto</span>`
+                 + `<span id="cakeLegend${this.PROJECT_NAME}" class="ord-dt-legend ord-dt-cake"><i data-lucide="cake" class="w-3.5 h-3.5 text-blue-600"></i>Pastel personalizado</span>`
+        });
 
         this.createfilterBar({
             parent:     `filterBar${this.PROJECT_NAME}`,
@@ -529,6 +538,7 @@ class Orders extends Templates {
 
         // La leyenda solo se ve si alguna fila trae el punto (pedido del turno abierto).
         $(`#legend${this.PROJECT_NAME}`).toggleClass('is-on', loaded && (data.row || []).some((row) => String(row.Folio || '').includes('ord-dot')));
+        $(`#cakeLegend${this.PROJECT_NAME}`).toggleClass('is-on', loaded && (data.row || []).some((row) => String(row.Cliente || '').includes('data-lucide="cake"')));
 
         if (!loaded || !data.row || !data.row.length) return;
 
@@ -547,13 +557,16 @@ class Orders extends Templates {
         // Fechas, horas, folio y montos ordenan por el valor del ctrl, no por el texto ("28/oct/2026").
         $(`#tb${this.PROJECT_NAME} tbody [data-order]`).each((i, el) => $(el).closest('td').attr('data-order', el.dataset.order));
 
-        // Orden por columna como simple_data_table_filter. order: [] respeta el orden del ctrl al cargar.
+        // Orden por columna como simple_data_table_filter. Sin orden guardado, order: [] respeta el del ctrl.
         // La búsqueda sigue en el servidor (#ord_q): encuentra pedidos fuera del periodo.
+        const state = this.tableState($(`#tb${this.PROJECT_NAME} thead th`).length);
+        const same  = state.filters === JSON.stringify(filters);
+
         const table = $(`#tb${this.PROJECT_NAME}`).DataTable({
             dom:          'l<"ord-dt-scroll"t><"ord-dt-foot"ip>',
-            pageLength:   this.pageLength,
+            pageLength:   state.length,
             lengthMenu:   [10, 15, 25, 50],
-            order:        [],
+            order:        state.order,
             columnDefs:   [{ targets: -1, orderable: false }],
             searching:    false,
             lengthChange: true,
@@ -572,10 +585,53 @@ class Orders extends Templates {
                 $('ul.ct3-dropdown-menu').addClass('hidden');
                 if (window.lucide) lucide.createIcons();
             }
-        }).on('length.dt', (e, settings, len) => { this.pageLength = len; });
+        });
+
+        // Mismos filtros = la tabla se refrescó por un cambio (entrega, cobro, editar): sigue en la misma página.
+        // Otra búsqueda o filtro empieza en la primera.
+        if (same && state.page > 0 && state.page < table.page.info().pages) table.page(state.page).draw('page');
+
+        table.on('order.dt page.dt length.dt', () => setTimeout(() => this.saveTableState(table, filters)));
+        this.saveTableState(table, filters);
 
         // DataTables enlaza el cambio en el propio <select>: moverlo no le quita el evento.
         $(`#length${this.PROJECT_NAME}`).append($(table.table().container()).find('.dataTables_length'));
+    }
+
+    /*  El estado de la tabla en la pestaña (sessionStorage): sobrevive al
+        refresco de lsOrders (entrega, cobro, búsqueda) y al ir a editar y
+        regresar. cols = columnas de la tabla nueva: un orden que ya no cabe
+        (o sobre la de operaciones, la última) se descarta. */
+    tableState(cols) {
+        const state = { order: [], length: this.pageLength, page: 0, filters: '' };
+
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(this.tableKey) || '{}') || {};
+            const order = Array.isArray(saved.order) ? saved.order : [];
+            const valid = order.every((o) => Array.isArray(o) && Number.isInteger(o[0]) && o[0] >= 0 && o[0] < cols - 1 && ['asc', 'desc'].includes(o[1]));
+
+            if (valid) state.order = order.map((o) => [o[0], o[1]]);
+            if ([10, 15, 25, 50].includes(saved.length)) state.length = saved.length;
+            if (Number.isInteger(saved.page) && saved.page > 0) state.page = saved.page;
+            if (typeof saved.filters === 'string') state.filters = saved.filters;
+        } catch (e) {
+            return state;
+        }
+
+        return state;
+    }
+
+    saveTableState(table, filters) {
+        try {
+            sessionStorage.setItem(this.tableKey, JSON.stringify({
+                order:   table.order(),
+                length:  table.page.len(),
+                page:    table.page(),
+                filters: JSON.stringify(filters)
+            }));
+        } catch (e) {
+            // Sin almacenamiento la tabla vuelve a su orden de siempre en cada refresco.
+        }
     }
 
     // -- Complements --

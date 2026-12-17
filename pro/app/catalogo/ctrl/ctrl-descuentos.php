@@ -4,14 +4,32 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-catalogo.php';
 
-// Pestaña Descuentos: motivos de descuento por empresa; company_id NULL es plantilla de Huubie.
+/*  Pestaña Descuentos: motivos de descuento por empresa, con su tope (%) y si
+    piden autorización. Son los que ofrecen el cobro de Pedidos y Ventas.
+
+    - company_id NULL es plantilla de Huubie. Al editarla, activarla o
+      desactivarla se guarda la copia de la empresa (misma clave), que la
+      reemplaza solo para ella. Las demás empresas siguen con la plantilla.
+    - Dar de alta, editar y activar/desactivar piden la casilla «Autorizar
+      descuento» de Nueva Venta (core-order.php AUTH_DISCOUNT; hoy Dueño y
+      Supervisor): quien tiene tope no puede subírselo. Sin ella la lista se ve,
+      sin botones. */
 class ctrl extends core {
+
+    // Misma casilla que core-order.php (AUTH_DISCOUNT), en la sección de Nueva Venta.
+    const SALES         = 'pos-ventas';
+    const AUTH_DISCOUNT = 'autorizar-descuento';
+
+    public function formOptions() {
+        return ['status' => 200, 'can' => $this->canManage()];
+    }
 
     public function lsDiscounts() {
         $fail = $this->needCompany();
         if ($fail) return $fail;
 
         $company = $this->companyId();
+        $can     = $this->canManage();
         $row     = [];
 
         foreach ($this->qListDiscounts($company, $this->activeFilter()) as $item) {
@@ -24,7 +42,7 @@ class ctrl extends core {
                 'Autorización' => yesNo($item['requires_authorization']),
                 'Origen'       => originBadge($item['company_id']),
                 'Estado'       => renderActive($item['active']),
-                'a'            => $this->rowActions('discounts', $id, $item['active'], $this->isTemplate($item))
+                'a'            => $can ? $this->rowActions('discounts', $id, $item['active']) : []
             ];
         }
 
@@ -32,13 +50,13 @@ class ctrl extends core {
     }
 
     public function getDiscount() {
-        $data = $this->qGetDiscount($this->postId(), $this->companyId());
+        $data = $this->findDiscount($this->postId());
 
         return $data ? ['status' => 200, 'data' => $data] : $this->fail(404, 'El descuento no existe.');
     }
 
     public function addDiscount() {
-        $fail = $this->needCompany();
+        $fail = $this->needCompany() ?: $this->needPermission();
         if ($fail) return $fail;
 
         $in = $this->discountInput();
@@ -58,52 +76,87 @@ class ctrl extends core {
     }
 
     public function editDiscount() {
-        $fail = $this->needCompany();
+        $fail = $this->needCompany() ?: $this->needPermission();
         if ($fail) return $fail;
 
-        $id   = $this->postId();
-        $fail = $this->changeBlocked($id);
-        if ($fail) return $fail;
+        $item = $this->findDiscount($this->postId());
+        if (!$item) return $this->fail(404, 'El descuento no existe.');
 
         $in = $this->discountInput();
         if (isset($in['status'])) return $in;
 
-        $dup = $this->duplicateError($in, $id);
+        // La clave une a la copia con su plantilla: si cambiara, la plantilla volvería a salir en caja.
+        if ((int) $item['from_template'] === 1) $in['code'] = $item['code'];
+
+        $dup = $this->duplicateError($in, (int) $item['id']);
         if ($dup) return $dup;
 
-        return $this->attempt(function () use ($in, $id) {
-            $this->must($this->qUpdateDiscount([
-                'values' => ['code', 'name', 'max_percent', 'requires_authorization', 'updated_at = NOW()'],
-                'where'  => ['id'],
-                'data'   => [$in['code'], $in['name'], $in['max_percent'], $in['requires_authorization'], $id]
-            ]), 'editDiscount');
+        return $this->attempt(function () use ($in, $item) {
+            $this->saveDiscount($item, $in, 'editDiscount');
 
             return $this->ok('Descuento actualizado.');
         }, 'No se pudo guardar el descuento.');
     }
 
     public function statusDiscount() {
-        $fail = $this->needCompany();
+        $fail = $this->needCompany() ?: $this->needPermission();
         if ($fail) return $fail;
 
-        $id   = $this->postId();
-        $fail = $this->changeBlocked($id);
-        if ($fail) return $fail;
+        $item = $this->findDiscount($this->postId());
+        if (!$item) return $this->fail(404, 'El descuento no existe.');
 
         $active = $this->flag('active');
 
-        return $this->attempt(function () use ($active, $id) {
-            $this->must($this->qUpdateDiscount([
-                'values' => ['active', 'updated_at = NOW()'],
-                'where'  => ['id'],
-                'data'   => [$active, $id]
-            ]), 'statusDiscount');
+        return $this->attempt(function () use ($active, $item) {
+            $this->saveDiscount($item, ['active' => $active], 'statusDiscount');
 
             return $this->ok($active === 1 ? 'Descuento activado.' : 'Descuento desactivado.');
         }, 'No se pudo cambiar el estado del descuento.');
     }
 
     // -- Auxiliares --
+
+    private function canManage() {
+        return Permission::can(self::SALES, self::AUTH_DISCOUNT);
+    }
+
+    private function needPermission() {
+        return $this->canManage() ? null : $this->fail(403, 'Los motivos y sus topes los cambia quien autoriza descuentos: el Dueño o el Supervisor.');
+    }
+
+    // El motivo como lo tiene la empresa: si ya reemplazó la plantilla, su copia (la página pudo abrirse antes).
+    private function findDiscount($id) {
+        $item = $this->qGetDiscount($id, $this->companyId());
+
+        if (!$this->isTemplate($item)) return $item;
+
+        $own = $this->qOwnDiscountId($this->companyId(), $item['code']);
+
+        return $own ? $this->qGetDiscount((int) $own['id'], $this->companyId()) : $item;
+    }
+
+    // Guarda los cambios. Sobre una plantilla crea la copia de la empresa, que la reemplaza solo para ella.
+    private function saveDiscount($item, $changes, $what) {
+        if ($this->isTemplate($item)) {
+            $copy = array_merge([
+                'code'                   => $item['code'],
+                'name'                   => $item['name'],
+                'max_percent'            => $item['max_percent'],
+                'requires_authorization' => $item['requires_authorization'],
+                'company_id'             => $this->companyId(),
+                'active'                 => 1
+            ], $changes);
+
+            $this->must($this->qCreateDiscount(['values' => array_keys($copy), 'data' => array_values($copy)]), $what);
+            return;
+        }
+
+        $this->must($this->qUpdateDiscount([
+            'values' => array_merge(array_keys($changes), ['updated_at = NOW()']),
+            'where'  => ['id'],
+            'data'   => array_merge(array_values($changes), [(int) $item['id']])
+        ]), $what);
+    }
 
     // Devuelve los campos del descuento o una respuesta de error (trae 'status').
     private function discountInput() {
@@ -145,15 +198,6 @@ class ctrl extends core {
         return $this->isTemplate($dup)
             ? $this->fail(409, 'Ya existe una plantilla de Huubie con esa clave.')
             : $this->duplicated($dup, 'un descuento con esa clave');
-    }
-
-    // Respuesta de error si el descuento no existe en la empresa o es plantilla; null si se puede cambiar.
-    private function changeBlocked($id) {
-        $item = $this->qGetDiscount($id, $this->companyId());
-
-        if (!$item) return $this->fail(404, 'El descuento no existe.');
-
-        return $this->isTemplate($item) ? $this->lockedTemplate() : null;
     }
 
     // Hasta 2 decimales, sin ceros de relleno: 12.50 -> 12.5%; 20.00 -> 20%.

@@ -204,7 +204,9 @@ class OrderPay extends Templates {
         this.canPay       = !!data.can_pay;
         this.payBlock     = data.pay_block || null;
         this.reasons      = data.reasons || [];
-        this.canAuthorize = !!data.can_authorize;
+        this.authorizers  = data.authorizers || [];   // quién autoriza Cortesía con su contraseña (openAuth)
+        this.userId       = Number(data.user_id) || 0;
+        this.selfAuth     = !!data.self_auth;              // el Dueño que cobra autoriza él mismo: sin contraseña
         this.discBlock    = data.disc_block || '';
         this.fromDetail   = fromDetail;
         this.token        = ordToken();
@@ -401,6 +403,8 @@ class OrderPay extends Templates {
         this.fresh       = true;
         this.discOpen    = false;
         this.discMode    = 'percent';
+        this.discAuth    = null;    // la autorización de Cortesía: {token, user, amount, reason_id}
+        this.authCalc    = null;    // la ventana «Autorizar descuento» abierta, con su cálculo
         this.confirmCalc = null;
         this.delPay      = null;
         this.busy        = false;
@@ -411,9 +415,11 @@ class OrderPay extends Templates {
         orderTurn.touch();
     }
 
-    // Al liquidar, ¿se pregunta si ya se entregó? Solo sin entregar y con permiso de entregar (update). Ventas no entrega.
+    // Al liquidar, ¿se pregunta si ya se entregó? Solo sin entregar, con permiso de entregar (update) y si se entrega HOY. Ventas no entrega.
     asksDeliver() {
-        return !this.o.delivered && orders.can('update');
+        const today = (typeof dataInit !== 'undefined' && dataInit && dataInit.today) || moment().format('YYYY-MM-DD');
+
+        return !this.o.delivered && orders.can('update') && String(this.o.delivery || '').slice(0, 10) === today;
     }
 
     // -- Textos (Ventas los cambia) --
@@ -531,16 +537,22 @@ class OrderPay extends Templates {
         if (cut > o.total + 0.005)                    return fail('El descuento no puede ser mayor que el total.');
         if (ordRound(o.total - cut) + 0.005 < o.paid) return fail(`Con ese descuento el total queda debajo de lo ya abonado (${money(o.paid)}).`);
 
-        if (Number(reason.requires_authorization) === 1 && !this.canAuthorize) {
-            return fail(`«${reason.name}» lo autoriza un Dueño o Supervisor.`);
-        }
+        // Cortesía: la autoriza un Dueño o Supervisor con su contraseña al cobrar (openAuth); sirve mientras no pase del monto.
+        // El Dueño que cobra la autoriza él mismo: sin contraseña (selfAuth).
+        const a    = this.discAuth;
+        const auth = Number(reason.requires_authorization) === 1 && !this.selfAuth;
+        const ok   = auth && a && Number(a.reason_id) === Number(reason.id) && cut <= Number(a.amount) + 0.005;
 
         return {
-            amount:  cut,
-            error:   '',
-            reason:  reason,
-            value:   value,
-            percent: o.subtotal > 0 ? ordRound(cut / o.subtotal * 100) : 0
+            amount:   cut,
+            error:    '',
+            reason:   reason,
+            value:    value,
+            percent:  o.subtotal > 0 ? ordRound(cut / o.subtotal * 100) : 0,
+            auth:     ok ? a.token : '',
+            authUser: ok ? a.user : '',
+            selfAuth: Number(reason.requires_authorization) === 1 && this.selfAuth,
+            needAuth: auth && !ok
         };
     }
 
@@ -603,7 +615,7 @@ class OrderPay extends Templates {
             +       '<p class="pa-head-meta">'
             +         (this.draft && !this.draft.edit
                 ? `<span>${this.ico('file-text')}<b>Pedido nuevo</b> · se guarda al cobrar</span>`
-                : `<span>${this.ico('file-text')}Folio <b>#${this.prefix()}${esc(o.folio)}</b></span>`)
+                : `<span>${this.ico('file-text')}Folio <b>${this.prefix()}${esc(o.folio)}</b></span>`)
             +         `<span class="is-client">${this.ico('user')}<em>${esc(o.customer || this.noClient())}</em></span>`
             +         (day ? `<span>${this.ico('calendar')}Entrega ${day}</span>` : '')
             +       '</p>'
@@ -793,7 +805,7 @@ class OrderPay extends Templates {
 
     discHtml() {
         const seg = (mode, text) => `<button type="button" class="pa-seg-btn${this.discMode === mode ? ' is-active' : ''}" data-act="mode" data-value="${mode}">${text}</button>`;
-        const opt = (r) => `<option value="${esc(r.id)}">${esc(r.name)} · ${Number(r.requires_authorization) === 1 ? 'pide autorización' : `hasta ${Number(r.max_percent)} %`}</option>`;
+        const opt = (r) => `<option value="${esc(r.id)}">${esc(r.name)} · ${Number(r.requires_authorization) === 1 && !this.selfAuth ? 'pide autorización' : `hasta ${Number(r.max_percent)} %`}</option>`;
 
         return `<div class="pa-disc" id="paDisc"${this.discOpen ? '' : ' hidden'}>`
             +   `<select id="paReason" class="pa-input" aria-label="Motivo del descuento"><option value="">Motivo del descuento</option>${this.reasons.map(opt).join('')}</select>`
@@ -1302,7 +1314,7 @@ class OrderPay extends Templates {
             ? (disc ? `¿Guardar ${what} y aplicar descuento?` : `¿Guardar ${what} y registrar pago?`)
             : (disc ? '¿Aplicar descuento?' : '¿Registrar pago?');
         const yes   = draft ? 'Sí, guardar' : (disc ? 'Sí, aplicar' : 'Sí, registrar');
-        const tag   = fresh ? 'Pedido nuevo' : `#${this.prefix()}${esc(o.folio)}`;
+        const tag   = fresh ? 'Pedido nuevo' : `${this.prefix()}${esc(o.folio)}`;
         const name  = (id) => { const m = this.methodOf(id); return m ? esc(m.name) : 'Pago'; };
         const row   = (dt, dd, rowCls = '', ddCls = '') => `<div${rowCls ? ` class="${rowCls}"` : ''}><dt>${dt}</dt><dd${ddCls ? ` class="${ddCls}"` : ''}>${dd}</dd></div>`;
 
@@ -1557,10 +1569,15 @@ class OrderPay extends Templates {
 
         const d = c.d;
 
+        const who = d.authUser ? ` Autorizó ${esc(d.authUser)}.`
+            : d.needAuth ? ` «${esc(d.reason.name)}» lo autoriza un Dueño o Supervisor: al cobrar se pide su contraseña.`
+            : d.selfAuth ? ` «${esc(d.reason.name)}» lo autorizas tú como Dueño.`
+            : '';
+
         msg.className = `pa-disc-msg${d.error ? ' is-bad' : (d.amount ? ' is-ok' : '')}`;
         msg.innerHTML = d.error
             ? esc(d.error)
-            : (d.amount ? `Descuento de <b>${money(d.amount)}</b> (${d.percent} %). El total queda en ${money(c.total)}.` : 'Elige el motivo y escribe el descuento.');
+            : (d.amount ? `Descuento de <b>${money(d.amount)}</b> (${d.percent} %). El total queda en ${money(c.total)}.${who}` : 'Elige el motivo y escribe el descuento.');
 
         $('#paDiscBtn').toggleClass('is-on', this.discOpen).attr('aria-pressed', String(this.discOpen));
 
@@ -1696,6 +1713,7 @@ class OrderPay extends Templates {
             document.getElementById('paReason').focus({ preventScroll: true });
         } else {
             $('#paReason, #paDiscValue').val('');
+            this.discAuth = null;
 
             if (this.active === 'disc') this.active = this.homeId();
 
@@ -1746,6 +1764,9 @@ class OrderPay extends Templates {
 
         if (this.draft && this.noAmount(c)) return this.askDraft('');
         if (why) return this.warn(why);
+
+        // Cortesía sin autorizar: primero «Autorizar descuento»; con la contraseña buena sigue a la confirmación.
+        if (c.d.needAuth) return this.openAuth(c);
 
         c.note           = String($('#paNote').val() || '').trim();
         this.confirmCalc = c;
@@ -1869,7 +1890,8 @@ class OrderPay extends Templates {
                 reason_id: c.d.reason.id,
                 percent:   this.discMode === 'percent' ? c.d.value : '',
                 amount:    this.discMode === 'amount' ? c.d.value : '',
-                note:      ''
+                note:      '',
+                auth:      c.d.auth || ''
             })
             : '';
 
@@ -2007,12 +2029,114 @@ class OrderPay extends Templates {
             title:    '¿Marcar como entregado?',
             text:     `${this.noun()} ${this.prefix()}${this.o.folio || id} quedó liquidado. ¿Ya se le entregó al cliente?`,
             btn1Text: 'Sí, entregado',
-            btn2Text: 'Todavía no'
+            btn2Text: 'Todavía no',
+            okBg:     'sale-notice-done'
         });
 
         if (answer && answer.isConfirmed) return orderDetail.deliverNow(id, () => this.back());
 
         this.back();
+    }
+
+    // -- Autorizar el descuento (Cortesía) --
+
+    /*  Sobre la ventana de pagos, como «¿Quitar pago?»: quién autoriza (el
+        Dueño o un Supervisor de la sucursal; quien cobra sale elegido si
+        autoriza) y su contraseña. El ctrl la revisa (authorizeDiscount) y da un
+        pase para ese motivo y hasta ese monto, que viaja con el cobro. */
+    openAuth(c) {
+        if (this.authCalc || this.confirmCalc || this.delPay || this.busy) return;
+
+        const d      = c.d;
+        const people = this.authorizers;
+
+        if (!people.length) return this.warn(`No hay un Dueño o Supervisor con contraseña en esta sucursal: nadie puede autorizar «${d.reason.name}».`);
+
+        const me   = people.find((p) => Number(p.id) === this.userId);
+        const pick = me ? me.id : (people.length === 1 ? people[0].id : '');
+        const opts = people.map((p) => `<option value="${esc(p.id)}"${Number(p.id) === Number(pick) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+
+        this.authCalc = c;
+
+        $('#paWin').append(''
+            + '<div class="pa-confirm" id="paAuth" role="alertdialog" aria-modal="true" aria-labelledby="paAuthTitle">'
+            +   '<div class="pa-confirm-card">'
+            +     `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico('lock')}</div><h3 id="paAuthTitle">Autorizar descuento</h3>`
+            +       `<p>«${esc(d.reason.name)}» de <b>${money(d.amount)}</b> lo autoriza un Dueño o Supervisor con su contraseña.</p></div>`
+            +     '<div class="pa-field pa-del-field">'
+            +       this.label('Quién autoriza')
+            +       `<select id="paAuthUser" class="pa-input" aria-label="Quién autoriza"><option value="">— Elige —</option>${opts}</select>`
+            +     '</div>'
+            +     '<div class="pa-field pa-del-field">'
+            +       this.label('Su contraseña')
+            +       '<input type="password" id="paAuthKey" class="pa-input" placeholder="••••••••" autocomplete="one-time-code" spellcheck="false" aria-label="Contraseña">'
+            +       '<p class="pa-del-msg" id="paAuthMsg" hidden></p>'
+            +     '</div>'
+            +     '<div class="pa-confirm-foot">'
+            +       '<button type="button" class="pa-btn" data-act="auth-no">Cancelar</button>'
+            +       '<button type="button" class="pa-btn is-primary" id="paAuthYes" data-act="auth-yes">Autorizar</button>'
+            +     '</div>'
+            +   '</div>'
+            + '</div>');
+
+        this.icons();
+
+        $(pick ? '#paAuthKey' : '#paAuthUser').trigger('focus');
+    }
+
+    closeAuth() {
+        if (this.busy) return;
+
+        this.authCalc = null;
+        $('#paAuth').remove();
+
+        this.focusField(this.active);
+    }
+
+    // El aviso bajo la contraseña y el campo que falta, marcado.
+    authMissing(text, field) {
+        $('#paAuthMsg').text(text).prop('hidden', false);
+        $(field).addClass('is-bad').trigger('focus');
+    }
+
+    async authorize() {
+        if (this.busy || !this.authCalc) return;
+
+        const d    = this.authCalc.d;
+        const user = String($('#paAuthUser').val() || '');
+        const key  = String($('#paAuthKey').val() || '');
+
+        if (!user) return this.authMissing('Elige quién autoriza.', '#paAuthUser');
+        if (!key)  return this.authMissing('Escribe la contraseña de quien autoriza.', '#paAuthKey');
+
+        this.setBusy(true);
+        $('#paAuthYes').prop('disabled', true);
+
+        const data = await useFetch({
+            url:  this._link,
+            data: { opc: 'authorizeDiscount', reason_id: d.reason.id, amount: d.amount.toFixed(2), user_id: user, key: key }
+        });
+
+        this.setBusy(false);
+        $('#paAuthYes').prop('disabled', false);
+
+        if (!document.getElementById('paAuth')) return;
+
+        if (!data || data.status != 200 || !data.auth) {
+            const text = (data && data.message) || 'No se pudo revisar la contraseña. Revisa la conexión e intenta de nuevo.';
+
+            if (data && data.field === 'user') return this.authMissing(text, '#paAuthUser');
+
+            $('#paAuthKey').val('');
+            return this.authMissing(text, '#paAuthKey');
+        }
+
+        this.discAuth = data.auth;
+        this.authCalc = null;
+        $('#paAuth').remove();
+
+        this.paintCalc();
+        this.save();
     }
 
     // -- Quitar un pago (en la ventana) --
@@ -2110,7 +2234,7 @@ class OrderPay extends Templates {
         const settled  = same && Number(d.order.total) > 0 && ordRound(Number(d.order.total) - Number(d.order.paid)) <= 0.005;
         const key      = settled && this.keyOnSettled();
         const back     = () => orderDetail.show(orderId);
-        const subtitle = `${this.noun()} #${this.prefix()}${(same && d.order.folio) || orderId}${p ? ' · ' + p.method + ' ' + money(p.amount) : ''}`;
+        const subtitle = `${this.noun()} ${this.prefix()}${(same && d.order.folio) || orderId}${p ? ' · ' + p.method + ' ' + money(p.amount) : ''}`;
         const json     = [];
 
         if (key) json.push({ id: 'pd_key', lbl: 'Contraseña', class: 'w-full' });
@@ -2215,7 +2339,7 @@ class OrderPay extends Templates {
         this.csModal({
             id:         'modalOrderPayMethod',
             title:      'Cambiar forma de pago',
-            subtitle:   `${this.noun()} #${this.prefix()}${d.order.folio || orderId} · ${p.method || 'Sin método'} ${money(p.amount)}`,
+            subtitle:   `${this.noun()} ${this.prefix()}${d.order.folio || orderId} ·${p.method || 'Sin método'} ${money(p.amount)}`,
             lucideIcon: 'arrow-left-right',
             width:      'max-w-lg',
             saveText:   'Guardar',
@@ -2288,6 +2412,12 @@ class OrderPay extends Templates {
                 return;
             }
 
+            if (el.id === 'paAuthKey') {
+                $('#paAuthMsg').prop('hidden', true);
+                $('#paAuth .pa-input').removeClass('is-bad');
+                return;
+            }
+
             if (el.id === 'paNote' || !el.closest('#paPayForm')) return;
 
             if (el.dataset.field) {
@@ -2298,7 +2428,22 @@ class OrderPay extends Templates {
             }
         });
 
-        modal.on('change', '#paReason', () => this.paintCalc());
+        // Cortesía es regalar: al elegirla queda en 100 % (se puede cambiar).
+        modal.on('change', '#paReason', () => {
+            const reason = this.reasons.find((r) => String(r.id) === String($('#paReason').val()));
+
+            if (reason && String(reason.code).toUpperCase() === 'CORTESIA') {
+                this.discMode = 'percent';
+                $('#paDiscValue').val('100');
+            }
+
+            this.paintCalc();
+        });
+
+        modal.on('change', '#paAuthUser', () => {
+            $('#paAuthMsg').prop('hidden', true);
+            $('#paAuth .pa-input').removeClass('is-bad');
+        });
 
         modal.on('change', '#paCobro', (e) => this.pickBranch(Number(e.target.value)));
 
@@ -2343,6 +2488,8 @@ class OrderPay extends Templates {
             case 'del':         this.openDel(el.dataset.id); break;
             case 'del-no':      this.closeDel(); break;
             case 'del-yes':     this.removePay(); break;
+            case 'auth-no':     this.closeAuth(); break;
+            case 'auth-yes':    this.authorize(); break;
             case 'cobro-here':  this.pickBranch(this.sessionBranch().id); break;
             case 'dest':        this.pickDest(Number(el.dataset.id)); break;
             case 'acct-new':    this.openAccount(); break;
@@ -2400,6 +2547,18 @@ class OrderPay extends Templates {
                 } else if (e.key === 'Enter' && !e.shiftKey) {
                     stop();
                     this.removePay();
+                }
+                return;
+            }
+
+            // Autorizar el descuento: Esc cancela; Enter autoriza.
+            if (this.authCalc) {
+                if (e.key === 'Escape') {
+                    stop();
+                    this.closeAuth();
+                } else if (e.key === 'Enter') {
+                    stop();
+                    this.authorize();
                 }
                 return;
             }
@@ -2698,6 +2857,9 @@ class SaleNotice extends Templates {
                 onOk:        () => finish(ok),
                 onCancel:    () => finish(false)
             };
+
+            // okBg: el color del botón principal cuando no es el primario (p. ej. el verde de «Entregado»).
+            if (o.okBg) opts.okBg = o.okBg;
 
             // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
             if (html) opts.width = 'w-[380px]';

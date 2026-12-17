@@ -14,9 +14,10 @@ require_once __DIR__ . '/../../order/mdl/trait-cuentas-bancarias.php';
       category, subcategory      por sucursal (branch_id).
       product (y paquetes)       por empresa y sucursal. is_custom = 1 es el
                                  pastel de un pedido: aqui no sale.
-      modifier_group,
-      discount_reason            por empresa. company_id NULL = plantilla de
+      modifier_group             por empresa. company_id NULL = plantilla de
                                  Huubie: la ven todas y nadie la edita.
+      discount_reason            igual, pero al editar la plantilla la empresa
+                                 se queda con su propia copia.
       modifier                   cuelga de su grupo y hereda su alcance.
       payment_method             por sucursal (branch_id): cada una da de alta
                                  los suyos, Monedero incluido. company_id NULL
@@ -1086,60 +1087,89 @@ class mdl extends CRUD {
     }
 
     // -- Descuentos: motivos de descuento (por empresa; NULL = plantilla) --
+    /*  La plantilla no se toca: cuando una empresa la cambia se guarda su propia
+        copia con la misma clave (code), y esa copia la reemplaza solo para ella,
+        activa o no. La misma regla vale en caja: qDiscountReasons (order/mdl). */
+
+    // Los motivos que le tocan a la empresa. Espera dos placeholders: company_id y company_id.
+    private function discountScope() {
+        return "(d.company_id = ? OR (d.company_id IS NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}discount_reason o
+                    WHERE o.company_id = ? AND o.code = d.code
+                )))";
+    }
 
     public function qListDiscounts($companyId, $active) {
         return $this->qRows("
             SELECT
-                id, code, name, max_percent, requires_authorization, company_id,
-                IFNULL(active, 1) AS active
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = ?
-            ORDER BY company_id IS NULL, name
-        ", [$companyId, $active]);
+                d.id, d.code, d.name, d.max_percent, d.requires_authorization, d.company_id,
+                IFNULL(d.active, 1) AS active
+            FROM {$this->pos}discount_reason d
+            WHERE " . $this->discountScope() . "
+                AND IFNULL(d.active, 1) = ?
+            ORDER BY d.name
+        ", [$companyId, $companyId, $active]);
     }
 
+    // from_template = 1: es la plantilla o la copia que la reemplaza (su clave no cambia).
     public function qGetDiscount($id, $companyId) {
         return $this->qRow("
             SELECT
-                id, code, name, max_percent, requires_authorization, company_id,
-                IFNULL(active, 1) AS active
-            FROM {$this->pos}discount_reason
-            WHERE id = ?
-                AND (company_id = ? OR company_id IS NULL)
+                d.id, d.code, d.name, d.max_percent, d.requires_authorization, d.company_id,
+                IFNULL(d.active, 1) AS active,
+                EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}discount_reason t
+                    WHERE t.company_id IS NULL AND t.code = d.code
+                ) AS from_template
+            FROM {$this->pos}discount_reason d
+            WHERE d.id = ?
+                AND (d.company_id = ? OR d.company_id IS NULL)
             LIMIT 1
         ", [$id, $companyId]);
     }
 
+    // La copia con la que la empresa reemplazó una plantilla.
+    public function qOwnDiscountId($companyId, $code) {
+        return $this->qRow("
+            SELECT id
+            FROM {$this->pos}discount_reason
+            WHERE company_id = ? AND code = ?
+            ORDER BY id
+            LIMIT 1
+        ", [$companyId, $code]);
+    }
+
     public function qFindDiscountByName($companyId, $name, $exceptId = 0) {
         return $this->qRow("
-            SELECT id, company_id, IFNULL(active, 1) AS active
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND TRIM(name) = ?
-                AND id <> ?
+            SELECT d.id, d.company_id, IFNULL(d.active, 1) AS active
+            FROM {$this->pos}discount_reason d
+            WHERE " . $this->discountScope() . "
+                AND TRIM(d.name) = ?
+                AND d.id <> ?
             LIMIT 1
-        ", [$companyId, $name, $exceptId]);
+        ", [$companyId, $companyId, $name, $exceptId]);
     }
 
     public function qFindDiscountByCode($companyId, $code, $exceptId = 0) {
         return $this->qRow("
-            SELECT id, name, company_id, IFNULL(active, 1) AS active
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND TRIM(code) = ?
-                AND id <> ?
+            SELECT d.id, d.name, d.company_id, IFNULL(d.active, 1) AS active
+            FROM {$this->pos}discount_reason d
+            WHERE " . $this->discountScope() . "
+                AND TRIM(d.code) = ?
+                AND d.id <> ?
             LIMIT 1
-        ", [$companyId, $code, $exceptId]);
+        ", [$companyId, $companyId, $code, $exceptId]);
     }
 
     public function qCountDiscounts($companyId) {
         return $this->qCount("
             SELECT COUNT(*)
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
-        ", [$companyId]);
+            FROM {$this->pos}discount_reason d
+            WHERE " . $this->discountScope() . "
+                AND IFNULL(d.active, 1) = 1
+        ", [$companyId, $companyId]);
     }
 
     public function qCreateDiscount($array) {

@@ -267,7 +267,7 @@ class OrderBoard extends Templates {
                             <span class="ord-board-kind" title="${c.home ? 'Envío a domicilio' : 'Recoge en tienda'}"><i data-lucide="${c.home ? 'truck' : 'store'}"></i></span>
                             <span class="ord-board-who">${esc(c.customer)}</span>${dot}
                         </p>
-                        <p class="ord-board-text"><span class="ord-board-folio">#${esc(c.folio)}</span> ${esc(c.what)}</p>
+                        <p class="ord-board-text"><span class="ord-board-folio">${esc(c.folio)}</span> ${esc(c.what)}</p>
                         <div class="ord-board-tags">${this.tagsHtml(c)}</div>
                     </div>
                 </div>

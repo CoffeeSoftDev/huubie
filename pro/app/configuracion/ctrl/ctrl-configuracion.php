@@ -5,6 +5,7 @@ if (empty($_POST['opc'])) exit(0);
 require_once __DIR__ . '/../mdl/mdl-configuracion.php';
 require_once __DIR__ . '/../../home/mdl/mdl-home-layout.php';
 require_once __DIR__ . '/../../../core/billing/_Billing.php';
+require_once __DIR__ . '/../../../core/security/_Permission.php';
 
 /*  CONFIGURACIÓN DE LA EMPRESA: lo que su dueño administra por su cuenta.
 
@@ -18,6 +19,12 @@ require_once __DIR__ . '/../../../core/billing/_Billing.php';
     Es del DUEÑO (o de root viendo la empresa como su dueño): no es una seccion
     con permisos por rol, asi que no pasa por Permission. La revision va al pie
     de este archivo y vale para todas las operaciones.
+
+    La unica excepcion es la pestaña Impresoras (Huubie Impresión): no le pide
+    nada a este ctrl, habla con el programa de la PC. Quien tiene la casilla
+    «Configurar impresoras de la PC» (Permission::printers, Supervisor) recibe
+    solo init, con el nombre de la empresa y owner = 0; todo lo demas le
+    contesta 403.
 
     Todo se lee y se escribe sobre la empresa de la sesion ($this->cid). Cada
     operacion que recibe un id revisa primero que ese registro sea de ESTA
@@ -80,6 +87,11 @@ class ctrl extends configMdl {
         $c = $this->getCompany([$this->cid]);
         if (!$c) return ['status' => 404, 'message' => 'No encontramos tu empresa.'];
 
+        // Sin ser dueño (la casilla de Impresoras): el nombre para el encabezado y nada más.
+        if (empty($_SESSION['is_owner'])) {
+            return ['status' => 200, 'data' => ['company' => ['name' => (string) $c['name']], 'owner' => 0]];
+        }
+
         $fiscal = $this->hasFiscalColumns();
 
         $regimes = [];
@@ -107,6 +119,8 @@ class ctrl extends configMdl {
                 'me'      => (int) Session::user(),
                 // root no es de la empresa: la administra como su dueño.
                 'viewing' => !empty($_SESSION['is_root']) ? 1 : 0,
+                // El dueño ve todas las pestañas; quien solo tiene la casilla de Impresoras, esa.
+                'owner'   => 1,
             ]
         ];
     }
@@ -1290,7 +1304,10 @@ if (Session::user() === null) {
 }
 
 // Solo el dueño de la empresa (o root viendola como tal: app/empresas le pone is_owner).
-if (empty($_SESSION['company_id']) || empty($_SESSION['is_owner'])) {
+// Con la casilla de Impresoras (Permission::printers) se contesta init y nada mas.
+$owner = !empty($_SESSION['company_id']) && !empty($_SESSION['is_owner']);
+
+if (!$owner && !($_POST['opc'] === 'init' && Permission::printers())) {
     echo json_encode(['status' => 403, 'message' => 'Solo el dueño puede administrar la empresa.']);
     exit(0);
 }

@@ -59,6 +59,8 @@ class ctrl extends mdl {
                 'is_root'  => (int) $_SESSION['is_root'],
                 // El dueño administra su empresa: la barra le ofrece Configuración.
                 'is_owner' => $this->ownsCompany() ? 1 : 0,
+                // Configuración en el menú: el dueño, o quien configura las impresoras de la PC (solo esa pestaña).
+                'settings' => $this->seesSettings() ? 1 : 0,
                 // root dentro de una empresa: la esta viendo como su dueño.
                 'viewing'  => !empty($_SESSION['is_root']) && Plan::companyId() > 0 ? 1 : 0,
                 'locked'   => Plan::companyId() > 0 && !Plan::state()['ok'] ? 1 : 0,
@@ -259,8 +261,9 @@ class ctrl extends mdl {
 
         // La configuracion de la empresa es de su dueño y la tiene siempre en
         // el rail, en cualquier pagina (root dentro de una empresa la ve como
-        // tal: app/empresas le pone is_owner).
-        if ($this->ownsCompany()) {
+        // tal: app/empresas le pone is_owner). Quien tiene la casilla de
+        // Impresoras (Supervisor) tambien: adentro solo ve esa pestaña.
+        if ($this->seesSettings()) {
             $extras[] = ['name' => 'Configuración', 'icon' => 'settings', 'route' => self::ROUTE_SETTINGS];
         }
 
@@ -269,6 +272,11 @@ class ctrl extends mdl {
 
     private function ownsCompany() {
         return Plan::companyId() > 0 && !empty($_SESSION['is_owner']);
+    }
+
+    // El dueño, o quien configura las impresoras de la PC (Permission::printers).
+    private function seesSettings() {
+        return $this->ownsCompany() || Permission::printers();
     }
 
     /*  El modulo de la pagina sale de su ruta relativa a pro/, contra

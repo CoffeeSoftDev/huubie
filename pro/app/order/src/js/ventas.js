@@ -1146,11 +1146,11 @@ class Sale extends OrderForm {
         // Abre con el descuento que ya hay (de la partida o de la venta) o en Monto, que va primero (09/12/2026).
         const d    = line ? line.discount : this.currentTicket().discount;
         const back = line && !d && line.promo_off;
-        const lock = this.opts.can_authorize ? '' : ' · requiere Dueño o Supervisor';
         const only = reasons.length === 1 ? reasons[0].id : '';
         const what = line ? 'del producto' : 'del total';
 
-        this.sd = { type: d ? d.mode : 'amount', index: line ? index : null, after: after };
+        // auth: la autorización que ya trae el descuento (Cortesía). authView: qué pinta hoy #sd_auth.
+        this.sd = { type: d ? d.mode : 'amount', index: line ? index : null, after: after, auth: d && d.auth ? d.auth : null, authView: '', busy: false };
 
         const types = [
             ['amount', 'circle-dollar-sign', 'Monto', 'Pesos fijos'],
@@ -1186,11 +1186,12 @@ class Sale extends OrderForm {
                     // Solo el nombre; el tope sale si el motivo tiene uno (los de Huubie no).
                     data:     reasons.map((r) => ({
                         id:    r.id,
-                        valor: `${r.name}${Number(r.max_percent) < 100 ? ` (hasta ${Number(r.max_percent)} %)` : ''}${Number(r.requires_authorization) === 1 ? lock : ''}`
+                        valor: `${r.name}${Number(r.max_percent) < 100 ? ` (hasta ${Number(r.max_percent)} %)` : ''}${this.needsAuth(r) ? ' · pide autorización' : ''}`
                     }))
                 },
                 { id: 'sd_hint', tipo: 'html', class: 'w-full', html: '' },
                 { id: 'sd_summary', tipo: 'html', class: 'w-full', html: '' },
+                { id: 'sd_auth', tipo: 'html', class: 'w-full', html: '' },
                 { id: 'sd_alert', tipo: 'html', class: 'w-full', html: '' }
             ],
             onSave: (values, close) => this.saveDiscount(values, close)
@@ -1215,9 +1216,21 @@ class Sale extends OrderForm {
             $('#sd_value').trigger('focus').trigger('select');
         });
 
+        // Cortesía es regalar: al elegirla queda en 100 % (se puede cambiar).
+        modal.on('change', '#sd_reason', () => {
+            const reason = (this.opts.reasons || []).find((r) => String(r.id) === String($('#sd_reason').val()));
+
+            if (!reason || String(reason.code).toUpperCase() !== 'CORTESIA') return;
+
+            this.sd.type = 'percent';
+            $('#sd_value').val('100');
+        });
+
         modal.on('input change', '#sd_value, #sd_reason', () => this.paintDiscount());
 
-        modal.on('keydown', '#sd_value', (e) => {
+        modal.on('input change', '#sd_auth_user, #sd_auth_key', () => $('#sd_alert').empty());
+
+        modal.on('keydown', '#sd_value, #sd_auth_key', (e) => {
             if (e.key !== 'Enter') return;
 
             e.preventDefault();
@@ -1265,14 +1278,130 @@ class Sale extends OrderForm {
         $('#sd_value').attr({ max: type === 'amount' ? base : 100, placeholder: type === 'amount' ? '0.00' : '0' });
 
         const max  = reason ? Number(reason.max_percent) : 100;
-        const auth = reason && Number(reason.requires_authorization) === 1 && !this.opts.can_authorize;
-        const cap  = max < 100 ? `«${esc(reason.name)}» permite hasta <b>${max} %</b>${auth ? ' y lo autoriza un Dueño o Supervisor' : ''}.`
-            : auth ? `«${esc(reason.name)}» lo autoriza un Dueño o Supervisor.`
+        const auth = reason && this.needsAuth(reason);
+        const self = reason && Number(reason.requires_authorization) === 1 && !auth;
+        const who  = auth ? 'lo autoriza un Dueño o Supervisor con su contraseña' : 'lo autorizas tú como Dueño';
+        const cap  = max < 100 ? `«${esc(reason.name)}» permite hasta <b>${max} %</b>${auth || self ? ` y ${who}` : ''}.`
+            : auth || self ? `«${esc(reason.name)}» ${who}.`
             : '';
+        const cut  = value !== null && value > 0 ? (type === 'amount' ? value : this.round2(base * value / 100)) : 0;
 
         $('#sd_hint').html(cap ? `<p class="sd-hint">${cap}</p>` : '');
         $('#sd_summary').html(this.discountSummary(base, type, value, product));
+        this.paintDiscountAuth(auth ? reason : null, cut);
         $('#sd_alert').empty();
+    }
+
+    /*  Quién autoriza y su contraseña, dentro de la misma ventana (motivo que
+        pide autorización: Cortesía). Ya autorizado y sin pasar del monto, solo
+        dice quién. Se repinta solo si cambia lo que muestra: así no borra la
+        contraseña a cada tecla. Quien cobra, si autoriza, sale elegido. */
+    paintDiscountAuth(reason, cut) {
+        const a    = this.sd.auth;
+        const ok   = reason && this.authCovers(a, reason, cut);
+        const view = !reason ? '' : (ok ? `ok:${a.token}` : 'ask');
+
+        if (view === this.sd.authView) return;
+
+        this.sd.authView = view;
+
+        const box = $('#sd_auth');
+
+        if (!reason) return box.empty();
+
+        if (ok) {
+            box.html(`<p class="sd-auth-ok"><i data-lucide="shield-check"></i><span>Autorizó <b>${esc(a.user)}</b> hasta ${money(a.amount)}.</span></p>`);
+
+            if (window.lucide) lucide.createIcons({ root: box[0] });
+            return;
+        }
+
+        const people = this.opts.authorizers || [];
+        const me     = people.find((p) => Number(p.id) === Number(this.opts.user_id));
+        const pick   = me ? me.id : (people.length === 1 ? people[0].id : '');
+        const field  = 'w-full text-sm text-gray-800 bg-[#fff] border-[1px] border-gray-300 rounded-lg px-[12px] py-2 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15';
+
+        if (!people.length) {
+            return box.html('<p class="sd-alert" role="alert">No hay un Dueño o Supervisor con contraseña en esta sucursal: nadie puede autorizar este motivo.</p>');
+        }
+
+        box.html(''
+            + '<div class="sd-auth">'
+            +   `<p class="sd-auth-head"><i data-lucide="lock"></i><span>Autorización · ${esc(reason.name)}</span></p>`
+            +   '<div class="sd-auth-grid">'
+            +     '<div>'
+            +       '<label for="sd_auth_user" class="block text-xs font-semibold text-gray-500 mb-1.5">Quién autoriza <span class="text-red-500">*</span></label>'
+            +       `<select id="sd_auth_user" class="${field}"><option value="">— Elige —</option>${people.map((p) => `<option value="${esc(p.id)}"${Number(p.id) === Number(pick) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`
+            +     '</div>'
+            +     '<div>'
+            +       '<label for="sd_auth_key" class="block text-xs font-semibold text-gray-500 mb-1.5">Su contraseña <span class="text-red-500">*</span></label>'
+            +       `<input id="sd_auth_key" type="password" class="${field}" autocomplete="one-time-code" spellcheck="false" placeholder="La de Huubie">`
+            +     '</div>'
+            +   '</div>'
+            + '</div>');
+
+        if (window.lucide) lucide.createIcons({ root: box[0] });
+    }
+
+    // ¿Este motivo pide quién autoriza y su contraseña? Al Dueño que cobra no (self_auth): autoriza él.
+    needsAuth(reason) {
+        return Number(reason.requires_authorization) === 1 && !this.opts.self_auth;
+    }
+
+    // ¿La autorización cubre este descuento? Mismo motivo y sin pasar del monto que se autorizó.
+    authCovers(auth, reason, off) {
+        return !!(auth && reason && Number(auth.reason_id) === Number(reason.id) && off <= Number(auth.amount) + 0.005);
+    }
+
+    /*  La autorización del descuento: la que ya cubre, o la pide al servidor con
+        quién autoriza y su contraseña (authorizeDiscount). null = no se dio; el
+        porqué queda en rojo dentro de la ventana. */
+    async discountAuth(reason, off) {
+        if (this.authCovers(this.sd.auth, reason, off)) return this.sd.auth;
+
+        const user = String($('#sd_auth_user').val() || '');
+        const key  = String($('#sd_auth_key').val() || '');
+
+        if (!(this.opts.authorizers || []).length) return null;
+
+        if (!user) {
+            this.discountAlert('Elige quién autoriza el descuento.');
+            $('#sd_auth_user').trigger('focus');
+            return null;
+        }
+
+        if (!key) {
+            this.discountAlert('Escribe la contraseña de quien autoriza.');
+            $('#sd_auth_key').trigger('focus');
+            return null;
+        }
+
+        if (this.sd.busy) return null;
+
+        const button = $('#modalSaleDiscount .cs-modal-save').prop('disabled', true);
+
+        this.sd.busy = true;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'authorizeDiscount', reason_id: reason.id, amount: off.toFixed(2), user_id: user, key: key } });
+
+        this.sd.busy = false;
+        button.prop('disabled', false);
+
+        // Cerraron la ventana mientras se revisaba: no se aplica nada.
+        if (!$('#modalSaleDiscount').length) return null;
+
+        if (!data || data.status != 200 || !data.auth) {
+            this.discountAlert((data && data.message) || 'No se pudo revisar la contraseña. Revisa la conexión e intenta de nuevo.');
+
+            if (data && data.key) $('#sd_auth_key').val('').trigger('focus');
+            if (data && data.field === 'user') $('#sd_auth_user').trigger('focus');
+
+            return null;
+        }
+
+        this.sd.auth = data.auth;
+
+        return data.auth;
     }
 
     // Resumen al pie: el importe, el descuento en pesos (y su %) y en cuánto queda; si pasa del importe, en rojo.
@@ -1293,7 +1422,9 @@ class Sale extends OrderForm {
             + '</div>';
     }
 
-    saveDiscount(values, close) {
+    async saveDiscount(values, close) {
+        if (this.sd.busy) return;
+
         const type   = this.sd.type;
         const reason = (this.opts.reasons || []).find((r) => String(r.id) === String(values.sd_reason));
         const raw    = String(values.sd_value || '').trim();
@@ -1319,9 +1450,18 @@ class Sale extends OrderForm {
 
             if (promo) return fail(`«${line.name}» está en la promoción «${promo.name}». Un producto lleva promoción o descuento: quita la promoción desde su renglón.`);
 
-            const error = this.lineDiscountFail(line, discount);
+            const error = this.lineDiscountFail(line, discount, true);
 
             if (error) return fail(error);
+
+            // Cortesía: primero la autoriza un Dueño o Supervisor con su contraseña (el Dueño que cobra, no).
+            if (this.needsAuth(reason)) {
+                const auth = await this.discountAuth(reason, this.lineOff({ ...line, discount: discount }));
+
+                if (!auth) return;
+
+                discount.auth = auth;
+            }
 
             close();
 
@@ -1332,9 +1472,17 @@ class Sale extends OrderForm {
             return;
         }
 
-        const error = this.saleDiscountFail(discount);
+        const error = this.saleDiscountFail(discount, true);
 
         if (error) return fail(error);
+
+        if (this.needsAuth(reason)) {
+            const auth = await this.discountAuth(reason, this.saleOff(discount));
+
+            if (!auth) return;
+
+            discount.auth = auth;
+        }
 
         close();
 
@@ -1421,7 +1569,7 @@ class Sale extends OrderForm {
             const d    = line.discount;
             const out  = line.promo_off ? { ...item, promo_off: 1 } : item;
 
-            return d ? { ...out, discount: { reason_id: String(d.reason_id), mode: d.mode, value: String(d.value) } } : out;
+            return d ? { ...out, discount: { reason_id: String(d.reason_id), mode: d.mode, value: String(d.value), auth: d.auth ? d.auth.token : '' } } : out;
         });
     }
 
@@ -2226,15 +2374,11 @@ class Sale extends OrderForm {
         return d.mode === 'percent' ? this.round2(gross * d.value / 100) : Number(d.value) || 0;
     }
 
-    // '' si el descuento cabe en la partida; si no, por qué.
-    lineDiscountFail(line, discount) {
+    // '' si el descuento cabe en la partida; si no, por qué. noAuth: sin revisar la autorización (la ventana la pide después).
+    lineDiscountFail(line, discount, noAuth = false) {
         const reason = (this.opts.reasons || []).find((r) => Number(r.id) === Number(discount.reason_id));
 
         if (!reason) return 'Ese motivo de descuento ya no existe.';
-
-        if (Number(reason.requires_authorization) === 1 && !this.opts.can_authorize) {
-            return `«${reason.name}» lo autoriza un Dueño o Supervisor.`;
-        }
 
         if (discount.mode === 'percent' && discount.value > 100) return 'El descuento no puede pasar de 100 %.';
 
@@ -2247,7 +2391,23 @@ class Sale extends OrderForm {
         if (off > cap + 0.005)   return `«${reason.name}» permite hasta ${max} % (${money(cap)}) en este producto.`;
         if (off > gross + 0.005) return 'El descuento no puede ser mayor que el importe del producto.';
 
-        return '';
+        return noAuth ? '' : this.authFail(reason, discount.auth, off);
+    }
+
+    // '' si el motivo no pide autorización o la que trae lo cubre; si no, por qué.
+    authFail(reason, auth, off) {
+        if (!this.needsAuth(reason) || this.authCovers(auth, reason, off)) return '';
+
+        return auth && Number(auth.reason_id) === Number(reason.id)
+            ? `El descuento pasó de lo que autorizó ${auth.user} (${money(auth.amount)}): vuelve a aplicarlo.`
+            : `«${reason.name}» lo autoriza un Dueño o Supervisor con su contraseña: vuelve a aplicar el descuento.`;
+    }
+
+    // La autorización guardada en el navegador con el descuento, o null.
+    authOf(raw) {
+        if (!raw || typeof raw !== 'object' || !raw.token) return null;
+
+        return { token: String(raw.token), user: String(raw.user || ''), amount: Number(raw.amount) || 0, reason_id: Number(raw.reason_id) || 0 };
     }
 
     // Descuento guardado en el navegador: vuelve solo si su motivo sigue y todavía cabe.
@@ -2259,7 +2419,8 @@ class Sale extends OrderForm {
 
         if (!reason || value === null || value <= 0) return line;
 
-        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: raw.mode, value: value };
+        const auth     = this.authOf(raw.auth);
+        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: raw.mode, value: value, ...(auth ? { auth: auth } : {}) };
 
         return this.lineDiscountFail(line, discount) ? line : { ...line, discount: discount };
     }
@@ -2279,15 +2440,11 @@ class Sale extends OrderForm {
         return d.mode === 'percent' ? this.round2(this.saleTotal() * d.value / 100) : Number(d.value) || 0;
     }
 
-    // '' si el descuento cabe en la venta; si no, por qué. Las mismas reglas que revisa el cobro.
-    saleDiscountFail(d) {
+    // '' si el descuento cabe en la venta; si no, por qué. Las mismas reglas que revisa el cobro. noAuth: sin revisar la autorización.
+    saleDiscountFail(d, noAuth = false) {
         const reason = (this.opts.reasons || []).find((r) => Number(r.id) === Number(d.reason_id));
 
         if (!reason) return 'Ese motivo de descuento ya no existe.';
-
-        if (Number(reason.requires_authorization) === 1 && !this.opts.can_authorize) {
-            return `«${reason.name}» lo autoriza un Dueño o Supervisor.`;
-        }
 
         if (!this.saleDiscountOk())                    return 'La tarjeta de lealtad ya descuenta esta venta: lleva un solo descuento.';
         if (d.mode === 'percent' && d.value > 100)     return 'El descuento no puede pasar de 100 %.';
@@ -2301,10 +2458,10 @@ class Sale extends OrderForm {
         if (off > cap + 0.005)  return `«${reason.name}» permite hasta ${max} % (${money(cap)}) de esta venta.`;
         if (off > base + 0.005) return 'El descuento no puede ser mayor que el total.';
 
-        return '';
+        return noAuth ? '' : this.authFail(reason, d.auth, off);
     }
 
-    // Descuento de la venta guardado en el navegador: vuelve si su motivo sigue.
+    // Descuento de la venta guardado en el navegador: vuelve si su motivo sigue (con su autorización, si la traía).
     saleDiscountOf(raw) {
         if (!raw || typeof raw !== 'object' || !['percent', 'amount'].includes(raw.mode)) return null;
 
@@ -2313,7 +2470,9 @@ class Sale extends OrderForm {
 
         if (!reason || value === null || value <= 0) return null;
 
-        return { reason_id: Number(reason.id), reason: reason.name, mode: raw.mode, value: value };
+        const auth = this.authOf(raw.auth);
+
+        return { reason_id: Number(reason.id), reason: reason.name, mode: raw.mode, value: value, ...(auth ? { auth: auth } : {}) };
     }
 
     currentTicket() {
@@ -2647,7 +2806,6 @@ class SalePay extends OrderPay {
             payments:        [],
             can_pay:         true,
             reasons:         sale.opts.reasons || [],
-            can_authorize:   !!sale.opts.can_authorize,
             banks:           sale.opts.banks || [],
             can_add_account: !!sale.opts.can_add_account,
             branch_id:       branchId,
@@ -3049,6 +3207,7 @@ class SalePay extends OrderPay {
                     reason:  this.reasons.find((r) => Number(r.id) === Number(d.reason_id)),
                     value:   d.value,
                     mode:    d.mode,
+                    auth:    d.auth ? d.auth.token : '',
                     percent: this.o.subtotal > 0 ? ordRound(amount / this.o.subtotal * 100) : 0
                 };
             }
@@ -3155,7 +3314,8 @@ class SalePay extends OrderPay {
                 reason_id: c.d.reason.id,
                 percent:   c.d.mode === 'percent' ? c.d.value : '',
                 amount:    c.d.mode === 'amount' ? c.d.value : '',
-                note:      ''
+                note:      '',
+                auth:      c.d.auth || ''
             })
             : '';
 

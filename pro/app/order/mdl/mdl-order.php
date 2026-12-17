@@ -1330,14 +1330,25 @@ class mdl extends CRUD {
 
     // Las cuentas bancarias (qBankAccounts y demás) vienen del trait BankAccounts.
 
+    /*  Los de la empresa y las plantillas de Huubie que no ha cambiado: la copia
+        que hizo en Catálogo › Descuentos (misma clave) reemplaza a la plantilla,
+        activa o no, y sale en su mismo lugar de la lista. */
     public function qDiscountReasons($companyId) {
         return $this->qRows("
-            SELECT id, name, IFNULL(max_percent, 100) AS max_percent, IFNULL(requires_authorization, 0) AS requires_authorization
-            FROM {$this->pos}discount_reason
-            WHERE (company_id = ? OR company_id IS NULL)
-                AND IFNULL(active, 1) = 1
-            ORDER BY id
-        ", [$companyId]);
+            SELECT d.id, IFNULL(d.code, '') AS code, d.name, IFNULL(d.max_percent, 100) AS max_percent, IFNULL(d.requires_authorization, 0) AS requires_authorization
+            FROM {$this->pos}discount_reason d
+            WHERE IFNULL(d.active, 1) = 1
+                AND (d.company_id = ? OR (d.company_id IS NULL AND NOT EXISTS (
+                    SELECT 1
+                    FROM {$this->pos}discount_reason o
+                    WHERE o.company_id = ? AND o.code = d.code
+                )))
+            ORDER BY IFNULL((
+                SELECT MIN(t.id)
+                FROM {$this->pos}discount_reason t
+                WHERE t.company_id IS NULL AND t.code = d.code
+            ), d.id), d.id
+        ", [$companyId, $companyId]);
     }
 
     // Un pago vivo del pedido, con el estado del turno en que entro y la sucursal que lo cobro.
@@ -1374,6 +1385,32 @@ class mdl extends CRUD {
         $row = $this->qRow("SELECT IFNULL(wallet, 0) AS wallet FROM {$this->pos}customer WHERE id = ? LIMIT 1" . ($lock ? ' FOR UPDATE' : ''), [$customerId]);
 
         return $row ? round((float) $row['wallet'], 2) : 0.0;
+    }
+
+    /*  Quienes autorizan un descuento en la sucursal: el Dueño de la empresa y
+        quien tiene ahí un rol con la casilla ($action de la sección $section).
+        Activos y con contraseña (sin ella no podrían autorizar). */
+    public function qDiscountAuthorizers($companyId, $branchId, $section, $action) {
+        return $this->qRows("
+            SELECT u.id, TRIM(CONCAT(IFNULL(u.name, ''), ' ', IFNULL(u.last_name, ''))) AS name
+            FROM {$this->bd}users u
+            WHERE u.status = 'active'
+                AND IFNULL(u.password, '') <> ''
+                AND ((u.is_owner = 1 AND u.company_id = ?) OR EXISTS (
+                    SELECT 1
+                    FROM {$this->bd}users_braches ub
+                    INNER JOIN {$this->bd}roles r             ON r.id = ub.role_id AND r.is_active = 1
+                    INNER JOIN {$this->bd}permissions_roles pr ON pr.role_id = r.id
+                    INNER JOIN {$this->bd}permissions p       ON p.id = pr.permission_id AND p.is_active = 1
+                    INNER JOIN {$this->bd}type_permissions tp ON tp.id = p.type_permission_id AND tp.is_active = 1
+                    INNER JOIN {$this->bd}sections s          ON s.id = p.section_id AND s.is_active = 1
+                    WHERE ub.user_id = u.id
+                        AND ub.branch_id = ?
+                        AND s.code = ?
+                        AND tp.code = ?
+                ))
+            ORDER BY u.is_owner DESC, name
+        ", [$companyId, $branchId, $section, $action]);
     }
 
     // La contraseña cifrada de quien opera. '' = no tiene.

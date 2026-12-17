@@ -240,11 +240,19 @@ body.dark-mode button.ord-dstate.is-done { border-color: rgb(16 185 129 / .35); 
 body.dark-mode button.ord-dstate.is-make { border-color: rgb(236 72 153 / .35); background: rgb(236 72 153 / .12); color: #F9A8D4; }
 body.dark-mode button.ord-dstate.is-wait { border-color: rgb(239 68 68 / .35); background: rgb(239 68 68 / .12); color: #FCA5A5; }
 
-/* Leyenda del punto verde del folio, entre «Mostrar N» y el buscador. lsOrders
-   la enciende (is-on) solo si alguna fila trae el punto. */
-#searchOrders .ord-dt-legend { display: none; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
-#searchOrders .ord-dt-legend.is-on { display: inline-flex; }
-body.dark-mode #searchOrders .ord-dt-legend { color: var(--dk-muted, #9CA3AF); }
+/* Simbología de la tabla (punto verde del folio, pastel morado del cliente),
+   letra chica en el hueco derecho de la barra de filtros, a la altura de los
+   campos: columnas 9 a 12 de la rejilla; en pantallas menores, renglón propio
+   a la derecha. lsOrders enciende (is-on) cada leyenda solo si alguna fila la
+   trae; sin ninguna encendida no ocupa lugar. */
+#fbOrders > .ord-fb-legends { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: flex-end; }
+#fbOrders > .ord-fb-legends:not(:has(.is-on)) { display: none; }
+@media (min-width: 1280px) { #fbOrders > .ord-fb-legends { grid-column: 9 / -1; } }
+.ord-fb-legends > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 14px; min-height: 34px; }
+.ord-fb-legends .ord-dt-legend { display: none; align-items: center; gap: 6px; font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-fb-legends .ord-dt-legend.is-on { display: inline-flex; }
+.ord-fb-legends .ord-dt-cake { gap: 4px; }
+body.dark-mode .ord-fb-legends .ord-dt-legend { color: var(--dk-muted, #9CA3AF); }
 
 /* "Mostrar N registros" y el buscador en una sola fila, uno junto al otro.
    El buscador vive fuera de #tableOrders (se reescribe en cada busqueda) y
@@ -1871,6 +1879,16 @@ body.dark-mode .cs-modal-save kbd.ord-key { border-color: rgb(255 255 255 / .35)
 button.sale-notice-deny { background-color: #2A55A3; }
 button.sale-notice-deny:hover { background-color: #234A8F; }
 
+/* «Sí, entregado» de ¿Marcar como entregado? (pedido-cobro › askDeliver): el verde de Entregado. */
+button.sale-notice-done { background-color: #059669; }
+button.sale-notice-done:hover { background-color: #047857; }
+
+/* «¿Cómo se guarda el pedido?» (pedido-captura › askHow): el color de cada estado en la columna Pago. */
+button.ord-how-quote   { background-color: #2A55A3; }
+button.ord-how-quote:hover   { background-color: #234A8F; }
+button.ord-how-pending { background-color: #B45309; }
+button.ord-how-pending:hover { background-color: #92400E; }
+
 body.dark-mode .ord-close-rows,
 body.dark-mode .ord-close-row + .ord-close-row,
 body.dark-mode .ord-close-row.is-total { border-color: var(--dk-line, #374151); }
@@ -2401,6 +2419,19 @@ body.dark-mode .ord-desk-day { border-color: var(--dk-line, #374151); }
 #modalOrderDetails .cs-modal-foot > div { flex-wrap: wrap; }
 #modalOrderDetails .cs-modal-foot > div:last-child { justify-content: flex-end; margin-left: auto; }
 .ord-detail-side { display: flex; align-items: center; gap: 6px; }
+
+/* Información del pedido (OrderDetail.infoRow): un nombre o correo largo se parte dentro de la tarjeta. */
+.ord-info-val { overflow-wrap: anywhere; }
+
+/* Comentar en la Bitácora (OrderDetail.commentBox): el campo y su botón, arriba de los movimientos.
+   Los !important le ganan al tamaño que compact.css fija a los input. */
+.ord-comment { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.ord-comment > input { flex: 1; min-width: 0; height: 32px !important; padding: 0 10px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--gray-800, 41 37 36)); font-size: 12.5px !important; }
+.ord-comment > input:focus { outline: none; border-color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-comment-go { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--brand-600, 192 90 64)); }
+button.ord-comment-go:hover { background: rgb(var(--gray-100, 245 245 244)); }
+button.ord-comment-go:disabled { opacity: .5; cursor: wait; }
+body.dark-mode button.ord-comment-go { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
 
 button.ord-deliver,
 button.ord-produce,
@@ -4295,7 +4326,24 @@ body.sale-full #menu-sidebar { display: none !important; }
 
 #modalSaleDiscount #sd_hint:empty,
 #modalSaleDiscount #sd_summary:empty,
+#modalSaleDiscount #sd_auth:empty,
 #modalSaleDiscount #sd_alert:empty { display: none; }
+
+/* Autorización de Cortesía (ventas.js › paintDiscountAuth): quién autoriza y su contraseña, en la misma ventana. */
+#modalSaleDiscount .sd-auth { padding: 12px 14px; border: 1px solid rgb(var(--accent-2-300, 196 181 253)); border-radius: 12px; background: rgb(var(--accent-2-400, 167 139 250) / .06); }
+#modalSaleDiscount .sd-auth-head { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 12.5px; font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
+#modalSaleDiscount .sd-auth-head svg,
+#modalSaleDiscount .sd-auth-ok svg { width: 15px; height: 15px; flex: none; color: rgb(var(--accent-2-500, 139 92 246)); }
+#modalSaleDiscount .sd-auth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#modalSaleDiscount .sd-auth-ok { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid #A7F3D0; border-radius: 10px; background: #ECFDF5; font-size: 12px; color: #047857; }
+#modalSaleDiscount .sd-auth-ok svg { color: #059669; }
+#modalSaleDiscount .sd-auth-ok b { font-weight: 700; }
+@media (max-width: 480px) { #modalSaleDiscount .sd-auth-grid { grid-template-columns: 1fr; } }
+body.dark-mode #modalSaleDiscount .sd-auth { border-color: rgb(var(--accent-2-400, 167 139 250) / .45); background: rgb(var(--accent-2-400, 167 139 250) / .1); }
+body.dark-mode #modalSaleDiscount .sd-auth-head { color: var(--dk-text, #F3F4F6); }
+body.dark-mode #modalSaleDiscount .sd-auth-head svg { color: rgb(var(--accent-2-300, 196 181 253)); }
+body.dark-mode #modalSaleDiscount .sd-auth-ok { border-color: rgba(16, 185, 129, .35); background: rgba(16, 185, 129, .1); color: #6EE7B7; }
+body.dark-mode #modalSaleDiscount .sd-auth-ok svg { color: #6EE7B7; }
 
 #modalSaleDiscount .sd-summary { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; background: rgb(var(--gray-50, 250 250 249)); font-variant-numeric: tabular-nums; }
 #modalSaleDiscount .sd-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: rgb(var(--gray-600, 87 83 78)); }

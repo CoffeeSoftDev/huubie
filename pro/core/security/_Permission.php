@@ -262,6 +262,18 @@ class Permission extends CRUD {
         return in_array($actionCode, self::actions($sectionCode), true);
     }
 
+    /*  Configuración › Impresoras (Huubie Impresión): la casilla «Configurar
+        impresoras de la PC» de Ventas (migración 2026-12-16_permiso-impresoras;
+        Dueño y Supervisor). Con ella, quien no es dueño entra a Configuración y
+        solo ve esa pestaña. La revisan app/configuracion (página y ctrl) y la
+        barra (ctrl-nav: el enlace a Configuración). */
+    const PRINTERS_SECTION = 'pos-ventas';
+    const PRINTERS_SETUP   = 'configurar-impresoras';
+
+    static function printers() {
+        return Plan::companyId() > 0 && self::can(self::PRINTERS_SECTION, self::PRINTERS_SETUP);
+    }
+
     // Los codes de las acciones concedidas en la seccion, en la sucursal activa.
     // root trae todas las que la seccion tiene dadas de alta; el dueño tambien,
     // salvo en Developer.
