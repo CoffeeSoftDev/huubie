@@ -59,6 +59,7 @@ class SaleHistory extends Templates {
         this.kinds        = [{ id: 'all', valor: 'Todo' }, { id: 'sale', valor: 'Ventas' }, { id: 'order', valor: 'Pedidos' }, { id: 'layaway', valor: 'Apartados' }, { id: 'due', valor: 'Por cobrar' }];
         this.exporting    = false;
         this.all          = false;  // «Todas las sucursales»: solo para ver (la de otra se cambia eligiéndola en la barra)
+        this.sortKey      = 'pro:vendido:orden:v1';   // el orden de columna elegido, por Tipo (sortSaved)
     }
 
     // La Cajera ve lo mismo que el Dueño, pero solo ve.
@@ -228,6 +229,15 @@ class SaleHistory extends Templates {
 
         $(`input[name="hisPeriod"][value="${this.period}"]`).prop('checked', true);
         $('input[name="hisPeriod"]').on('change', (e) => this.setPeriod(e.target.value));
+
+        // El ícono no recibe el clic (pointer-events: none): el clic en la caja, fuera de los radios y la fecha, abre el calendario del modo.
+        $('#hisPeriodWrap .ord-cutper').on('click', (e) => {
+            if (e.target !== e.currentTarget) return;
+
+            const picker = $(this.period === 'range' ? '#his_calendar' : '#his_day').data('daterangepicker');
+
+            if (picker) picker.show();
+        });
 
         if (window.lucide) lucide.createIcons({ root: $('#hisPeriodWrap')[0] });
 
@@ -618,12 +628,44 @@ class SaleHistory extends Templates {
 
         $(table.rows().nodes()).find('[data-cancelled]').closest('tr').addClass('ord-row-cancel');
 
+        // Cobrar, cancelar o cambiar un filtro vuelve a armar la tabla: sigue con el orden que se eligió.
+        const order = this.sortSaved(table.columns().count());
+
+        if (order.length) table.order(order).draw(false);
+
         ordStripe(tbody);
 
         $(id).off('draw.dt.his').on('draw.dt.his', () => {
             ordStripe(tbody);
             $('ul.ct3-dropdown-menu').addClass('hidden');
         });
+
+        $(id).off('order.dt.his').on('order.dt.his', () => this.sortSave(table.order()));
+    }
+
+    /*  El orden vive en la pestaña (sessionStorage), uno por Tipo: cada Tipo trae
+        sus columnas. Un orden que ya no cabe en la tabla se descarta. */
+    sortSaved(cols) {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(this.sortKey) || '{}') || {};
+            const order = Array.isArray(saved[this.filters.kind]) ? saved[this.filters.kind] : [];
+            const valid = order.every((o) => Array.isArray(o) && Number.isInteger(o[0]) && o[0] >= 0 && o[0] < cols && ['asc', 'desc'].includes(o[1]));
+
+            return valid ? order.map((o) => [o[0], o[1]]) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    sortSave(order) {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(this.sortKey) || '{}') || {};
+
+            saved[this.filters.kind] = (order || []).map((o) => [o[0], o[1]]);
+            sessionStorage.setItem(this.sortKey, JSON.stringify(saved));
+        } catch (e) {
+            // Sin almacenamiento la tabla vuelve a su orden de siempre en cada refresco.
+        }
     }
 
     // -- Complements --

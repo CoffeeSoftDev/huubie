@@ -280,6 +280,7 @@ class OrderClosure extends Templates {
     // -- Entrada --
 
     // Sin fecha abre hoy. opts.afterClose: lo que sigue tras cerrar un día anterior (abrir turno y volver al cobro).
+    // opts.close: viene de «Cerrar el día» (módulo del turno): la pregunta de cerrar sale de una vez.
     async open(date, opts = {}) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -292,7 +293,11 @@ class OrderClosure extends Templates {
 
         this.loading = false;
 
-        if (data) this.desk(data);
+        if (!data) return;
+
+        this.desk(data);
+
+        if (opts && opts.close && !data.closed && data.can && data.can.close) this.saveClose(data);
     }
 
     // report: el Corte Z del día (lo pide la cajera, con 'show' de Pedidos).
@@ -553,9 +558,12 @@ class OrderClosure extends Templates {
         const dest  = ORD_DAY_DEST[key];
         const block = this.running ? '' : this.outputBlock(data, key);
         const off   = this.running || block !== '';
-        const text  = key === 'screen' && data && !data.closed ? 'Ver precorte Z' : dest.run;
+        const pre   = key === 'screen' && !!data && !data.closed;
+        const text  = pre ? 'Ver precorte Z' : dest.run;
 
+        // Con el día abierto, el precorte va en gris: la acción del día es «Cerrar día» (verde).
         $('#modalOrderClosure button[data-day="run"]')
+            .toggleClass('is-pre', pre)
             .prop('disabled', off)
             .attr('title', block)
             .html(this.running
@@ -676,7 +684,9 @@ class OrderClosure extends Templates {
             return `<p class="ord-dz-who"><i data-lucide="check"></i><span>${c && c.closed_by ? `Cerrado por <b>${esc(c.closed_by)}</b> · ${when}` : `Cerrado${when ? ' · ' + when : ''}`}</span></p>`;
         }
 
-        if (!orders.can('create') || data.can.close) return '';
+        if (!orders.can('create')) return '';
+
+        if (data.can.close) return '<p class="ord-dz-open"><i data-lucide="circle-alert"></i><span><b>El día sigue abierto.</b> Ciérralo para imprimir el Corte Z.</span></p>';
 
         return `<p class="ord-dz-lock"><i data-lucide="lock"></i><span>${esc(this.reason(data) || 'No se puede cerrar el día.')}</span></p>`;
     }

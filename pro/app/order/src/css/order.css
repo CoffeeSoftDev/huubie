@@ -1940,6 +1940,9 @@ body.dark-mode .ord-close-diff.is-short .ord-close-diff-msg b { color: #FCA5A5; 
    Solo bajo .ord-dz: el Cierre de turno sigue usando las .ord-desk-* de arriba. */
 #modalOrderClosure .cs-modal-panel { width: 94vw; max-width: 620px; }
 #modalOrderClosure .cs-modal-foot { display: none; }
+#modalOrderClosure .cs-modal-x { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; font-size: 28px; }
+#modalOrderClosure .cs-modal-x:hover { background: rgb(var(--gray-100, 243 244 246)); }
+body.dark-mode #modalOrderClosure .cs-modal-x:hover { background: rgba(255, 255, 255, .08); }
 #modalOrderClosure .ord-desk-pick input { height: 38px !important; }
 .ord-dz { transition: opacity .15s; }
 .ord-dz.is-loading { opacity: .55; pointer-events: none; }
@@ -1986,6 +1989,8 @@ button.ord-dz-tile:disabled { opacity: .45; cursor: not-allowed; }
 button.ord-dz-run { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border: 1px solid rgb(var(--brand-600, 192 90 64) / .18); border-radius: 10px; background: rgb(var(--brand-600, 192 90 64) / .10); color: rgb(var(--brand-600, 192 90 64)); font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background-color .15s; }
 button.ord-dz-run:hover:not(:disabled) { background: rgb(var(--brand-600, 192 90 64) / .16); }
 button.ord-dz-run:disabled { opacity: .5; cursor: not-allowed; }
+button.ord-dz-run.is-pre { border-color: rgb(var(--gray-300, 209 213 219)); background: #FFFFFF; color: rgb(var(--gray-700, 55 65 81)); font-weight: 500; }
+button.ord-dz-run.is-pre:hover:not(:disabled) { background: rgb(var(--gray-50, 249 250 251)); }
 button.ord-dz-back { height: 40px; padding: 0 16px; border: 1px solid rgb(var(--gray-300, 209 213 219)); border-radius: 10px; background: #FFFFFF; color: rgb(var(--gray-700, 55 65 81)); font-size: 13.5px; font-weight: 500; }
 button.ord-dz-back:hover { border-color: rgb(var(--gray-400, 156 163 175)); color: rgb(var(--gray-900, 17 24 39)); }
 .ord-dz-who,
@@ -1995,6 +2000,10 @@ button.ord-dz-back:hover { border-color: rgb(var(--gray-400, 156 163 175)); colo
 .ord-dz-who svg { color: #059669; }
 .ord-dz-who b { font-weight: 600; color: rgb(var(--gray-900, 17 24 39)); }
 .ord-dz-lock { color: #92400E; }
+.ord-dz-open { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 8px; font-size: 12.5px; line-height: 1.35; color: #92400E; }
+.ord-dz-open svg { flex-shrink: 0; width: 16px; height: 16px; }
+.ord-dz-open b { font-weight: 700; }
+.ord-dz-dayact button.ord-dz-day.is-close { height: 46px; font-size: 15px; font-weight: 700; box-shadow: 0 2px 8px rgb(5 150 105 / .35); }
 button.ord-dz-day { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: 10px; font-size: 13.5px; font-weight: 600; transition: background-color .15s, border-color .15s; }
 button.ord-dz-day.is-close { background: #059669; color: #FFFFFF; box-shadow: 0 1px 2px rgb(5 150 105 / .3); }
 button.ord-dz-day.is-close:hover:not(:disabled) { background: #047857; }
@@ -2036,9 +2045,11 @@ body.dark-mode button.ord-dz-tile.is-active { border-color: rgb(var(--brand-600,
 body.dark-mode button.ord-dz-run,
 body.dark-mode button.ord-dzv-btn.is-soft { border-color: rgb(var(--brand-600, 28 100 242) / .35); background: rgb(var(--brand-600, 28 100 242) / .18); color: rgb(var(--brand-300, 164 202 254)); }
 body.dark-mode .ord-dz-foot { border-color: var(--dk-line, #374151); background: rgba(0, 0, 0, .12); }
-body.dark-mode .ord-dz-lock { color: #FCD34D; }
+body.dark-mode .ord-dz-lock,
+body.dark-mode .ord-dz-open { color: #FCD34D; }
 body.dark-mode button.ord-dz-day.is-close:disabled { background: rgba(255, 255, 255, .06); color: var(--dk-muted, #9CA3AF); }
 body.dark-mode button.ord-dz-back,
+body.dark-mode button.ord-dz-run.is-pre,
 body.dark-mode button.ord-dz-day.is-reopen,
 body.dark-mode button.ord-dzv-btn.is-out { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
 body.dark-mode .ord-dzv { background: var(--dk-input, #111827); }
@@ -8005,6 +8016,12 @@ body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
 #modalOrderPay.has-dest { --pa-h: 720px; }
 #modalOrderPay.is-sale.is-touch,
 #modalOrderPay.has-dest.is-touch { --pa-h: 780px; }
+
+/* Ventas: formas de pago con más aire entre filas y botones de la confirmación (crédito / apartado) más grandes. */
+#modalOrderPay.is-sale .pa-row { min-height: 50px; padding-top: 6px; padding-bottom: 6px; }
+#modalOrderPay.is-sale .pa-row-text { gap: 2px; }
+#modalOrderPay.is-sale .pa-confirm-foot { gap: 10px; }
+#modalOrderPay.is-sale button.pa-btn { height: 46px; font-size: 14px; }
 
 #modalOrderPay .pa-dest .pa-label { align-items: center; }
 #modalOrderPay .pa-dest .pa-label > span { display: inline-flex; align-items: center; gap: 5px; }

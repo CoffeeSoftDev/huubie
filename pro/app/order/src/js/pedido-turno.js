@@ -840,7 +840,7 @@ class OrderTurn extends Templates {
 
         if (kind === 'open') return this.open(0, { afterOpen: next });
 
-        orderClosure.open(this.blockedDay(), next ? { afterClose: next } : {});
+        orderClosure.open(this.blockedDay(), next ? { afterClose: next, close: true } : { close: true });
     }
 
     deskAction(kind) {
