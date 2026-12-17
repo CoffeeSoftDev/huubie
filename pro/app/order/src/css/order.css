@@ -2437,6 +2437,14 @@ body.dark-mode .ord-desk-day { border-color: var(--dk-line, #374151); }
 /* -- Acciones del detalle, en el pie del modal: cobrar, entregar, elaborar, editar, imprimir --
    Izquierda, lo que corrige o imprime; derecha, «Cerrar» y el avance del pedido.
    El aviso (cs-modal-info) ocupa su propio renglón para no apretar los botones. */
+/* La × del detalle: 34 × 34 para atinarle (la de cs-modal es solo el carácter). */
+#modalOrderDetails .cs-modal-x { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 9px; font-size: 24px; line-height: 1; }
+#modalOrderDetails .cs-modal-x:hover { background: rgb(var(--gray-100, 243 244 246)); }
+body.dark-mode #modalOrderDetails .cs-modal-x:hover { background: rgba(255, 255, 255, .08); }
+
+/* -- Acciones del detalle, en el pie del modal: cobrar, entregar, elaborar, editar, imprimir --
+   Izquierda, lo que corrige o imprime; derecha, «Cerrar» y el avance del pedido.
+   El aviso (cs-modal-info) ocupa su propio renglón para no apretar los botones. */
 #modalOrderDetails .cs-modal-foot { flex-wrap: wrap; justify-content: space-between; row-gap: 8px; }
 #modalOrderDetails .cs-modal-foot .cs-modal-info { flex-basis: 100%; }
 #modalOrderDetails .cs-modal-foot > div { flex-wrap: wrap; }
