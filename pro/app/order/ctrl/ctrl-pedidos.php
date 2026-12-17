@@ -204,6 +204,7 @@ class ctrl extends core {
             'paid'      => $paid,
             'balance'   => round($total - $paid, 2),
             'delivered' => (int) $o['delivery_status'] === 1,
+            'delivery'  => (int) $o['delivery_status'],
             'produced'  => !empty($o['produced_at']),
             'reason'    => (string) $o['cancel_reason'],
             'branch'    => (string) $o['branch'],

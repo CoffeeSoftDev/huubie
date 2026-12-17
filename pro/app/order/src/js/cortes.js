@@ -220,6 +220,15 @@ class Cuts extends Templates {
         $(`input[name="cutPeriod"][value="${this.period}"]`).prop('checked', true);
         $('input[name="cutPeriod"]').on('change', (e) => this.setPeriod(e.target.value));
 
+        // El ícono no recibe el clic (pointer-events: none): el clic en la caja, fuera de los radios y la fecha, abre el calendario del modo.
+        $('#cutPeriodWrap .ord-cutper').on('click', (e) => {
+            if (e.target !== e.currentTarget) return;
+
+            const picker = $(this.period === 'range' ? '#cut_calendar' : '#cut_day').data('daterangepicker');
+
+            if (picker) picker.show();
+        });
+
         if (window.lucide) lucide.createIcons({ root: $('#cutPeriodWrap')[0] });
 
         dataPicker({

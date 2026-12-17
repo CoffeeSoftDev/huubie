@@ -22,8 +22,9 @@
 
     El cobro (SalePay) es la misma ventana de pagos de Pedidos (OrderPay):
     una fila por forma de pago como Soft, con el cambio arriba, el monedero,
-    cómo queda el saldo y la tarjeta de la venta. Ctrl + Enter cobra sin
-    «¿Cobrar venta?» (OrderPay.quickCharge). Debajo de las formas, «¿A dónde
+    cómo queda el saldo y la tarjeta de la venta. Abre con Efectivo cubriendo
+    el total y, pagada completa, «Cobrar» cobra sin «¿Cobrar venta?»
+    (SalePay.save); crédito y apartado sí preguntan. Debajo de las formas, «¿A dónde
     entra el dinero?»: el efectivo a la caja; tarjeta y transferencia a una
     cuenta bancaria de la empresa que se elige (o se da de alta) ahí mismo.
 
@@ -93,6 +94,7 @@ class Sale extends OrderForm {
         this.promoBlocked = {};   // cliente => promos con límite que ya agotó (las dice el servidor con un 409)
         this.promoSig     = '';
         this.lastTap      = { id: null, at: 0 };   // último producto tocado en el catálogo (addProduct: sin doble clic seguido)
+        this.cardPreview  = false;   // En Ventas el nombre de la card también agrega: la foto distraía al cobrar.
     }
 
     async init() {
@@ -2878,7 +2880,7 @@ class SalePay extends OrderPay {
     paidLabel()    { return 'Venta pagada completamente'; }
     paidShort()    { return 'Venta pagada.'; }
     keyOnSettled() { return false; }
-    fillsBalance() { return false; }   // Abre vacía: quien cobra escribe o toca la forma de pago.
+    fillsBalance() { return true; }    // Abre con Efectivo cubriendo el total: el caso común cobra sin escribir.
     originLabel()  { return 'Origen de la venta'; }
 
     // -- Cuentas --
@@ -3294,6 +3296,21 @@ class SalePay extends OrderPay {
     }
 
     // -- Confirmar y guardar --
+
+    /*  «Cobrar» en la ventana ya es la confirmación: la venta pagada completa se
+        cobra sin «¿Cobrar venta?» (Hick: un paso y una decisión menos). Crédito,
+        apartado, cortesía por autorizar o algo que no cuadra siguen el flujo de OrderPay. */
+    save() {
+        if (this.confirmCalc || this.delPay || this.busy || !document.getElementById('paPayForm') || this.lockState()) return super.save();
+
+        const c = this.calc();
+
+        if (c.mode || c.d.needAuth || this.problem(c)) return super.save();
+
+        c.note           = String($('#paNote').val() || '').trim();
+        this.confirmCalc = c;
+        this.commit();
+    }
 
     // La confirmación de Pedidos con lo de la venta: cuánto se cobra, en qué, el cambio y el crédito.
     confirmHtml(c) {
