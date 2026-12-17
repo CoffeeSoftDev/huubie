@@ -997,6 +997,132 @@ class core extends mdl {
         return null;
     }
 
+    // -- Autorizar un descuento --
+
+    /*  Un motivo con requires_authorization (hoy «Cortesía de la Casa») lo
+        autoriza ahí mismo un Dueño o Supervisor con su contraseña. Si quien
+        cobra es el Dueño (isOwner), lo autoriza él: no pide contraseña
+        (selfAuthorizes). El Supervisor que cobra sí la escribe.
+
+        discountAuthorize: revisa quién autoriza y su contraseña, y deja en la
+        sesión un pase para ese motivo y hasta ese monto (PASS_TTL segundos).
+        El cobro lo manda como auth y discountPass lo revisa. passSpend lo quita
+        cuando la venta o el cobro quedaron: cada pase sirve una vez.
+        $section: la del cobro ('pos-ventas' o 'pos-pedidos'), donde se revisa
+        la casilla «Autorizar descuento» de quien autoriza. */
+    const PASS_TTL = 7200;
+
+    private $passUsed = [];
+
+    // El Dueño que cobra autoriza él mismo: sin pase ni contraseña.
+    protected function selfAuthorizes() {
+        return $this->isOwner();
+    }
+
+    // Quienes pueden autorizar en la sucursal: el Dueño y los roles con la casilla. Solo id y nombre.
+    protected function discountAuthorizers($section) {
+        return array_map(fn ($u) => ['id' => (int) $u['id'], 'name' => $u['name']],
+            $this->qDiscountAuthorizers($this->companyId(), $this->branchId(), $section, self::AUTH_DISCOUNT));
+    }
+
+    protected function discountAuthorize($section) {
+        $reasonId = $this->intOf($this->post('reason_id'));
+        $amount   = $this->amountOf($this->post('amount'), null);
+        $who      = $this->intOf($this->post('user_id'));
+        $key      = isset($_POST['key']) ? (string) $_POST['key'] : '';
+        $reason   = null;
+
+        foreach ($this->qDiscountReasons($this->companyId()) as $row) {
+            if ((int) $row['id'] === $reasonId) $reason = $row;
+        }
+
+        if (!$reason)                           return $this->fail(422, 'Ese motivo de descuento ya no existe.');
+        if ((int) $reason['requires_authorization'] !== 1) return $this->fail(422, "«{$reason['name']}» no pide autorización.");
+        if ($amount === null || $amount <= 0)   return $this->fail(422, 'El descuento tiene que ser mayor a $0.');
+
+        $guard = isset($_SESSION['discount_key']) && is_array($_SESSION['discount_key']) ? $_SESSION['discount_key'] : [];
+
+        if ((int) ($guard['until'] ?? 0) > time()) {
+            $minutes = (int) ceil(((int) $guard['until'] - time()) / 60);
+
+            return ['status' => 429, 'message' => 'Demasiados intentos. Espera ' . ($minutes === 1 ? '1 minuto' : "{$minutes} minutos") . ' y vuelve a intentar.', 'key' => true];
+        }
+
+        $user = null;
+
+        foreach ($this->discountAuthorizers($section) as $row) {
+            if ($row['id'] === $who) $user = $row;
+        }
+
+        if (!$user)      return ['status' => 422, 'message' => 'Elige quién autoriza.', 'field' => 'user'];
+        if ($key === '') return ['status' => 401, 'message' => "Escribe la contraseña de {$user['name']}.", 'key' => true];
+
+        if (!password_verify($key, $this->qUserPassword($user['id']))) {
+            $fails = (int) ($guard['fails'] ?? 0) + 1;
+            $left  = self::KEY_TRIES - $fails;
+
+            $_SESSION['discount_key'] = $left <= 0 ? ['fails' => 0, 'until' => time() + self::KEY_WAIT] : ['fails' => $fails, 'until' => 0];
+
+            return [
+                'status'  => 401,
+                'message' => $left <= 0
+                    ? 'Contraseña incorrecta. Espera ' . (int) ceil(self::KEY_WAIT / 60) . ' minutos y vuelve a intentar.'
+                    : 'Contraseña incorrecta. ' . ($left === 1 ? 'Queda 1 intento' : "Quedan {$left} intentos") . '.',
+                'key'     => true
+            ];
+        }
+
+        unset($_SESSION['discount_key']);
+
+        // Los pases vencidos se limpian aquí.
+        $passes = isset($_SESSION['discount_pass']) && is_array($_SESSION['discount_pass']) ? $_SESSION['discount_pass'] : [];
+        $passes = array_filter($passes, fn ($p) => (int) ($p['until'] ?? 0) > time());
+        $token  = bin2hex(random_bytes(16));
+
+        $passes[$token] = ['user_id' => $user['id'], 'name' => $user['name'], 'reason_id' => (int) $reason['id'], 'amount' => $amount, 'until' => time() + self::PASS_TTL];
+
+        $_SESSION['discount_pass'] = $passes;
+
+        return ['status' => 200, 'message' => "Autorizó {$user['name']}.", 'auth' => ['token' => $token, 'user' => $user['name'], 'amount' => $amount, 'reason_id' => (int) $reason['id']]];
+    }
+
+    /*  El pase de un descuento con motivo que pide autorización: ['user_id',
+        'name'] de quien autorizó, o la respuesta de error. $amount: lo que se
+        descuenta ya calculado aquí; no puede pasar de lo autorizado. $pos: el
+        renglón, para el aviso ('Renglón 2'); '' = el de la venta. */
+    protected function discountPass($token, $reason, $amount, $pos = '') {
+        if ($this->selfAuthorizes()) {
+            return ['user_id' => (int) $this->userId(), 'name' => trim((string) ($_SESSION['user'] ?? '')) ?: 'el Dueño'];
+        }
+
+        $token = (string) $token;
+        $pass  = $token !== '' && isset($_SESSION['discount_pass'][$token]) ? $_SESSION['discount_pass'][$token] : null;
+        $where = $pos !== '' ? "{$pos}: " : '';
+
+        if (!$pass || (int) $pass['reason_id'] !== (int) $reason['id']) {
+            return $this->fail(403, "{$where}«{$reason['name']}» lo autoriza un Dueño o Supervisor con su contraseña. Vuelve a aplicar el descuento.");
+        }
+
+        if ((int) $pass['until'] <= time()) {
+            return $this->fail(403, "{$where}la autorización de «{$reason['name']}» venció. Vuelve a aplicar el descuento.");
+        }
+
+        if ($amount > (float) $pass['amount'] + 0.005) {
+            return $this->fail(403, "{$where}el descuento ya pasa de lo que autorizó {$pass['name']} (" . money($pass['amount']) . '). Vuelve a aplicarlo.');
+        }
+
+        $this->passUsed[$token] = true;
+
+        return ['user_id' => (int) $pass['user_id'], 'name' => (string) $pass['name']];
+    }
+
+    // Con la venta o el cobro ya guardados: sus pases no vuelven a servir.
+    protected function passSpend() {
+        foreach (array_keys($this->passUsed) as $token) unset($_SESSION['discount_pass'][$token]);
+
+        $this->passUsed = [];
+    }
+
     /*  Marca entregado. Valida despues de bloquear el pedido (FOR UPDATE): dos
         clics o dos cajas a la vez no lo entregan dos veces. sale no tiene
         delivered_at: la hora queda en la bitacora con quien entregó. Pide

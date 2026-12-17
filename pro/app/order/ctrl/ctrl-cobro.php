@@ -16,8 +16,9 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
       - El estado lo pone el dinero (statusFor): sin pagos Cotizacion, con saldo
         Pendiente, sin saldo Pagado. Lo que mande el navegador no cuenta.
       - Descuento: uno por pedido, con motivo y tope (max_percent sobre el subtotal).
-        Un motivo con requires_authorization lo aplica solo quien tiene
-        «Autorizar descuento» (core::AUTH_DISCOUNT).
+        Un motivo con requires_authorization (Cortesía) lo autoriza ahí mismo
+        quien tiene «Autorizar descuento» (core::AUTH_DISCOUNT) con su
+        contraseña: authorizeDiscount da un pase que viaja como auth.
         El total nuevo no puede quedar por debajo de lo ya abonado.
         Si el pedido es de un turno o dia cerrado, el descuento lo autoriza quien
         tiene «Editar corte cerrado» (moneyBlock): mueve lo vendido de ese corte.
@@ -101,7 +102,9 @@ class ctrl extends core {
                 'can_delete'    => $alive && !$given && $foreign === '' && $this->need('delete') === null,
                 'methods'       => $this->qPaymentMethods($this->branchId()),
                 'reasons'       => $this->qDiscountReasons($this->companyId()),
-                'can_authorize' => Permission::can(self::SECTION, self::AUTH_DISCOUNT),
+                'authorizers'   => $this->discountAuthorizers(self::SECTION),
+                'user_id'       => $this->userId(),
+                'self_auth'     => $this->selfAuthorizes(),   // el Dueño que cobra autoriza él mismo, sin contraseña
                 'disc_block'    => $this->moneyBlock($order),
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
@@ -132,7 +135,9 @@ class ctrl extends core {
                 'can_delete'    => false,
                 'methods'       => $this->qPaymentMethods($this->branchId()),
                 'reasons'       => $this->qDiscountReasons($this->companyId()),
-                'can_authorize' => Permission::can(self::SECTION, self::AUTH_DISCOUNT),
+                'authorizers'   => $this->discountAuthorizers(self::SECTION),
+                'user_id'       => $this->userId(),
+                'self_auth'     => $this->selfAuthorizes(),
                 'disc_block'    => '',
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
@@ -253,6 +258,16 @@ class ctrl extends core {
         return null;
     }
 
+    // -- Autorizar un descuento (Cortesía) --
+
+    // Un Dueño o Supervisor con su contraseña, desde la ventana de pagos (core::discountAuthorize).
+    public function authorizeDiscount() {
+        $fail = $this->need('create', 'cobrar pedidos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        return $this->discountAuthorize(self::SECTION);
+    }
+
     // -- Cobrar --
 
     public function payOrder() {
@@ -340,7 +355,8 @@ class ctrl extends core {
                     $this->must($this->qUpdateOrder([
                         'values' => ['discount_amount', 'discount_percent', 'discount_reason_id', 'discount_note', 'discount_user_id', 'total', 'updated_at = NOW()'],
                         'where'  => ['id'],
-                        'data'   => [$applied['amount'], $applied['percent'], $applied['reason_id'], $applied['note'], $this->userId() ?: null, $total, $id]
+                        // Cortesía: queda quien la autorizó con su contraseña; si no, quien la aplicó.
+                        'data'   => [$applied['amount'], $applied['percent'], $applied['reason_id'], $applied['note'], $applied['auth'] ? $applied['auth']['user_id'] : ($this->userId() ?: null), $total, $id]
                     ]), 'payOrder discount');
 
                     $cutNote = (int) $order['sale_status_id'] === self::PENDING ? $this->cutNote($order) : '';
@@ -394,6 +410,9 @@ class ctrl extends core {
                 ]);
             });
         }, 'No se pudo registrar el cobro.');
+
+        // El cobro quedó: la autorización que usó (Cortesía) ya no sirve para otro.
+        if ((int) ($answer['status'] ?? 0) === 200) $this->passSpend();
 
         $this->rememberToken($token, $answer);
 
@@ -461,7 +480,10 @@ class ctrl extends core {
         if ($percent !== null && $percent > 100)   return $this->fail(422, 'El descuento no puede pasar de 100 %.');
         if ($this->tooLong($note, 255))             return $this->fail(422, 'La nota del descuento admite hasta 255 caracteres.');
 
-        return ['reason_id' => $reasonId, 'percent' => $percent, 'amount' => $amount, 'note' => $note === '' ? null : $note];
+        return [
+            'reason_id' => $reasonId, 'percent' => $percent, 'amount' => $amount, 'note' => $note === '' ? null : $note,
+            'auth'      => isset($raw['auth']) ? (string) $raw['auth'] : ''
+        ];
     }
 
     // Con el pedido bloqueado: el descuento ya calculado o la respuesta de error.
@@ -477,10 +499,6 @@ class ctrl extends core {
         }
 
         if (!$reason) return $this->fail(422, 'Ese motivo de descuento ya no existe.');
-
-        if ((int) $reason['requires_authorization'] === 1 && !Permission::can(self::SECTION, self::AUTH_DISCOUNT)) {
-            return $this->fail(403, 'El motivo «' . $reason['name'] . '» lo autoriza un Dueño o Supervisor.');
-        }
 
         $subtotal = round((float) $order['subtotal'], 2);
         $amount   = $discount['percent'] !== null ? round($subtotal * $discount['percent'] / 100, 2) : $discount['amount'];
@@ -500,9 +518,18 @@ class ctrl extends core {
             return $this->fail(409, 'Con ese descuento el total (' . money($total) . ') queda por debajo de lo ya abonado (' . money($paidBefore) . ').');
         }
 
+        // Cortesía (o el motivo que pida autorización): el pase de quien autorizó, hasta el monto que autorizó.
+        $auth = null;
+
+        if ((int) $reason['requires_authorization'] === 1) {
+            $auth = $this->discountPass($discount['auth'], $reason, $amount);
+            if (isset($auth['status'])) return $auth;
+        }
+
         $percent = $subtotal > 0 ? round($amount / $subtotal * 100, 2) : 0;
         $text    = 'Descuento de ' . money($amount) . ' (' . $percent . ' %) · Motivo: ' . $reason['name'] . '.';
 
+        if ($auth) $text .= ' Autorizó: ' . $auth['name'] . '.';
         if ($discount['note'] !== null) $text .= ' Nota: ' . $discount['note'] . '.';
 
         return [
@@ -511,7 +538,8 @@ class ctrl extends core {
             'percent'   => $percent,
             'note'      => $discount['note'],
             'total'     => $total,
-            'text'      => $text
+            'text'      => $text,
+            'auth'      => $auth
         ];
     }
 
