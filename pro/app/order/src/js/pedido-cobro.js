@@ -393,9 +393,9 @@ class OrderPay extends Templates {
         return '';
     }
 
-    /*  auto = la fila que cubre lo que falta. En pedidos arranca vacía (0): el
-        importe lo escribe quien cobra. fillsBalance() = true la arranca en
-        Efectivo con todo el saldo (historial de ventas).
+    /*  auto = la fila que cubre lo que falta. fillsBalance() = true (Pedidos,
+        Ventas e historial, desde el 17/12/2026) la arranca en Efectivo con todo
+        el saldo; para un anticipo se escribe encima (la primera tecla reemplaza).
         active = donde escribe el teclado: id de la forma, 'received' o 'disc'.
         fresh = la siguiente tecla reemplaza lo escrito. busy = candado contra el doble cobro. */
     resetForm() {
@@ -438,7 +438,7 @@ class OrderPay extends Templates {
     paidShort()    { return 'Pedido pagado.'; }
     canDiscount()  { return true; }
     keyOnSettled() { return true; }
-    fillsBalance() { return false; }
+    fillsBalance() { return true; }
     originLabel()  { return 'Origen del pedido'; }
 
     // -- Cuentas --

@@ -689,7 +689,10 @@ body.dark-mode .ord-who-note { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-who-note { background: rgb(255 255 255 / .03); border-color: rgb(255 255 255 / .10); }
 
 /* Nota del pedido en «Lista del pedido», debajo de los productos. */
-.ord-tk-note { padding: 12px 16px 14px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
+/* Hasta abajo de la pestaña, pegada al total: la lista crece y empuja la nota al fondo. */
+#posOrderTkLines.is-on { display: flex; flex-direction: column; min-height: 100%; }
+#posOrderTkList { flex: 1 0 auto; }
+.ord-tk-note { flex-shrink: 0; margin-top: auto; padding: 12px 16px 14px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
 .ord-tk-note textarea { resize: vertical; }
 body.dark-mode .ord-tk-note { border-color: rgb(255 255 255 / .10); }
 
@@ -4153,14 +4156,15 @@ body.dark-mode #viewsOrders #viewTabsOrders > button[data-state="active"] svg { 
    tarjetas: el pipeline de Vambe. Maqueta aprobada: templates/embudo-propuesta.html. */
 .ord-board-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 16px; }
 .ord-board-filters { flex: 1 1 480px; max-width: 600px; min-width: 0; }
-.ord-board-hint { display: flex; align-items: center; gap: 4px; margin: 0 0 8px auto; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
-.ord-board-hint svg { width: 14px; height: 14px; }
+.ord-board-hint { display: flex; align-items: center; gap: 3px; margin: 0 0 13px auto; font-size: 10px; line-height: 12px; color: rgb(var(--gray-400, 168 162 158)); }
+.ord-board-hint svg { width: 10px; height: 10px; }
 
 /* «Ver por»: Estado del pago | Estado de entrega. Etiqueta arriba, como los filtros de al lado. */
-.ord-board-mode { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-.ord-board-mode-lbl { font-size: 12px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); }
-.ord-board-mode-seg { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-100, 245 245 244)); }
-.ord-board-mode-seg button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 7px; background: transparent; font-size: 13px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
+/* Mismas medidas que los filtros de coffeeForm (CF_CSS): etiqueta text-xs con mb-1.5 y campo de 38 px. */
+.ord-board-mode { display: flex; flex-direction: column; gap: 6px; margin-bottom: 0; }
+.ord-board-mode-lbl { font-size: 12px; line-height: 16px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); }
+.ord-board-mode-seg { display: inline-flex; box-sizing: border-box; height: 38px; gap: 2px; padding: 3px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-100, 245 245 244)); }
+.ord-board-mode-seg button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 7px; background: transparent; font-size: 13px; font-weight: 600; color: rgb(var(--gray-600, 87 83 78)); white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s; }
 .ord-board-mode-seg button svg { width: 15px; height: 15px; }
 .ord-board-mode-seg button:hover { color: rgb(var(--gray-900, 28 25 23)); }
 .ord-board-mode-seg button.is-on { background: #FFFFFF; color: var(--po-brand-ink, #5B21B6); box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 0 0 1px rgb(0 0 0 / .04); }
@@ -8063,9 +8067,9 @@ body.dark-mode button.rcp-chip:focus-visible { border-color: #F0A58F; }
 #modalOrderPay.is-sale.is-touch,
 #modalOrderPay.has-dest.is-touch { --pa-h: 780px; }
 
-/* Ventas: formas de pago con más aire entre filas y botones de la confirmación (crédito / apartado) más grandes. */
-#modalOrderPay.is-sale .pa-row { min-height: 50px; padding-top: 6px; padding-bottom: 6px; }
-#modalOrderPay.is-sale .pa-row-text { gap: 2px; }
+/* Formas de pago con más aire entre filas (Pedidos y Ventas); en Ventas, botones de la confirmación (crédito / apartado) más grandes. */
+#modalOrderPay .pa-row { min-height: 50px; padding-top: 6px; padding-bottom: 6px; }
+#modalOrderPay .pa-row-text { gap: 2px; }
 #modalOrderPay.is-sale .pa-confirm-foot { gap: 10px; }
 #modalOrderPay.is-sale button.pa-btn { height: 46px; font-size: 14px; }
 

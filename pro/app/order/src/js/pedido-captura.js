@@ -29,7 +29,7 @@ class OrderForm extends Templates {
         this.failed       = null;   // la respuesta de formOptions que no abrió (loadOptions quiet)
         this.ticketFirst  = true;   // Pedidos y Ventas: primero la card del ticket y después el catálogo
         this.chipArrows   = true;   // Pedidos y Ventas: categorías del catálogo en carril con flechas
-        this.cardPreview  = true;   // vista previa del pastel desde el nombre de la card (Pedidos y Ventas)
+        this.cardPreview  = false;  // El nombre de la card también agrega (Pedidos y Ventas): la foto al tocarlo distraía.
         this.dataReady    = false;  // Pedidos: «Datos del pedido» ya capturados (toList); abre la lista y el catálogo
         this.twoTabs      = false;  // Pedidos: el ticket va en pestañas Datos | Lista (ticket); Ventas no
         this.lockOld      = false;  // la cajera en un pendiente de corte cerrado: lo de días anteriores queda fijo (como alpha)
@@ -840,9 +840,13 @@ class OrderForm extends Templates {
     }
 
     renderLines() {
+        // Como Ventas: estilo sale-lines, la cantidad se escribe y el «−» no se vuelve bote (en 1 queda apagado).
         this.posTicketLines({
-            parent:   'posOrderTkList',
-            id:       'posOrderLines',
+            parent:     'posOrderTkList',
+            id:         'posOrderLines',
+            class:      'sale-lines',
+            typing:     true,
+            stepDelete: false,
             json:     this.lines.map((line, i) => this.lineView(line, i)),
             onUpdate: (index, quantity) => this.setQuantity(index, quantity),
             onEdit:   (index) => this.editLine(index),
@@ -884,7 +888,12 @@ class OrderForm extends Templates {
         if (line.details) sub.push({ tone: 'note', text: line.details });
         if (line.fixed) sub.push({ tone: 'note', icon: 'lock', text: 'De un día anterior: queda fijo' });
 
+        // La foto del producto del catálogo, como en Ventas; sin foto, el ícono de su categoría.
+        const photo = line.type === 'product' ? this.photos[line.product_id] : null;
+
         return {
+            image:         photo && photo.image ? photo.image : '',
+            imageFallback: photo && photo.image ? photo.fallback : '',
             name:     line.name,
             icon:     look.icon,
             tone:     look.tone,

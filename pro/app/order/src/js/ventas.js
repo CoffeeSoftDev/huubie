@@ -94,7 +94,6 @@ class Sale extends OrderForm {
         this.promoBlocked = {};   // cliente => promos con límite que ya agotó (las dice el servidor con un 409)
         this.promoSig     = '';
         this.lastTap      = { id: null, at: 0 };   // último producto tocado en el catálogo (addProduct: sin doble clic seguido)
-        this.cardPreview  = false;   // En Ventas el nombre de la card también agrega: la foto distraía al cobrar.
     }
 
     async init() {

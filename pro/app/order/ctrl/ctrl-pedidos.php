@@ -604,6 +604,53 @@ class ctrl extends core {
         return $this->setDeliveryState($this->postId());
     }
 
+    /*  Tablero: la cotización pasa a Pendiente sin anticipo, con todo el total
+        por cobrar. La misma regla que «¿Cómo se guarda?» › Pendiente de la
+        captura (editOrder status = 'pending'): rol que edita, turno de hoy y
+        total mayor a $0. Queda en la bitácora y sale su aviso de pedido nuevo. */
+    public function statusOrder() {
+        $fail = $this->need('update', 'confirmar pedidos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+        if ($id <= 0) return $this->fail(422, 'Falta el pedido.');
+
+        $fail = $this->adoptOrderBranch($id, 'edit') ?: $this->needEditTurn();
+        if ($fail) return $fail;
+
+        $answer = $this->attempt(function () use ($id) {
+            return $this->transaction(function () use ($id) {
+                $order = $this->qLockOrder($id, $this->branchId());
+
+                if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
+
+                $block = $this->editBlock($order);
+                if ($block !== '') return $this->fail(409, $block);
+
+                if ((int) $order['sale_status_id'] !== self::QUOTE) return $this->fail(409, "El pedido P{$id} ya no es cotización.");
+                if ((float) $order['total'] <= 0.005) return $this->fail(422, 'Una cotización en $0 no pasa a Pendiente: agrega sus productos primero.');
+
+                $this->must($this->qUpdateOrder([
+                    'values' => ['sale_status_id', 'edit_user_id', 'updated_at = NOW()'],
+                    'where'  => ['id'],
+                    'data'   => [self::PENDING, $this->userId() ?: null, $id]
+                ]), 'statusOrder');
+
+                $this->log($id, 'edition', 'Pedido confirmado', 'Estado: Cotización » Pendiente, sin anticipo. Por cobrar ' . money($order['total']) . '.');
+
+                return $this->ok("Pedido P{$id} pasó a Pendiente sin anticipo.", ['id' => $id, 'pending' => true]);
+            });
+        }, 'No se pudo cambiar el pedido.');
+
+        // Como editOrder: la cotización que pasa a Pendiente es un pedido terminado. Nunca tumba el cambio.
+        if (!empty($answer['pending'])) {
+            session_write_close();
+            $this->notifyOrder($id);
+        }
+
+        return $answer;
+    }
+
     // Capturar = crear o editar: con una de las dos se abre el formulario.
     private function needCapture() {
         if ($this->need('create') === null || $this->need('update') === null) return null;

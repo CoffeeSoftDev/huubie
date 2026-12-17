@@ -9,8 +9,9 @@
       pay      «Cobrar anticipo» / «Cobrar saldo»  → orderPay.open(id)
       settle   «Cobrar y entregar»                 → orderPay.open(id, false, { deliver: true })
       deliver  «Entregar»                          → orderDetail.deliver(id)
-    Arrastrar la tarjeta a la columna que sigue (Cotización → Pendiente →
-    Pagado) abre el cobro. La tarjeta solo cambia de columna cuando el cobro
+    Arrastrar la tarjeta a la columna que sigue abre el cobro; de Cotización a
+    Pendiente pregunta antes: sin anticipo (statusOrder, todo queda por
+    cobrar) o cobrando el anticipo. La tarjeta solo cambia de columna cuando el cobro
     o la entrega se guardan: esas ventanas llaman orders.lsOrders() y el
     tablero se vuelve a pedir. A Cancelado se llega desde el detalle.
 
@@ -48,7 +49,7 @@ class OrderBoard extends Templates {
 
         // c = color de la lista y el calendario; soft, body e ink = sus tonos suaves.
         this.stages = [
-            { id: 1, icon: 'file-text',        rule: 'Sin anticipo todavía.',                                     c: '#2A55A3', soft: '#E3EBF8', body: '#F2F6FC', ink: '#2A55A3' },
+            { id: 1, icon: 'file-text',        rule: 'Todavía no se confirma: pasa a Pendiente con o sin anticipo.', c: '#2A55A3', soft: '#E3EBF8', body: '#F2F6FC', ink: '#2A55A3' },
             { id: 2, icon: 'clock',            rule: 'Dejó anticipo o se guardó sin pago; falta liquidar.',       c: '#B45309', soft: '#FCEFD6', body: '#FEF8EC', ink: '#B45309' },
             { id: 3, icon: 'circle-check-big', rule: 'Liquidado: se entrega o ya se entregó.',                    c: '#047857', soft: '#D9F2E6', body: '#EFFAF4', ink: '#047857' },
             { id: 4, icon: 'circle-x',         rule: 'Cancelado desde el detalle. Lo abonado queda a favor del cliente.', c: '#DC2626', soft: '#FBE3E3', body: '#FDF4F4', ink: '#B91C1C' }
@@ -159,6 +160,8 @@ class OrderBoard extends Templates {
                 endDate:       saved[1],
                 showDropdowns: true,
                 autoApply:     true,
+                // El texto del campo lo escribe paintRange en español («01 dic 2026 - 31 dic 2026»): moment no trae el idioma.
+                autoUpdateInput: false,
                 locale: {
                     format:           'DD/MM/YYYY',
                     separator:        ' - ',
@@ -171,6 +174,8 @@ class OrderBoard extends Templates {
             },
             onSelect: () => this.onRangeChange()
         });
+
+        this.paintRange();
 
         $('#brd_q')
             .attr({ maxlength: 60, autocomplete: 'off' })
@@ -558,6 +563,7 @@ class OrderBoard extends Templates {
 
         if (this.byDelivery()) return this.dropDelivery(drag, to);
 
+        if (drag.from === 1 && to === 2) return this.toPending(drag.id);
         if (to === this.next[drag.from]) return this.act(drag.id, 'pay');
         if (to === drag.from) return;
         if (to === 4) return this.notice('Para cancelar abre el pedido: pide el motivo y tu contraseña.');
@@ -579,6 +585,43 @@ class OrderBoard extends Templates {
         if (to === 1 && step && (step.key === 'deliver' || step.key === 'settle')) return this.act(drag.id, step.key);
 
         orderDetail.saveDeliveryState(drag.id, to, () => {});
+    }
+
+    /*  Cotización → Pendiente: dos caminos y nada más (Hick). «Sin anticipo»
+        la confirma con todo el total por cobrar; «Cobrar anticipo» abre los pagos. */
+    async toPending(id) {
+        const card = this.cards.find((c) => c.id === id);
+
+        if (!card) return;
+
+        this.focus = id;
+
+        const answer = await Swal.fire({
+            icon:              'question',
+            title:             `¿Cómo pasa ${card.folio} a Pendiente?`,
+            html:              `Total del pedido: <b>${money(card.total)}</b>`,
+            showDenyButton:    true,
+            showCancelButton:  true,
+            confirmButtonText: 'Sin anticipo',
+            denyButtonText:    'Cobrar anticipo',
+            cancelButtonText:  'Cancelar',
+            reverseButtons:    false
+        });
+
+        if (answer.isDenied) return this.act(id, 'pay');
+        if (!answer.isConfirmed) return;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'statusOrder', id: id } });
+
+        if (data && data.status == 423) return orderTurn.locked(data, () => this.toPending(id));
+
+        if (!data || data.status != 200) {
+            alert({ icon: 'info', title: 'No pasó a Pendiente', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        this.notice(`${card.folio} pasó a Pendiente: queda todo por cobrar.`);
+        this.lsBoard();
     }
 
     cleanDrag() {
@@ -626,7 +669,22 @@ class OrderBoard extends Templates {
         return (this.today && this.today.date) || dataInit.today || moment().format('YYYY-MM-DD');
     }
 
+    // «01 dic 2026 - 31 dic 2026», o un solo día si empieza y termina igual.
+    paintRange() {
+        const dp = $('#brd_calendar').data('daterangepicker');
+
+        if (!dp) return;
+
+        const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        const text   = (m) => `${m.format('DD')} ${months[m.month()]} ${m.format('YYYY')}`;
+        const a      = text(dp.startDate);
+        const b      = text(dp.endDate);
+
+        $('#brd_calendar').val(a === b ? a : `${a} - ${b}`);
+    }
+
     onRangeChange() {
+        this.paintRange();
         this.saveRange();
         this.open = {};
         this.lsBoard();
