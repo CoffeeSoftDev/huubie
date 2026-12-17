@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../../core/helpers/_WhatsApp.php';
     Va aparte de mdl-order.php, que no se toca. Lo usan con `use WhatsAppNotices;`
     ctrl-whatsapp (la pagina) y los ctrl que disparan un aviso:
       ctrl-cobro    payOrder           el primer cobro de una cotizacion = pedido nuevo.
+      ctrl-cobro    deletePayment      «Pago quitado»: el pago de otra sucursal, si se marca avisar (notifyPayRemoved).
       ctrl-pedidos  addOrder           el pedido que se guarda Pendiente sin anticipo.
       ctrl-pedidos  resendOrderNotice  «Enviar por WhatsApp» del detalle (lo manda otra vez).
       ctrl-pedidos  editOrderDelivery / editPaidOrder, y ctrl-calendario editOrderDelivery:
@@ -63,6 +64,18 @@ trait WhatsAppNotices {
                     'restante' => 'Lo que resta', 'estatus' => 'Estado'
                 ]
             ],
+            // 17/12/2026: el pago que cobró una sucursal y quitó otra. Le llega a quien recibe «Cierre de turno» de la que cobró.
+            // Clave corta: wa_log.type y wa_notice.type son varchar(10).
+            'pay_del' => [
+                'name' => 'Pago quitado',
+                'when' => 'Sale cuando una sucursal quita un pago que cobró otra y marca «Avisar por WhatsApp». Le llega a quien recibe «Cierre de turno» de la sucursal que lo cobró.',
+                'vars' => [
+                    'folio' => 'Folio (P123)', 'sucursal' => 'Sucursal que cobró', 'turno' => 'Turno del cobro', 'cobro' => 'Quién lo cobró',
+                    'fecha_pago' => 'Cuándo se cobró', 'forma_pago' => 'Forma de pago', 'importe' => 'Importe',
+                    'quito' => 'Quién lo quitó', 'desde' => 'Sucursal desde donde se quitó', 'motivo' => 'Motivo',
+                    'cliente' => 'Cliente', 'restante' => 'Lo que resta del pedido'
+                ]
+            ],
             'turn' => [
                 'name' => 'Cierre de turno',
                 'when' => 'Sale al cerrar un turno (corte Z).',
@@ -110,6 +123,8 @@ trait WhatsAppNotices {
             // La de alpha (admin/ctrl-wa-config › defaultTemplates 'edicion').
             'edit' => "✏️ *CAMBIO EN PEDIDO {folio}*\n📍 {sucursal}\n🖊️ Editó: {edito}\n\n*Qué cambió:*\n{cambios}\n\n*Así queda:*\n📅 *{fecha_larga}*\n⏰ *{hora}*\n{entrega}\n👤 {cliente}\n📱 {telefono}\n\n{productos}\n\n📝 *Descripción:* {descripcion}\n\n🏷️ Descuento: -{descuento}\n🧾 *Resta: {restante}*\n{estatus}",
 
+            'pay_del' => "⚠️ *PAGO QUITADO · PEDIDO {folio}*\n📍 Lo cobró {sucursal} · turno {turno}\n👤 Cobró: {cobro} ({fecha_pago})\n\n💵 {forma_pago}: *{importe}*\n👤 Cliente: {cliente}\n\n🗑️ Lo quitó: {quito} desde {desde}\n📝 Motivo: {motivo}\n🧾 Resta del pedido: {restante}",
+
             // La de alpha (admin/ctrl-wa-config › defaultTemplates 'turno'), renglón por renglón. {metodos}
             // pinta «💵 Efectivo: $X» como sus tres renglones fijos, más las formas que alpha no tenía (Mercado Pago).
             'turn' => "*CIERRE DE TURNO*\n📍 {sucursal} · 📅 {fecha}\n👤 {cajero} · 🕒 {apertura} – {cierre}\n💼 Inicio de caja: \${fondo_inicial}\n\n*TOTALES*\n💰 Venta del turno: \${ventas}\n🛍️ Cobrado de pedidos: \${cobrado_turno}\n↩️ Abonos ant. ({abonos_n}): \${abonos_ant}\n✅ *Total caja: \${total_caja}*\n\n*MÉTODOS DE PAGO*\n{metodos}\n\n*PEDIDOS DEL TURNO*\n🧾 Pedidos: {pedidos}\n✔️ Pagados: {pagados}\n🕒 Pendientes: {pendientes}\n📝 Cotizaciones: {cotizaciones}\n❌ Cancelados: {cancelados}",
@@ -144,6 +159,15 @@ trait WhatsAppNotices {
                     'Agregó Cupcake de chocolate ×12',
                     'Total: $1,080.00 » $1,350.00'
                 ])
+            ];
+        }
+
+        if ($type === 'pay_del') {
+            return [
+                'folio' => 'P1971', 'sucursal' => 'Reginas Cuarta', 'turno' => '1092', 'cobro' => 'Ana López',
+                'fecha_pago' => dmy($today) . ' 9:35 AM', 'forma_pago' => 'Efectivo', 'importe' => '$450.00',
+                'quito' => 'Luis Gómez', 'desde' => $branch, 'motivo' => 'Se registró dos veces.',
+                'cliente' => 'María Pérez', 'restante' => '$450.00'
             ];
         }
 
@@ -193,12 +217,13 @@ trait WhatsAppNotices {
         La primera va arriba del mensaje y el texto es su pie; si falla, el aviso
         sale como texto solo. Las demas llegan detras, una por mensaje, cada una
         con su renglon en el historial. El conteo es el del aviso, no el de fotos. */
-    protected function waSend($type, array $vars, $reference, $once = false, array $photos = []) {
+    // $branch: la sucursal de los destinatarios (por omisión, la de la sesión). «Pago quitado» va a la que cobró.
+    protected function waSend($type, array $vars, $reference, $once = false, array $photos = [], $branch = null) {
         $result = ['sent' => 0, 'failed' => 0, 'simulated' => 0, 'skipped' => ''];
 
         try {
             $companyId = $this->companyId();
-            $branchId  = $this->branchId();
+            $branchId  = $branch !== null ? (int) $branch : $this->branchId();
 
             if ($companyId === 0) return array_merge($result, ['skipped' => 'nobody']);
 
@@ -328,6 +353,38 @@ trait WhatsAppNotices {
             return $this->waSend('edit', $vars, 'Pedido P' . (int) $saleId . ' · editado', false, $photos);
         } catch (Throwable $e) {
             $this->writeToLog('[ WHATSAPP notifyOrderEdit ] :: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /*  Pago quitado (17/12/2026): una sucursal quitó un pago que cobró otra y
+        marcó «Avisar por WhatsApp». Va a los destinatarios de «Cierre de turno»
+        de la sucursal que lo cobró. $p = el pago (qGetPayment) + reason y left.
+        Nunca lanza: el pago ya se quitó. */
+    protected function notifyPayRemoved($saleId, array $p) {
+        try {
+            $order = $this->qGetOrder((int) $saleId, $this->branchId());
+            $home  = $this->homeBranchId();
+            $paid  = (string) $p['paid_at'];
+
+            $vars = [
+                'folio'      => 'P' . ($order && $order['folio'] !== null && $order['folio'] !== '' ? $order['folio'] : (int) $saleId),
+                'sucursal'   => $this->waOneLine((string) $p['branch']),
+                'turno'      => (string) $p['turn_folio'],
+                'cobro'      => $this->waOneLine((string) $p['received_by']),
+                'fecha_pago' => $paid !== '' ? dmy(substr($paid, 0, 10)) . ' ' . date('g:i A', strtotime($paid)) : '',
+                'forma_pago' => (string) $p['method'],
+                'importe'    => money($p['amount']),
+                'quito'      => $this->waOneLine($this->qWaUserName($this->userId())),
+                'desde'      => $this->waOneLine((string) ($this->qBranch($home)['name'] ?? '')),
+                'motivo'     => $this->waOneLine((string) $p['reason']),
+                'cliente'    => $order ? $this->waOneLine((string) $order['customer']) : '',
+                'restante'   => money($p['left'])
+            ];
+
+            return $this->waSend('pay_del', $vars, 'Pedido P' . (int) $saleId . ' · pago quitado ' . (int) $p['id'], false, [], (int) $p['branch_id']);
+        } catch (Throwable $e) {
+            $this->writeToLog('[ WHATSAPP notifyPayRemoved ] :: ' . $e->getMessage());
             return null;
         }
     }
@@ -862,7 +919,8 @@ trait WhatsAppNotices {
 
     protected function qWaRecipients($companyId, $branchId, $type) {
         // «Pedido editado» le llega a quien recibe «Pedido nuevo» (no tiene casilla propia).
-        $column = ['order' => 'notify_order', 'edit' => 'notify_order', 'turn' => 'notify_turn', 'day' => 'notify_day'][$type] ?? '';
+        // «Pago quitado» le llega a quien recibe «Cierre de turno» (de la sucursal que cobró: waSend recibe esa sucursal).
+        $column = ['order' => 'notify_order', 'edit' => 'notify_order', 'turn' => 'notify_turn', 'pay_del' => 'notify_turn', 'day' => 'notify_day'][$type] ?? '';
         if ($column === '') return [];
 
         return $this->qRows("

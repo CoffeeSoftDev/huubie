@@ -373,6 +373,88 @@ body.dark-mode #modalOrderPay {
 /* «Canjear premio: …» puede ser largo: una línea con puntos suspensivos. */
 #modalOrderPay button.pa-extra-btn > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
+/* -- ¿Quitar pago? de otra sucursal: «Avisar por WhatsApp» (delForeignHtml) -- */
+#modalOrderPay .pa-del-notify { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--pa-line-hi); border-radius: 8px; color: var(--pa-ink-2); font-size: 12px; line-height: 1.4; cursor: pointer; }
+#modalOrderPay .pa-del-notify input { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; accent-color: var(--pa-brand); }
+#modalOrderPay .pa-del-notify b { color: var(--pa-ink); }
+
+/* -- El descuento ya elegido (discLineHtml): cuánto, de qué % y por qué, con Cambiar y Quitar -- */
+#modalOrderPay .pa-disc-line { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 6px 6px 8px; border: 1px solid var(--pa-brand-line); border-radius: 9px; background: var(--pa-brand-bg); }
+#modalOrderPay .pa-disc-line-ico { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex-shrink: 0; border-radius: 7px; background: var(--pa-brand); color: #FFFFFF; }
+#modalOrderPay .pa-disc-line-ico svg { width: 14px; height: 14px; }
+#modalOrderPay .pa-disc-line-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.25; }
+#modalOrderPay .pa-disc-line-text b { color: var(--pa-ink); font-size: 12.5px; font-weight: 700; }
+#modalOrderPay .pa-disc-line-text small { overflow: hidden; color: var(--pa-muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+#modalOrderPay button.pa-disc-line-btn { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; border: 1px solid var(--pa-line-hi); border-radius: 7px; background: var(--pa-surface); color: var(--pa-ink-2); cursor: pointer; }
+#modalOrderPay button.pa-disc-line-btn:hover { border-color: var(--pa-muted); }
+#modalOrderPay button.pa-disc-line-btn.is-bad:hover { border-color: var(--pa-bad-line); color: var(--pa-bad); }
+#modalOrderPay button.pa-disc-line-btn svg { width: 14px; height: 14px; }
+
+/* -- Ventana «Aplicar descuento» (openDiscWin, diseño del usuario del 17/12/2026) --
+   Va sobre la ventana de pagos como «¿Quitar pago?» (.pa-confirm). Los campos llevan
+   !important por compact.css y soft.css. */
+#modalOrderPay .pa-dw { display: flex; flex-direction: column; width: 100%; max-width: 440px; max-height: 100%; overflow: hidden; border-radius: 16px; background: var(--pa-surface); box-shadow: 0 24px 48px -12px rgb(15 23 42 / .45); }
+#modalOrderPay .pa-dw-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 14px; border-bottom: 1px solid var(--pa-line); }
+#modalOrderPay .pa-dw-ico { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; background: var(--pa-brand-soft); color: var(--pa-brand-ink); }
+#modalOrderPay .pa-dw-ico svg { width: 19px; height: 19px; }
+#modalOrderPay .pa-dw-title { flex: 1; min-width: 0; }
+#modalOrderPay .pa-dw-title h3 { margin: 0; color: var(--pa-ink); font-size: 16px; font-weight: 700; line-height: 1.3; }
+#modalOrderPay .pa-dw-title p { margin: 2px 0 0; overflow: hidden; color: var(--pa-muted); font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
+#modalOrderPay .pa-dw-title p b { color: var(--pa-ink); font-weight: 600; }
+#modalOrderPay button.pa-dw-x { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex-shrink: 0; margin: -4px -6px 0 0; border-radius: 8px; background: transparent; color: var(--pa-muted); cursor: pointer; }
+#modalOrderPay button.pa-dw-x:hover { background: var(--pa-sunken); color: var(--pa-ink); }
+#modalOrderPay button.pa-dw-x svg { width: 18px; height: 18px; }
+
+#modalOrderPay .pa-dw-body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 14px 18px 16px; overflow-y: auto; }
+#modalOrderPay .pa-dw-step { display: flex; flex-direction: column; gap: 7px; }
+#modalOrderPay .pa-dw-label { margin: 0; color: var(--pa-ink-2); font-size: 12.5px; font-weight: 600; }
+#modalOrderPay .pa-dw-label i { color: #DC2626; font-style: normal; }
+#modalOrderPay .pa-win select.pa-dw-select { width: 100%; height: 44px !important; padding: 0 12px !important; border: 1px solid var(--pa-line-hi); border-radius: 10px !important; background-color: var(--pa-surface); color: var(--pa-ink); font-size: 14px !important; font-weight: 600; cursor: pointer; }
+#modalOrderPay .pa-win select.pa-dw-select:focus { outline: none; border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
+
+#modalOrderPay .pa-dw-cap { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px 12px; border: 1px solid var(--pa-line); border-radius: 10px; background: var(--pa-sunken); color: var(--pa-ink-2); font-size: 12px; line-height: 1.45; }
+#modalOrderPay .pa-dw-cap[hidden] { display: none; }
+#modalOrderPay .pa-dw-cap svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; color: var(--pa-brand-ink); }
+#modalOrderPay .pa-dw-cap b { color: var(--pa-ink); }
+
+#modalOrderPay .pa-dw-seg { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--pa-line); border-radius: 11px; background: var(--pa-sunken); }
+#modalOrderPay button.pa-dw-seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pa-ink-2); font-size: 13px; font-weight: 600; cursor: pointer; }
+#modalOrderPay button.pa-dw-seg-btn svg { width: 15px; height: 15px; }
+#modalOrderPay button.pa-dw-seg-btn:hover { color: var(--pa-ink); }
+#modalOrderPay button.pa-dw-seg-btn.is-active { border-color: var(--pa-brand-line); background: var(--pa-surface); color: var(--pa-brand-ink); box-shadow: 0 1px 2px rgb(15 23 42 / .06); }
+
+#modalOrderPay .pa-dw-value { display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; border: 1px solid var(--pa-line-hi); border-radius: 12px; background: var(--pa-surface); }
+#modalOrderPay .pa-dw-value:focus-within { border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
+#modalOrderPay .pa-win .pa-dw-value input { flex: 1; min-width: 0; height: 100% !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent; color: var(--pa-ink); font-size: 26px !important; font-weight: 800; font-variant-numeric: tabular-nums; box-shadow: none !important; }
+#modalOrderPay .pa-win .pa-dw-value input:focus { outline: none; }
+#modalOrderPay .pa-dw-value input::placeholder { color: var(--pa-muted); opacity: .7; }
+#modalOrderPay .pa-dw-value > span { flex-shrink: 0; color: var(--pa-muted); font-size: 15px; font-weight: 700; }
+
+#modalOrderPay .pa-dw-help { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--pa-muted); font-size: 12px; }
+#modalOrderPay .pa-dw-help svg { width: 14px; height: 14px; flex-shrink: 0; }
+#modalOrderPay .pa-dw-help b { color: var(--pa-ink); }
+#modalOrderPay .pa-dw-help.is-bad { color: var(--pa-bad); }
+
+#modalOrderPay .pa-dw-sum { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--pa-line); border-radius: 12px; background: var(--pa-sunken); }
+#modalOrderPay .pa-dw-sum-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pa-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+#modalOrderPay .pa-dw-sum-row.is-cut > span:last-child { color: var(--pa-muted); font-weight: 600; }
+#modalOrderPay .pa-dw-sum-row em { display: inline-flex; align-items: center; height: 20px; margin-left: 6px; padding: 0 8px; border: 1px solid #FCD34D; border-radius: 999px; background: #FFFBEB; color: #B45309; font-size: 11.5px; font-style: normal; font-weight: 700; }
+#modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #B45309; font-weight: 700; }
+#modalOrderPay .pa-dw-sum-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--pa-line-hi); }
+#modalOrderPay .pa-dw-sum-total > span { color: var(--pa-ink); font-size: 13px; font-weight: 700; }
+#modalOrderPay .pa-dw-sum-total > b { color: var(--pa-ink); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+#modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #047857; }
+
+#modalOrderPay .pa-dw-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 18px 16px; border-top: 1px solid var(--pa-line); }
+#modalOrderPay .pa-dw-foot button.pa-btn { flex: 0 0 auto; height: 42px; padding: 0 18px; border-radius: 10px; }
+#modalOrderPay .pa-dw-foot button.pa-dw-yes { gap: 6px; min-width: 172px; }
+#modalOrderPay .pa-dw-foot button.pa-dw-yes svg { width: 16px; height: 16px; }
+#modalOrderPay .pa-dw-foot button.pa-dw-yes.is-off { opacity: .5; }
+
+body.dark-mode #modalOrderPay .pa-dw-sum-row em { border-color: rgb(251 191 36 / .45); background: rgb(251 191 36 / .12); color: #FCD34D; }
+body.dark-mode #modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #FCD34D; }
+body.dark-mode #modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #6EE7B7; }
+
 /* -- Tableta angosta y celular: una sola columna -- */
 /* Mismo orden que en grande: formas de pago, sucursales (y su aviso), observación. */
 @media (max-width: 760px) {

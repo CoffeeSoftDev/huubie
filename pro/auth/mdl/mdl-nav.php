@@ -85,6 +85,35 @@ class mdl extends CRUD {
         return is_array($sql) ? $sql : [];
     }
 
+    /*  El logo de Huubie en la barra (Developer › Accesos › Logo, app_logo):
+        si se ve, los archivos cargados, la miniatura y si es solo en algunos
+        apartados. null = sin configurar o sin la migración 2026-12-17_logo-huubie. */
+    function qNavLogo() {
+        $ready = $this->_Read("SHOW TABLES LIKE 'app_logo'");
+        if (empty($ready)) return null;
+
+        $sql = $this->_Read("
+            SELECT show_logo, IFNULL(logo_light, '') AS logo_light, IFNULL(logo_dark, '') AS logo_dark,
+                   IFNULL(favicon, '') AS favicon, only_sections, on_home
+            FROM {$this->bd}app_logo
+            WHERE id = 1
+            LIMIT 1
+        ");
+
+        return empty($sql) ? null : $sql[0];
+    }
+
+    // Los apartados donde sale el logo: code y route.
+    function qNavLogoSections() {
+        $sql = $this->_Read("
+            SELECT s.code, TRIM(BOTH '/' FROM s.route) AS route
+            FROM {$this->bd}app_logo_section ls
+            INNER JOIN {$this->bd}sections s ON s.id = ls.section_id
+        ");
+
+        return is_array($sql) ? $sql : [];
+    }
+
     // ¿El dueño ya completo los datos de su empresa? (app/configurar)
     function isCompanySetUp($array) {
         $sql = $this->_Read("SELECT setup_done_at FROM {$this->bd}companies WHERE id = ? LIMIT 1", $array);

@@ -13,6 +13,15 @@
 $version = function ($file) {
     return filemtime(__DIR__ . '/' . $file);
 };
+
+// El logo de Huubie, igual que el login (Developer › Accesos › Logo, core/helpers/_Brand.php).
+require_once __DIR__ . '/core/helpers/_Brand.php';
+
+$brand     = Brand::login();
+$h         = function ($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); };
+$logoLight = $brand['light'] ?: 'assets/img/huubie_light.png';
+$logoDark  = $brand['dark'] ?: ($brand['light'] ?: 'assets/img/huubie.png');
+$favicon   = $brand['favicon'] ?: 'assets/img/favicon.svg';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -21,7 +30,7 @@ $version = function ($file) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Huubie · Recuperar contraseña</title>
-    <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="<?= $h($favicon) ?>"<?= $brand['favicon'] ? '' : ' type="image/svg+xml"' ?>>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -48,10 +57,12 @@ $version = function ($file) {
 
         <div class="login-card reveal" style="--i:1">
 
+            <?php if ($brand['show']): ?>
             <a class="brand-link reveal" style="--i:2" href="index.php" aria-label="Volver a iniciar sesión">
-                <img class="brand-logo on-light" src="assets/img/huubie_light.png" alt="Huubie">
-                <img class="brand-logo on-dark" src="assets/img/huubie.png" alt="Huubie">
+                <img class="brand-logo on-light" src="<?= $h($logoLight) ?>" alt="Huubie">
+                <img class="brand-logo on-dark" src="<?= $h($logoDark) ?>" alt="Huubie">
             </a>
+            <?php endif; ?>
 
             <h1 class="login-title reveal" style="--i:3">Recuperar contraseña</h1>
 

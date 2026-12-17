@@ -516,6 +516,7 @@ class mdl extends CRUD {
                 s.subtotal,
                 s.discount_amount,
                 s.discount_percent,
+                s.discount_reason_id,
                 s.total,
                 s.delivery_date,
                 s.delivery_time,
@@ -834,6 +835,7 @@ class mdl extends CRUD {
                 s.note,
                 s.subtotal,
                 s.discount_amount,
+                s.discount_reason_id,
                 s.total,
                 s.turn_id,
                 s.daily_closure_id,
@@ -1006,6 +1008,18 @@ class mdl extends CRUD {
             LIMIT 1
             FOR UPDATE
         ", [$branchId]);
+    }
+
+    /*  ¿El turno tuvo movimiento? Pedidos o ventas, pagos (también los quitados:
+        dejan rastro), abonos de crédito y comprobantes del portal. 0 = vacío. */
+    public function qTurnActivity($turnId) {
+        return $this->qCount("
+            SELECT
+                (SELECT COUNT(*) FROM {$this->pos}sale s             WHERE s.turn_id = ?)
+              + (SELECT COUNT(*) FROM {$this->pos}payment p          WHERE p.turn_id = ?)
+              + (SELECT COUNT(*) FROM {$this->pos}receivable r       WHERE r.turn_id = ?)
+              + (SELECT COUNT(*) FROM {$this->pos}customer_receipt c WHERE c.turn_id = ?)
+        ", [$turnId, $turnId, $turnId, $turnId]);
     }
 
     public function qLastTurnId($branchId) {
@@ -1362,10 +1376,15 @@ class mdl extends CRUD {
                 IFNULL(p.branch_id, 0)         AS branch_id,
                 IFNULL(pm.name, 'Sin método') AS method,
                 IFNULL(t.status, '')          AS turn_status,
-                IFNULL(t.folio, '')           AS turn_folio
+                IFNULL(t.folio, '')           AS turn_folio,
+                COALESCE(p.paid_at, p.created_at)   AS paid_at,
+                CONCAT_WS(' ', u.name, u.last_name) AS received_by,
+                IFNULL(b.name, '')                  AS branch
             FROM {$this->pos}payment p
             LEFT JOIN {$this->pos}payment_method pm ON pm.id = p.payment_method_id
             LEFT JOIN {$this->pos}turn t            ON t.id = p.turn_id
+            LEFT JOIN {$this->bd}users u            ON u.id = p.user_id
+            LEFT JOIN {$this->bd}branches b         ON b.id = p.branch_id
             WHERE p.id = ?
                 AND p.sale_id = ?
                 AND IFNULL(p.active, 1) = 1

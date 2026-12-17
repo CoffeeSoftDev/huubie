@@ -1,8 +1,8 @@
 /*  Pedidos › Tablero: los pedidos que se entregan en el periodo, en una
     columna por estado (sale_status): Cotización, Pendiente, Pagado y
-    Cancelado, con los colores de la lista y del calendario. La entrega y el
-    palomeo de Producción no son estados: van como etiquetas en la tarjeta
-    («Debe $X», «Sin entregar», «Entregado», «Elaborado»).
+    Cancelado, con los colores de la lista y del calendario, y la columna
+    Entregado (17/12/2026): el pedido pagado que ya se entregó (colOf). El
+    palomeo de Producción no es estado: va como etiqueta («Elaborado»).
 
     Cada tarjeta trae su siguiente paso (step, lo decide ctrl-pedidos › lsBoard
     con los permisos y bloqueos de la lista) y abre las ventanas de siempre:
@@ -10,9 +10,10 @@
       settle   «Cobrar y entregar»                 → orderPay.open(id, false, { deliver: true })
       deliver  «Entregar»                          → orderDetail.deliver(id)
     Arrastrar la tarjeta a la columna que sigue (Cotización → Pendiente →
-    Pagado) abre el cobro. La tarjeta solo cambia de columna cuando el cobro
-    o la entrega se guardan: esas ventanas llaman orders.lsOrders() y el
-    tablero se vuelve a pedir. A Cancelado se llega desde el detalle.
+    Pagado) abre el cobro; de Pagado a Entregado, la entrega. La tarjeta solo
+    cambia de columna cuando el cobro o la entrega se guardan: esas ventanas
+    llaman orders.lsOrders() y el tablero se vuelve a pedir. A Cancelado se
+    llega desde el detalle.
 
     Vive en lista-pedidos.php como la vista «Tablero» (lista-pedidos.js › showBoard). */
 
@@ -39,14 +40,22 @@ class OrderBoard extends Templates {
         this.limit        = 20;      // tarjetas por columna antes de «Ver más»
 
         // c = color de la lista y el calendario; soft, body e ink = sus tonos suaves.
+        // 5 no es un sale_status: es Pagado ya entregado (colOf).
         this.stages = [
             { id: 1, icon: 'file-text',        rule: 'Sin anticipo todavía.',                                     c: '#2A55A3', soft: '#E3EBF8', body: '#F2F6FC', ink: '#2A55A3' },
             { id: 2, icon: 'clock',            rule: 'Dejó anticipo o se guardó sin pago; falta liquidar.',       c: '#B45309', soft: '#FCEFD6', body: '#FEF8EC', ink: '#B45309' },
-            { id: 3, icon: 'circle-check-big', rule: 'Liquidado: se entrega o ya se entregó.',                    c: '#047857', soft: '#D9F2E6', body: '#EFFAF4', ink: '#047857' },
+            { id: 3, icon: 'circle-check-big', rule: 'Liquidado: falta entregarlo.',                              c: '#047857', soft: '#D9F2E6', body: '#EFFAF4', ink: '#047857' },
+            { id: 5, icon: 'package-check',    rule: 'Pagado y entregado al cliente.',                            c: '#0F766E', soft: '#D5F0EC', body: '#EEF9F7', ink: '#0F766E' },
             { id: 4, icon: 'circle-x',         rule: 'Cancelado desde el detalle. Lo abonado queda a favor del cliente.', c: '#DC2626', soft: '#FBE3E3', body: '#FDF4F4', ink: '#B91C1C' }
         ];
 
-        this.next = { 1: 2, 2: 3 };
+        // La columna que sigue: Pagado → Entregado es la entrega.
+        this.next = { 1: 2, 2: 3, 3: 5 };
+    }
+
+    // La columna de la tarjeta: el estado, salvo el entregado (sin cancelar), que va en Entregado.
+    colOf(c) {
+        return c.delivered && c.status !== 4 ? 5 : c.status;
     }
 
     get range() {
@@ -201,7 +210,7 @@ class OrderBoard extends Templates {
     paint() {
         const visible = this.term ? this.cards.filter((c) => this.matches(c)) : this.cards;
 
-        $(`#board${this.PROJECT_NAME}`).html(this.stages.map((s) => this.columnHtml(s, visible.filter((c) => c.status === s.id))).join(''));
+        $(`#board${this.PROJECT_NAME}`).html(this.stages.map((s) => this.columnHtml(s, visible.filter((c) => this.colOf(c) === s.id))).join(''));
 
         this.paintToday();
 
@@ -211,9 +220,6 @@ class OrderBoard extends Templates {
     }
 
     columnHtml(s, list) {
-        // En Pagado lo que falta entregar va primero.
-        if (s.id === 3) list = list.slice().sort((a, b) => a.delivered - b.delivered);
-
         const shown = this.open[s.id] ? list : list.slice(0, this.limit);
         const more  = list.length - shown.length;
         const moved = this.focus && list.some((c) => c.id === this.focus && this.changed(c));
@@ -244,7 +250,8 @@ class OrderBoard extends Templates {
     cardHtml(c) {
         const step  = this.stepOf(c);
         const due   = this.dueOf(c);
-        const drag  = step && this.next[c.status] && step.key !== 'deliver';
+        const col   = this.colOf(c);
+        const drag  = step && this.next[col];
         const dot   = due === 'late' ? '<span class="ord-board-dot is-late" title="Atrasado"></span>' : due === 'today' ? '<span class="ord-board-dot is-today" title="Se entrega hoy"></span>' : '';
         const fresh = this.focus === c.id && this.changed(c);
 
@@ -258,7 +265,7 @@ class OrderBoard extends Templates {
             : '<span class="ord-board-photo is-empty"><i data-lucide="cake"></i></span>';
 
         return `
-            <article class="ord-board-card${fresh ? ' is-arriving' : ''}" data-id="${c.id}" data-status="${c.status}"${drag ? ' draggable="true"' : ''} tabindex="0" aria-label="${esc(`Pedido ${c.folio} de ${c.customer}`)}">
+            <article class="ord-board-card${fresh ? ' is-arriving' : ''}" data-id="${c.id}" data-status="${col}"${drag ? ' draggable="true"' : ''} tabindex="0" aria-label="${esc(`Pedido ${c.folio} de ${c.customer}`)}">
                 ${drag ? '<span class="ord-board-grip" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>' : ''}
                 <div class="ord-board-top">
                     ${photo}
@@ -284,7 +291,8 @@ class OrderBoard extends Templates {
 
         if (c.status === 1) tags.push(`<span class="ord-board-tag">${money(c.total)}</span>`);
         if (c.status === 2) tags.push(c.paid > 0.005 ? `<span class="ord-board-tag is-debt">Debe ${money(c.balance)}</span>` : '<span class="ord-board-tag is-debt">Sin anticipo</span>');
-        if (c.status === 3) tags.push(c.delivered ? '<span class="ord-board-tag is-done">Entregado</span>' : '<span class="ord-board-tag is-out">Sin entregar</span>');
+        if (c.status === 3 && !c.delivered) tags.push('<span class="ord-board-tag is-out">Sin entregar</span>');
+        if (c.delivered && c.status !== 4) tags.push(`<span class="ord-board-tag is-done">${money(c.total)}</span>`);
 
         if (c.status === 4) {
             if (c.reason) tags.push(`<span class="ord-board-tag">${esc(c.reason)}</span>`);
@@ -439,7 +447,7 @@ class OrderBoard extends Templates {
         col.toggleClass('is-over', col.hasClass('is-target'));
     }
 
-    // Arrastrar a la columna que sigue cobra (sin entregar): entregar es su propio botón.
+    // Arrastrar a la columna que sigue cobra; de Pagado a Entregado, entrega.
     onDrop(e) {
         if (!this.drag) return;
 
@@ -450,9 +458,10 @@ class OrderBoard extends Templates {
 
         this.cleanDrag();
 
-        if (to === this.next[drag.from]) return this.act(drag.id, 'pay');
+        if (to === this.next[drag.from]) return this.act(drag.id, to === 5 ? 'deliver' : 'pay');
         if (to === drag.from) return;
         if (to === 4) return this.notice('Para cancelar abre el pedido: pide el motivo y tu contraseña.');
+        if (to === 5) return this.notice('Primero se liquida: a Entregado llega desde «Pagado».');
 
         this.notice(`Solo avanza un paso: a «${this.statusName(this.next[drag.from])}».`);
     }
@@ -486,6 +495,8 @@ class OrderBoard extends Templates {
 
     statusName(id) {
         const row = (dataInit.statuses || []).find((s) => Number(s.id) === Number(id));
+
+        if (Number(id) === 5) return 'Entregado';
 
         return row ? row.valor : ({ 1: 'Cotización', 2: 'Pendiente', 3: 'Pagado', 4: 'Cancelado' }[id] || 'Sin estado');
     }

@@ -249,3 +249,15 @@ function companyLogoUrl($logo, $levels) {
 
     return $base . '/uploads/companies/' . rawurlencode($logo);
 }
+
+/*  URL de un archivo del logo de Huubie (Developer › Accesos › Logo: app_logo).
+    Guarda SOLO el nombre dentro de pro/uploads/brand/. '' = sin archivo. */
+function brandFileUrl($file, $levels) {
+    $file = basename(trim((string) $file));
+    if ($file === '') return '';
+
+    $base = dirname($_SERVER['SCRIPT_NAME'] ?? '', $levels);
+    $base = rtrim(str_replace('\\', '/', $base), '/');
+
+    return $base . '/uploads/brand/' . rawurlencode($file);
+}

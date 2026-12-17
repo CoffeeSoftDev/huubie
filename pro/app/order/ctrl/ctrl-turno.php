@@ -32,8 +32,9 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
         cambio queda como una linea en reopen_reason con fecha y hora.
 
     Permisos: abrir y cerrar = create (la cajera). Reabrir, recalcular y
-    corregir turno = «Reabrir o recalcular turno» (core::TURN_FIX; hoy
-    Dueño y Supervisor).
+    corregir turno = «Reabrir o recalcular turno» (core::TURN_FIX; desde el
+    17/12/2026 solo el Dueño, y root siempre). Eliminar un turno abierto y
+    vacío (deleteTurn) = Dueño o root, como el administrador de alpha.
     La vista previa e Imprimir del módulo Cierre de turno = «Ver e imprimir el
     corte de turno» (core::TURN_PRINT; el Cajero no la tiene). Con el turno
     todavía abierto, además «Ver corte del turno abierto» (core::TURN_PREVIEW). */
@@ -529,6 +530,7 @@ class ctrl extends core {
         $recalc = $boss ? $this->recalcBlock($turn) : 'Tu rol no puede recalcular turnos.';
         $fix    = $boss ? $this->fixBlock($turn) : 'Tu rol no puede corregir turnos.';
         $day    = $create && !$open ? $this->dayBlock() : '';
+        $drop   = $this->dropBlock($turn);
 
         // print_cut: la vista previa y el Imprimir del módulo Cierre de turno (sin ella no se ven nunca).
         // preview: además, verlos con el turno todavía abierto.
@@ -543,8 +545,22 @@ class ctrl extends core {
             'recalc'        => $recalc === '',
             'recalc_reason' => $recalc,
             'fix_count'     => $fix === '',
-            'fix_reason'    => $fix
+            'fix_reason'    => $fix,
+            // Eliminar el turno vacío (como alpha): solo el Dueño o root; si no se puede, ni se ofrece.
+            'delete'        => $drop === ''
         ];
+    }
+
+    /*  '' = se puede eliminar el turno (como alpha › deleteShift): abierto y
+        sin ningún movimiento, p. ej. abierto por error. Solo el Dueño o root. */
+    private function dropBlock($turn) {
+        if (!$this->isOwner())          return 'Solo el Dueño o root (Developer) eliminan turnos.';
+        if (!$turn)                     return 'No hay turno elegido.';
+        if ($turn['status'] !== 'open') return 'Solo se elimina un turno abierto; uno cerrado ya tiene su corte.';
+
+        if ($this->qTurnActivity((int) $turn['id']) > 0) return 'El turno tiene pedidos o cobros: ciérralo en lugar de eliminarlo.';
+
+        return '';
     }
 
     // '' = se puede corregir el turno. Como Soft, también con su día cerrado: el cierre del día lee lo declarado de sus turnos.
@@ -992,6 +1008,54 @@ class ctrl extends core {
         }, 'No se pudo reabrir el turno.');
 
         if ($answer['status'] === 200) $answer['brief'] = $this->turnBrief();
+
+        return $answer;
+    }
+
+    // -- Eliminar un turno vacío --
+
+    /*  Como alpha (deleteShift): el turno abierto sin pedidos ni cobros (abierto
+        por error) se elimina en lugar de cerrarlo en $0. Borrado lógico
+        (active = 0): sale de las listas y del selector; quién y cuándo quedan en
+        reopen_reason. Solo el Dueño o root (dropBlock), aunque la pantalla ya
+        esconda el botón. */
+    public function deleteTurn() {
+        $fail = $this->needBranch();
+        if ($fail) return $fail;
+
+        if (!$this->isOwner()) return $this->fail(403, 'Solo el Dueño o root (Developer) eliminan turnos.');
+
+        $id = $this->postId();
+        if ($id <= 0) return $this->fail(422, 'Falta el turno.');
+
+        $answer = $this->attempt(function () use ($id) {
+            return $this->transaction(function () use ($id) {
+                $turn = $this->qLockTurn($id, $this->branchId());
+
+                if (!$turn) return $this->fail(404, "El turno {$id} no existe en " . $this->scope()['branch'] . '.');
+
+                $block = $this->dropBlock($turn);
+                if ($block !== '') return $this->fail(409, $block);
+
+                $who   = isset($_SESSION['user']) ? trim((string) $_SESSION['user']) : '';
+                $stamp = date('d/m/Y g:i A') . ' · Eliminado (turno vacío)' . ($who !== '' ? ' por ' . $who : '');
+                $prior = trim((string) $turn['reopen_reason']);
+
+                $this->must($this->qUpdateTurn([
+                    'values' => ['active', 'reopen_reason', 'updated_at = NOW()'],
+                    'where'  => ['id'],
+                    'data'   => [0, $prior === '' ? $stamp : $prior . "\n" . $stamp, $id]
+                ]), 'deleteTurn');
+
+                return $this->ok('Turno ' . $turn['folio'] . ' eliminado.', ['id' => $id]);
+            });
+        }, 'No se pudo eliminar el turno.');
+
+        // Sin ese turno la sucursal queda sin turno: la franja y «Cierre del día» lo ven.
+        if ($answer['status'] === 200) {
+            $answer['brief'] = $this->turnBrief();
+            $answer['day']   = $this->dayBrief();
+        }
 
         return $answer;
     }

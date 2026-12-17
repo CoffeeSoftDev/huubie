@@ -2338,6 +2338,13 @@ body:not(.dark-mode) button.ord-desk-btn.is-open { border-color: rgb(5 150 105 /
 body:not(.dark-mode) button.ord-desk-btn.is-open:hover { background: rgb(5 150 105 / .16); }
 body:not(.dark-mode) button.ord-desk-btn.is-day { border-color: rgb(42 85 163 / .2); background: rgb(42 85 163 / .1); color: #2A55A3; }
 body:not(.dark-mode) button.ord-desk-btn.is-day:hover { background: rgb(42 85 163 / .16); }
+/* Eliminar el turno abierto vacío (solo Dueño o root), como alpha: rojo suave, debajo de Imprimir. */
+.ord-desk-drop { display: grid; gap: 4px; grid-column: 1 / -1; }
+.ord-desk-drop[hidden] { display: none; }
+.ord-desk-drop > p { margin: 0; font-size: 11px; text-align: center; color: rgb(var(--gray-400, 168 162 158)); }
+button.ord-desk-btn.is-drop { border-color: rgb(224 36 36 / .35); background: rgb(224 36 36 / .08); color: #C81E1E; }
+button.ord-desk-btn.is-drop:hover { background: rgb(224 36 36 / .14); }
+body.dark-mode button.ord-desk-btn.is-drop { border-color: rgb(248 113 113 / .4); background: rgb(248 113 113 / .1); color: #F87171; }
 body.dark-mode .ord-desk-next { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-desk-next > p { color: var(--dk-muted, #9CA3AF); }
 
@@ -2423,15 +2430,18 @@ body.dark-mode .ord-desk-day { border-color: var(--dk-line, #374151); }
 /* Información del pedido (OrderDetail.infoRow): un nombre o correo largo se parte dentro de la tarjeta. */
 .ord-info-val { overflow-wrap: anywhere; }
 
-/* Comentar en la Bitácora (OrderDetail.commentBox): el campo y su botón, arriba de los movimientos.
-   Los !important le ganan al tamaño que compact.css fija a los input. */
-.ord-comment { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
-.ord-comment > input { flex: 1; min-width: 0; height: 32px !important; padding: 0 10px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--gray-800, 41 37 36)); font-size: 12.5px !important; }
-.ord-comment > input:focus { outline: none; border-color: rgb(var(--brand-600, 192 90 64)); }
-button.ord-comment-go { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 8px; background: #FFFFFF; color: rgb(var(--brand-600, 192 90 64)); }
-button.ord-comment-go:hover { background: rgb(var(--gray-100, 245 245 244)); }
-button.ord-comment-go:disabled { opacity: .5; cursor: wait; }
-body.dark-mode button.ord-comment-go { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text-soft, #D1D5DB); }
+/* Comentar en la Bitácora (OrderDetail.commentBox, formato del 17/12/2026): tarjeta con el avatar de
+   quien escribe (el de la barra) y el campo «Añadir un Comentario»; Enter guarda.
+   Los !important le ganan a lo que compact.css fija a los textarea. */
+.ord-comment { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; background: #FFFFFF; box-shadow: 0 1px 2px rgb(16 24 40 / .04); }
+.ord-comment-avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 9999px; overflow: hidden; background: #0EA5E9; color: #FFFFFF; font-size: 12px; font-weight: 700; line-height: 1; }
+.ord-comment-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.ord-comment > textarea { flex: 1; min-width: 0; min-height: 32px !important; height: 32px; padding: 6px 10px !important; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 6px; background: #FFFFFF; color: rgb(var(--gray-800, 41 37 36)); font-size: 12.5px !important; line-height: 1.4; resize: vertical; }
+.ord-comment > textarea::placeholder { color: rgb(var(--gray-500, 120 113 108)); }
+.ord-comment > textarea:focus { outline: none; border-color: rgb(var(--brand-600, 192 90 64)); }
+.ord-comment > textarea[readonly] { opacity: .6; cursor: wait; }
+body.dark-mode .ord-comment { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); box-shadow: none; }
+body.dark-mode .ord-comment > textarea { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text, #F3F4F6); }
 
 button.ord-deliver,
 button.ord-produce,
@@ -3991,6 +4001,15 @@ body.dark-mode #saleTabList .sale-tab-x:hover { background: rgba(220, 38, 38, 0.
    <style> al final del <head> y ganaría el empate. */
 .sale-cat .pos-cat-top { height: 84px; margin: 6px 6px 0; border-radius: 9px; overflow: hidden; }
 .sale-cat .pos-cat-body { gap: 4px; padding: 8px 10px 9px; }
+
+/* En tablet (pantalla táctil) la foto va cuadrada: las fotos de pastel son verticales
+   y en 84 px de alto solo se veía la franja de en medio. En la PC se queda en 84 px. */
+@supports (aspect-ratio: 1 / 1) {
+    @media (pointer: coarse) {
+        /* Ancho fijo (la card menos los 6 px de margen de cada lado): sin él, WebKit saca el alto del ancho con margen y queda 12 px más alta. */
+        .sale-cat .pos-cat-top { width: calc(100% - 12px); height: auto; aspect-ratio: 1 / 1; }
+    }
+}
 
 .sale-cat .pos-cat-name {
     display: -webkit-box;

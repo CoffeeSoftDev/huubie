@@ -305,7 +305,8 @@ class ctrl extends core {
         // Como alpha (Eliminar descuento): cotización o pendiente. El corte cerrado lo revisa ctrl-cobro.
         $discounted = (float) $o['discount_amount'] > 0.005 && in_array($statusId, [self::QUOTE, self::PENDING], true);
 
-        if (in_array('update', $actions, true) && $discounted && $may('discount')) {
+        // Quitarlo es editarlo: «Editar descuento» (core::EDIT_DISCOUNT, el Dueño).
+        if (in_array(self::EDIT_DISCOUNT, $actions, true) && $discounted && $may('discount')) {
             $menu[] = ['icon' => 'icon-percent', 'text' => 'Quitar descuento', 'onclick' => "orderDetail.removeDiscount({$id})"];
         }
 
@@ -314,8 +315,8 @@ class ctrl extends core {
             $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderForm.cancel({$id})"];
         }
 
-        // Eliminar: root cualquiera, el Dueño solo el cancelado (core::deleteRole). Con dinero, solo el
-        // cancelado: aquí no hay pagos, así que el clic (orderForm.remove) dice si de verdad se puede.
+        // Eliminar: root y el Dueño (core::deleteRole). Con dinero, solo el cancelado: aquí no
+        // hay pagos, así que el clic (orderForm.remove) dice si de verdad se puede.
         if ($this->deleteRole($o) === '' && $this->deleteBlock($o) === '') {
             $menu[] = ['icon' => 'icon-trash', 'text' => 'Eliminar', 'onclick' => "orderForm.remove({$id})"];
         }
@@ -1153,8 +1154,7 @@ class ctrl extends core {
         }, 'No se pudo cancelar el pedido.');
     }
 
-    /*  root (Developer) cualquiera; el Dueño solo el cancelado (core::deleteRole).
-        Con motivo y su contraseña. Es borrado lógico (active = 0): el pedido sale
+    /*  root (Developer) y el Dueño (core::deleteRole). Con motivo y su contraseña. Es borrado lógico (active = 0): el pedido sale
         de las listas y la bitácora guarda quién y por qué. Un cancelado con dinero
         (15/12/2026, core::deleteBlock): sus pagos del turno abierto se anulan y
         salen del corte, y se le quita al cliente el saldo a favor que dejó la

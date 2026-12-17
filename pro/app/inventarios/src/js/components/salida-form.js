@@ -40,7 +40,6 @@ class SalidaForm {
                 title:          'Registrar Salida',
                 subtitle:       'Reporta productos dañados, vencidos o perdidos',
                 motivo:         'Motivo',
-                sucursal:       'Sucursal',
                 almacen:        'Almacen',
                 fecha:          'Fecha',
                 fechaReq:       'Elige la fecha de la salida',
@@ -134,7 +133,7 @@ class SalidaForm {
         const cls = this.cls;
         return `
             <div class="px-5 pt-3 pb-3 border-b border-gray-200 bg-gray-50/60">
-                <div class="grid grid-cols-4 gap-3 items-end">
+                <div class="grid grid-cols-3 gap-3 items-end">
                     <div>
                         <label class="${cls.label}">${this.esc(o.labels.motivo)}</label>
                         ${this.selectWrap(`
@@ -142,14 +141,6 @@ class SalidaForm {
                                 ${(o.data.motivos || []).map(it => this.optionTag(it, o.data.motivo)).join('')}
                             </select>
                         `)}
-                    </div>
-                    <div>
-                        <label class="${cls.label}">${this.esc(o.labels.sucursal)}</label>
-                        ${this.selectWrap(`
-                            <select id="${o.id}_selSucursal" class="${cls.select} !pl-10">
-                                ${(o.data.sucursales || []).map(it => this.optionTag(it, o.data.branch_id)).join('')}
-                            </select>
-                        `, 'building-2')}
                     </div>
                     <div>
                         <label class="${cls.label}">${this.esc(o.labels.almacen)}</label>
@@ -290,7 +281,7 @@ class SalidaForm {
         const cls         = this.cls;
         const cant        = Number(p.cantidad || 0);
         const costoNum    = Number(p.costo || 0);
-        const subtotalFmt = (cant * costoNum).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const subtotalFmt = this.valorOf(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         return `
             <tr class="border-b border-gray-100 last:border-b-0 hover:bg-blue-100/60 transition-colors" data-idx="${i}">
                 <td class="px-3 py-2 align-middle w-28">
@@ -479,12 +470,11 @@ class SalidaForm {
     updateTotals() {
         const o = this.opts;
         const totalItems = this.lote.length;
-        const totalCosto = this.lote.reduce((s, p) => s + Number(p.cantidad || 0) * Number(p.costo || 0), 0);
         const totalCats  = new Set(this.lote.map(p => (p.categoria && String(p.categoria).trim()) || 'Sin categoria')).size;
         $(`#${o.id}_qtyItems`).text(totalItems);
         $(`#${o.id}_qtySucursal`).text(this.origenActual() || '-');
         $(`#${o.id}_qtyCats`).text(totalCats);
-        $(`#${o.id}_qtyCost`).text('-' + this.fmtMoney(totalCosto));
+        $(`#${o.id}_qtyCost`).text('-' + this.fmtMoney(this.totalValor()));
         $(`#${o.id}_cntProductos`).text(totalItems);
     }
 
@@ -620,6 +610,15 @@ class SalidaForm {
     precioOf(p) {
         const prod = (this.opts.json || []).find(x => String(x.id) === String(p.id));
         return Number((prod || p).precio || 0);
+    }
+
+    // Subtotal del renglón y Valor de salidas: cantidad × precio de venta.
+    valorOf(p) {
+        return Number(p.cantidad || 0) * this.precioOf(p);
+    }
+
+    totalValor() {
+        return this.lote.reduce((s, p) => s + this.valorOf(p), 0);
     }
 
     renderLote() {
@@ -985,7 +984,7 @@ class SalidaForm {
     refreshRow(i) {
         const p = this.lote[i];
         if (!p) return;
-        const subtotalFmt = (Number(p.cantidad || 0) * Number(p.costo || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const subtotalFmt = this.valorOf(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const $lista = $(`#${this.opts.id}_listaProductos`);
         $lista.find(`tr[data-idx="${i}"] [data-subtotal]`).text('-$' + subtotalFmt);
         this.lote.forEach((x, j) => {
@@ -1015,8 +1014,11 @@ class SalidaForm {
         });
     }
 
+    // La sucursal es la de la navbar (data.branch_id); aquí solo se busca su nombre.
     sucursalActual() {
-        return $(`#${this.opts.id}_selSucursal option:selected`).text().trim();
+        const d   = this.opts.data;
+        const suc = (d.sucursales || []).find(s => String(s.id) === String(d.branch_id));
+        return suc ? String(suc.valor || '').trim() : '';
     }
 
     // De dónde sale la mercancía: sucursal · almacén (sin almacén, solo la sucursal).
@@ -1149,8 +1151,8 @@ class SalidaForm {
         const totProd  = this.lote.length;
         const payload  = {
             motivo:      $(`#${o.id}_selMotivo`).val(),       // shrinkage_reason_id
-            sucursalId:  $(`#${o.id}_selSucursal`).val(),
-            sucursal:    $(`#${o.id}_selSucursal option:selected`).text(),
+            sucursalId:  o.data.branch_id,
+            sucursal:    this.sucursalActual(),
             warehouseId: warehouseId,
             almacen:     $(`#${o.id}_selAlmacen option:selected`).text(),
             fecha:       fecha,
@@ -1172,7 +1174,7 @@ class SalidaForm {
         // Productos, sucursal y valor van en el color del resumen del modal.
         // El valor es dinero que sale: va con signo negativo ("- $600.00").
         const dato = (txt) => `<strong class="text-blue-600">${txt}</strong>`;
-        const valor = `- ${this.fmtMoney(totCosto)}`;
+        const valor = `- ${this.fmtMoney(this.totalValor())}`;
 
         if (this.editing) {
             payload.id = this.editing.id;
@@ -1229,11 +1231,6 @@ class SalidaForm {
         const id   = this.opts.id;
 
         wrap.on('click', '[data-modal-close]',        () => this.requestClose());
-        wrap.on('change', `#${id}_selSucursal`, (e) => {
-            this.refreshAlmacenes(e.target.value);
-            this.reloadStock($(`#${id}_selAlmacen`).val());
-            this.updateTotals();
-        });
         wrap.on('change', `#${id}_selAlmacen`,        (e) => this.reloadStock(e.target.value));
         wrap.on('input', `#${id}_buscarProducto`,     (e) => this.doSearch(e.target.value));
         wrap.on('keydown', `#${id}_buscarProducto`,   (e) => this.onSearchKeydown(e));
@@ -1305,7 +1302,7 @@ class SalidaForm {
         this.setMode(salida);
 
         $(`#${id}_selMotivo`).val(String(salida.motivo || ''));
-        $(`#${id}_selSucursal`).val(String(salida.branch_id || ''));
+        this.opts.data.branch_id = salida.branch_id;
         this.refreshAlmacenes(salida.branch_id);
         $(`#${id}_selAlmacen`).val(String(salida.warehouse_id || ''));
         $(`#${id}_inpFecha`).val(salida.fecha || '').attr('max', this.hoy());
@@ -1340,7 +1337,6 @@ class SalidaForm {
         const id = this.opts.id;
         if (newData && 'motivo' in newData)       $(`#${id}_selMotivo`).val(newData.motivo);
         if (newData && 'branch_id' in newData) {
-            $(`#${id}_selSucursal`).val(newData.branch_id);
             this.refreshAlmacenes(newData.branch_id);
             this.updateTotals();
         }

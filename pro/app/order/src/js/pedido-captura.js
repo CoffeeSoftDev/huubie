@@ -1736,7 +1736,7 @@ class OrderForm extends Templates {
         orderTurn.touch();
     }
 
-    // Eliminar: root cualquiera, el Dueño solo el cancelado; con motivo y su contraseña.
+    // Eliminar: root y el Dueño (core::deleteRole); con motivo y su contraseña.
     async remove(id) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 

@@ -14,6 +14,8 @@ $(async () => {
     users = new Users(api, 'root');
     // Las tarjetas del inicio tienen su propio ctrl (accesos-inicio.js).
     homeCards = new HomeCards('ctrl/ctrl-inicio.php', 'root');
+    // El logo de Huubie en la barra de la aplicación (accesos-logo.js).
+    logos = new Logos('ctrl/ctrl-logo.php', 'root');
 
     app = new App(api, 'root');
     app.render();
@@ -71,7 +73,7 @@ class App extends Templates {
                     .append($('<i>', { 'data-lucide': 'shield', class: 'w-6 h-6' })),
                 $('<div>').append(
                     $('<h2>', { class: 'text-2xl font-semibold tracking-tight', text: 'Accesos' }),
-                    $('<p>', { class: 'text-sm text-gray-400', text: 'Tipos de permiso, módulos, roles con sus permisos, usuarios y las tarjetas del inicio' })
+                    $('<p>', { class: 'text-sm text-gray-400', text: 'Tipos de permiso, módulos, roles con sus permisos, usuarios, las tarjetas del inicio y el logo de Huubie' })
                 )
             )
         );
@@ -123,6 +125,14 @@ class App extends Templates {
                     lucideIcon: 'layout-dashboard',
                     class: 'flex-1 lg:min-h-0 flex flex-col',
                     onClick: () => { homeCards.render(); homeCards.ls(); }
+                },
+                {
+                    // El logo de Huubie: mostrarlo u ocultarlo, cargar otro, la miniatura de la pestaña y en qué apartados sale.
+                    id: 'logo',
+                    tab: 'Logo',
+                    lucideIcon: 'image',
+                    class: 'flex-1 lg:min-h-0 flex flex-col',
+                    onClick: () => { logos.render(); logos.ls(); }
                 }
             ]
         });

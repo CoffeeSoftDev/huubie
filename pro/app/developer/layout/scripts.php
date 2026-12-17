@@ -31,6 +31,8 @@
     <?php if ($script === 'accesos'): ?>
     <!-- Accesos › Inicio: las tarjetas que cada módulo ofrece para el inicio del dueño. -->
     <script src="src/js/accesos-inicio.js?v=<?= filemtime(__DIR__ . '/../src/js/accesos-inicio.js') ?>"></script>
+    <!-- Accesos › Logo: el logo de Huubie en la barra de la aplicación. -->
+    <script src="src/js/accesos-logo.js?v=<?= filemtime(__DIR__ . '/../src/js/accesos-logo.js') ?>"></script>
     <?php endif; ?>
     <script src="src/js/<?= $script ?>.js?v=<?= filemtime(__DIR__ . '/../src/js/' . $script . '.js') ?>"></script>
 </body>

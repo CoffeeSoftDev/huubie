@@ -37,7 +37,9 @@ const WSP_NOTICE_TABS = [
     { key: 'day',   icon: 'calendar' },
     { key: 'turn',  icon: 'clock' },
     { key: 'order', icon: 'cake' },
-    { key: 'edit',  icon: 'pencil' }
+    { key: 'edit',  icon: 'pencil' },
+    // Pago quitado (17/12/2026): el pago de otra sucursal que se quitó con «Avisar por WhatsApp».
+    { key: 'pay_del', icon: 'banknote' }
 ];
 
 // Los botones de formato de alpha: wrap envuelve lo seleccionado; line marca el renglón del cursor.

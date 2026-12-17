@@ -13,6 +13,17 @@ $version = function ($file) {
 
 // La pagina de Huubie, donde se contrata. En pruebas apunta a la copia local.
 $landing = 'http://localhost/landingpage_huubie/';
+
+/*  El logo de Huubie (Developer › Accesos › Logo, core/helpers/_Brand.php):
+    oculto, el login va sin logo (ni el panel grande de la derecha); cargado,
+    reemplaza al de siempre; la miniatura de la pestaña también. */
+require_once __DIR__ . '/core/helpers/_Brand.php';
+
+$brand     = Brand::login();
+$h         = function ($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); };
+$logoLight = $brand['light'] ?: 'assets/img/huubie-vector.svg';
+$logoDark  = $brand['dark'] ?: ($brand['light'] ?: 'assets/img/huubie-vector-dark.svg');
+$favicon   = $brand['favicon'] ?: 'assets/img/favicon.svg';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -22,7 +33,7 @@ $landing = 'http://localhost/landingpage_huubie/';
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Huubie · Iniciar sesión</title>
     <meta name="theme-color" content="#FFFFFF">
-    <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="<?= $h($favicon) ?>"<?= $brand['favicon'] ? '' : ' type="image/svg+xml"' ?>>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -48,8 +59,10 @@ $landing = 'http://localhost/landingpage_huubie/';
                         <p class="welcome-sub">Inicia sesión en tu cuenta de Huubie.</p>
                     </div>
                     <!-- Solo en pantallas chicas, donde el logo grande de la derecha no sale. -->
-                    <img class="brand-logo on-light" src="assets/img/huubie-vector.svg" alt="Huubie">
-                    <img class="brand-logo on-dark" src="assets/img/huubie-vector-dark.svg" alt="Huubie">
+                    <?php if ($brand['show']): ?>
+                    <img class="brand-logo on-light" src="<?= $h($logoLight) ?>" alt="Huubie">
+                    <img class="brand-logo on-dark" src="<?= $h($logoDark) ?>" alt="Huubie">
+                    <?php endif; ?>
                 </div>
 
                 <form id="login-form" class="login-form" novalidate>
@@ -111,21 +124,25 @@ $landing = 'http://localhost/landingpage_huubie/';
             </div>
         </main>
 
-        <!-- Marca: logo vectorial, sin el aro del punto -->
+        <!-- Marca: logo vectorial, sin el aro del punto. Con el logo oculto no va: el formulario queda solo, al centro. -->
+        <?php if ($brand['show']): ?>
         <aside class="auth-hero reveal" style="--i:1" aria-hidden="true">
-            <img class="brand-logo on-light" src="assets/img/huubie-vector.svg" alt="">
-            <img class="brand-logo on-dark" src="assets/img/huubie-vector-dark.svg" alt="">
+            <img class="brand-logo on-light" src="<?= $h($logoLight) ?>" alt="">
+            <img class="brand-logo on-dark" src="<?= $h($logoDark) ?>" alt="">
         </aside>
+        <?php endif; ?>
     </div>
 
     <!-- Pie -->
     <footer class="site-footer">
         <div class="site-footer-inner">
             <div class="site-footer-main">
+                <?php if ($brand['show']): ?>
                 <span class="site-footer-logo">
-                    <img class="brand-logo on-light" src="assets/img/huubie-vector.svg" alt="Huubie">
-                    <img class="brand-logo on-dark" src="assets/img/huubie-vector-dark.svg" alt="Huubie">
+                    <img class="brand-logo on-light" src="<?= $h($logoLight) ?>" alt="Huubie">
+                    <img class="brand-logo on-dark" src="<?= $h($logoDark) ?>" alt="Huubie">
                 </span>
+                <?php endif; ?>
 
                 <div class="site-footer-text">
                     <p class="site-footer-legal">

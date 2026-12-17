@@ -36,6 +36,10 @@ class ctrl extends mdl {
         quien solo tiene el calendario (Producción) lo sigue viendo. */
     const MERGED = ['pos-calendario' => 'pos-pedidos'];
 
+    /*  Páginas que son parte de un apartado sin ser su ruta: el logo de Huubie
+        (brand) sale en ellas si sale en el apartado. */
+    const SECTION_PAGES = ['app/order/pedido.php' => 'pos-pedidos'];
+
     function session() {
         $row    = $this->getNavUser([Session::user()]);
         $themes = $this->themes();
@@ -68,7 +72,45 @@ class ctrl extends mdl {
                 'branches' => $this->branches(),
                 'themes'   => $themes,
                 'theme'    => $current,
+                'brand'    => $this->brand(),
             ]
+        ];
+    }
+
+    /*  El logo de Huubie (Developer › Accesos › Logo), igual para todas las
+        empresas. null = como siempre. show = 0: la barra va sin logo. all = en
+        todos los apartados; si no, routes son las páginas donde sale
+        (relativas a pro/; 'app/home' = el Inicio). light, dark y favicon: lo
+        cargado ('' = el de siempre). La barra compara su propia ruta: así lo
+        guarda y lo pinta en la siguiente carga sin esperar al servidor. */
+    private function brand() {
+        $row = $this->qNavLogo();
+        if (!$row) return null;
+
+        $routes = [];
+
+        if ((int) $row['only_sections'] === 1) {
+            $codes = [];
+
+            foreach ($this->qNavLogoSections() as $s) {
+                $codes[] = $s['code'];
+                if ($s['route'] !== '') $routes[] = $s['route'];
+            }
+
+            foreach (self::SECTION_PAGES as $page => $code) {
+                if (in_array($code, $codes, true)) $routes[] = $page;
+            }
+
+            if ((int) $row['on_home'] === 1) $routes[] = trim(self::ROUTE_HOME, '/');
+        }
+
+        return [
+            'show'    => (int) $row['show_logo'] === 1,
+            'all'     => (int) $row['only_sections'] !== 1,
+            'routes'  => array_values(array_unique($routes)),
+            'light'   => brandFileUrl($row['logo_light'], 3),
+            'dark'    => brandFileUrl($row['logo_dark'], 3),
+            'favicon' => brandFileUrl($row['favicon'], 3)
         ];
     }
 

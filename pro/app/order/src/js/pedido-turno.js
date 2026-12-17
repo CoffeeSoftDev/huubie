@@ -610,6 +610,10 @@ class OrderTurn extends Templates {
                         </div>
                         ${button('close', 'lock', 'Cerrar turno')}
                         ${button('print', 'printer', 'Imprimir')}
+                        <div id="td_drop" class="ord-desk-drop" hidden>
+                            ${button('drop', 'trash-2', 'Eliminar turno')}
+                            <p>Sin pedidos ni cobros</p>
+                        </div>
                     </div>
                 </aside>
                 <section class="ord-desk-view">
@@ -811,6 +815,12 @@ class OrderTurn extends Templates {
         // Sin el permiso, Imprimir ni se muestra (no hay nada que imprimir aquí).
         $('#modalOrderTurnDesk button[data-desk="print"]').toggle(can.print_cut !== false);
 
+        // Eliminar: turno abierto y vacío, solo el Dueño o root (ctrl-turno › dropBlock). Si no, ni se ve.
+        const drop = Boolean(t && !t.closed && can.delete);
+
+        set('drop', drop, '');
+        $('#td_drop').prop('hidden', !drop);
+
         this.deskNextButtons();
     }
 
@@ -852,6 +862,36 @@ class OrderTurn extends Templates {
 
         if (kind === 'close') return this.saveClose(data.turn);
         if (kind === 'print') return this.printCut(data, this.deskView === 'detailed');
+        if (kind === 'drop')  return this.dropTurn(data.turn, data.branch);
+    }
+
+    /*  Como alpha: un turno abierto sin pedidos ni cobros (abierto por error) se
+        elimina en lugar de cerrarlo en $0. El ctrl lo vuelve a revisar. */
+    async dropTurn(t, branch) {
+        if (this.saving) return;
+
+        const opened = moment(t.opened_at);
+        const answer = await this.ask({
+            id:          'ordAskDropTurn',
+            icon:        'trash-2',
+            tone:        'amber',
+            title:       '¿Eliminar turno vacío?',
+            detailHtml:  `Se eliminará el turno <b>${esc(t.folio)}</b>, abierto a las <b>${opened.format('h:mm A')}</b> del <b>${opened.format('DD/MM/YYYY')}</b> en <b>${esc(branch || '')}</b>. No tiene pedidos ni cobros.`,
+            okLabel:     'Sí, eliminar',
+            cancelLabel: 'Cancelar'
+        });
+
+        if (!answer.ok) return;
+
+        const data = await this.send('#modalOrderTurnDesk', { opc: 'deleteTurn', id: t.id }, 'No se eliminó el turno');
+        if (!data) return;
+
+        this.sync(data.brief, true, data.day);
+
+        alert({ icon: 'success', title: 'Turno eliminado', text: data.message, timer: 1800 });
+
+        this.deskData = null;
+        this.deskList(0, true);
     }
 
     // Resumido | Detallado, como alpha. El turno con el que abrió la ventana no trae el Detallado: se pide.

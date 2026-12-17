@@ -16,6 +16,8 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
       - El estado lo pone el dinero (statusFor): sin pagos Cotizacion, con saldo
         Pendiente, sin saldo Pagado. Lo que mande el navegador no cuenta.
       - Descuento: uno por pedido, con motivo y tope (max_percent sobre el subtotal).
+        Aplicarlo = «Aplicar descuento» (core::APPLY_DISCOUNT, Dueño y Supervisor);
+        cambiar o quitar el que ya tiene = «Editar descuento» (EDIT_DISCOUNT, Dueño).
         Un motivo con requires_authorization (Cortesía) lo autoriza ahí mismo
         quien tiene «Autorizar descuento» (core::AUTH_DISCOUNT) con su
         contraseña: authorizeDiscount da un pase que viaja como auth.
@@ -28,7 +30,8 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
       - Quitar un pago = borrado logico (active 0 + deleted_at) con motivo y solo
         con permiso delete. Un pago de un turno cerrado no se quita: se reabre antes.
       - Cambiar la forma de un pago (como alpha): quien tiene «Cambiar forma de
-        pago» (core::PAY_METHOD), solo con el turno de ese pago abierto. El importe no cambia.
+        pago» (core::PAY_METHOD), solo con el turno de ese pago abierto y con su
+        contraseña. El importe no cambia.
       - La ventana de pagos (payOptions) abre aunque no se pueda cobrar: trae los
         pagos del pedido y dice en can_pay / pay_block por que no (rol, pedido o
         turno). Quien decide de verdad son payOrder y deletePayment.
@@ -90,12 +93,15 @@ class ctrl extends core {
                     'subtotal'        => round((float) $order['subtotal'], 2),
                     'discount_amount' => round((float) $order['discount_amount'], 2),
                     'discount_reason' => $order['discount_reason'],
+                    // Para abrir «Cambiar descuento» con lo que tiene (EDIT_DISCOUNT).
+                    'discount_reason_id' => (int) $order['discount_reason_id'],
+                    'discount_percent'   => round((float) $order['discount_percent'], 2),
                     'total'           => $total,
                     'paid'            => $paid,
                     'balance'         => round($total - $paid, 2),
                     'delivery_date'   => (string) $order['delivery_date']
                 ],
-                'payments'      => $this->qPayments($id),
+                'payments'      => $this->markForeignPayments($this->qPayments($id)),
                 'can_pay'       => $stop === null,
                 'pay_block'     => $stop,
                 // La misma regla que el detalle (orderCan): entregado o cancelado no suelta pagos.
@@ -106,6 +112,9 @@ class ctrl extends core {
                 'user_id'       => $this->userId(),
                 'self_auth'     => $this->selfAuthorizes(),   // el Dueño que cobra autoriza él mismo, sin contraseña
                 'disc_block'    => $this->moneyBlock($order),
+                // Aplicar = Dueño y Supervisor; cambiar el que ya tiene = el Dueño (17/12/2026).
+                'can_discount'      => $this->need(self::APPLY_DISCOUNT) === null,
+                'can_edit_discount' => $this->need(self::EDIT_DISCOUNT) === null,
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
                 'branches'      => $branches,
@@ -139,6 +148,8 @@ class ctrl extends core {
                 'user_id'       => $this->userId(),
                 'self_auth'     => $this->selfAuthorizes(),
                 'disc_block'    => '',
+                'can_discount'      => $this->need(self::APPLY_DISCOUNT) === null,
+                'can_edit_discount' => false,   // un pedido nuevo todavía no tiene descuento que cambiar
                 'turn'          => $this->turnBrief(),
                 'branch_id'     => $this->branchId(),
                 'branches'      => $branches,
@@ -291,6 +302,15 @@ class ctrl extends core {
         $discount = $this->discountInput();
         if (isset($discount['status'])) return $discount;
 
+        // Aplicar un descuento = «Aplicar descuento» (Dueño y Supervisor); cambiar el que ya tiene = «Editar descuento» (Dueño).
+        if ($discount !== null) {
+            $fail = $discount['replace']
+                ? $this->need(self::EDIT_DISCOUNT, 'cambiar descuentos')
+                : $this->need(self::APPLY_DISCOUNT, 'aplicar descuentos');
+
+            if ($fail) return $fail;
+        }
+
         $note = trim((string) preg_replace('/\s+/u', ' ', $this->post('note')));
 
         if ($this->tooLong($note, self::MAX_NOTE)) return $this->fail(422, 'La observación admite hasta ' . self::MAX_NOTE . ' caracteres.');
@@ -361,7 +381,7 @@ class ctrl extends core {
 
                     $cutNote = (int) $order['sale_status_id'] === self::PENDING ? $this->cutNote($order) : '';
 
-                    $this->log($id, 'discount', 'Descuento', $applied['text'] . ' Total: ' . money($total) . '.' . ($cutNote !== '' ? ' ' . $cutNote : ''));
+                    $this->log($id, 'discount', $applied['replaced'] ? 'Descuento cambiado' : 'Descuento', $applied['text'] . ' Total: ' . money($total) . '.' . ($cutNote !== '' ? ' ' . $cutNote : ''));
                 }
 
                 if ($rows) {
@@ -398,7 +418,7 @@ class ctrl extends core {
 
                 $message = $rows
                     ? 'Cobro de ' . money($paidNow) . " registrado en P{$id}" . ($branch['cross'] ? ' (caja de ' . $branch['name'] . ').' : '.')
-                    : "Descuento aplicado en P{$id}.";
+                    : ($applied && $applied['replaced'] ? "Descuento cambiado en P{$id}." : "Descuento aplicado en P{$id}.");
 
                 return $this->ok($message, [
                     'id'      => $id,
@@ -482,20 +502,28 @@ class ctrl extends core {
 
         return [
             'reason_id' => $reasonId, 'percent' => $percent, 'amount' => $amount, 'note' => $note === '' ? null : $note,
-            'auth'      => isset($raw['auth']) ? (string) $raw['auth'] : ''
+            'auth'      => isset($raw['auth']) ? (string) $raw['auth'] : '',
+            // replace: cambia el descuento que ya tiene el pedido (EDIT_DISCOUNT, lo revisa payOrder).
+            'replace'   => !empty($raw['replace'])
         ];
     }
 
-    // Con el pedido bloqueado: el descuento ya calculado o la respuesta de error.
+    /*  Con el pedido bloqueado: el descuento ya calculado o la respuesta de error.
+        Uno por pedido. Con replace (el Dueño, «Editar descuento») el nuevo toma
+        el lugar del que ya tiene: el total sale del subtotal. */
     private function discountCheck($order, $discount, $paidBefore) {
-        if ((float) $order['discount_amount'] > 0) {
-            return $this->fail(409, 'El pedido ya tiene un descuento de ' . money($order['discount_amount']) . '. Solo se aplica uno.');
+        $had = round((float) $order['discount_amount'], 2);
+
+        if ($had > 0 && !$discount['replace']) {
+            return $this->fail(409, 'El pedido ya tiene un descuento de ' . money($had) . '. Solo se aplica uno.');
         }
 
         $reason = null;
+        $before = null;
 
         foreach ($this->qDiscountReasons($this->companyId()) as $row) {
             if ((int) $row['id'] === $discount['reason_id']) $reason = $row;
+            if ((int) $row['id'] === (int) ($order['discount_reason_id'] ?? 0)) $before = $row;
         }
 
         if (!$reason) return $this->fail(422, 'Ese motivo de descuento ya no existe.');
@@ -510,7 +538,7 @@ class ctrl extends core {
             return $this->fail(422, 'El motivo «' . $reason['name'] . '» permite hasta ' . (float) $reason['max_percent'] . ' % (' . money($cap) . ').');
         }
 
-        $total = round((float) $order['total'] - $amount, 2);
+        $total = round(($had > 0 ? $subtotal : (float) $order['total']) - $amount, 2);
 
         if ($total < 0) return $this->fail(422, 'El descuento no puede ser mayor que el total.');
 
@@ -529,6 +557,9 @@ class ctrl extends core {
         $percent = $subtotal > 0 ? round($amount / $subtotal * 100, 2) : 0;
         $text    = 'Descuento de ' . money($amount) . ' (' . $percent . ' %) · Motivo: ' . $reason['name'] . '.';
 
+        // El que tenía, para la bitácora.
+        if ($had > 0) $text = 'Antes: ' . money($had) . ($before ? ' (' . $before['name'] . ')' : '') . '. Ahora: ' . lcfirst($text);
+
         if ($auth) $text .= ' Autorizó: ' . $auth['name'] . '.';
         if ($discount['note'] !== null) $text .= ' Nota: ' . $discount['note'] . '.';
 
@@ -539,7 +570,8 @@ class ctrl extends core {
             'note'      => $discount['note'],
             'total'     => $total,
             'text'      => $text,
-            'auth'      => $auth
+            'auth'      => $auth,
+            'replaced'  => $had > 0
         ];
     }
 
@@ -616,6 +648,13 @@ class ctrl extends core {
 
     // -- Quitar un pago --
 
+    /*  Quitar un pago (Dueño y Supervisor, permiso delete). El de la misma
+        sucursal pide su turno abierto (si cerró, se reabre). El que cobró OTRA
+        sucursal (17/12/2026) se quita aunque su turno ya cerró: desde aquí no se
+        puede reabrir el turno de otra caja. Queda en la bitácora con la sucursal,
+        el turno y quién lo cobró; con notify = 1 sale el aviso «Pago quitado» por
+        WhatsApp a esa sucursal (notifyPayRemoved). Si su turno ya cerró, su corte
+        se ajusta con «Recalcular» en Cortes. */
     public function deletePayment() {
         $fail = $this->need('delete', 'eliminar pagos') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -623,6 +662,8 @@ class ctrl extends core {
         $id        = $this->postId();
         $paymentId = $this->postId('payment_id');
         $reason    = trim((string) preg_replace('/\s+/u', ' ', $this->post('reason')));
+        $notify    = $this->post('notify') === '1';
+        $home      = $this->homeBranchId();
 
         if ($id <= 0 || $paymentId <= 0)  return $this->fail(422, 'Falta el pago.');
         if ($reason === '')               return $this->fail(422, 'Escribe por qué se quita el pago.');
@@ -631,8 +672,10 @@ class ctrl extends core {
         $fail = $this->adoptOrderBranch($id, 'pay');
         if ($fail) return $fail;
 
-        return $this->attempt(function () use ($id, $paymentId, $reason) {
-            return $this->transaction(function () use ($id, $paymentId, $reason) {
+        $gone = null;   // el pago quitado de otra sucursal, para el aviso
+
+        $answer = $this->attempt(function () use ($id, $paymentId, $reason, $notify, $home, &$gone) {
+            return $this->transaction(function () use ($id, $paymentId, $reason, $notify, $home, &$gone) {
                 $order = $this->qLockOrder($id, $this->branchId());
 
                 if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
@@ -649,7 +692,11 @@ class ctrl extends core {
 
                 if (!$payment) return $this->fail(404, 'Ese pago ya no existe o ya se quitó.');
 
-                if ($payment['turn_status'] === 'closed') {
+                // Otra sucursal = la que cobró no es donde trabaja quien lo quita.
+                $foreign = (int) $payment['branch_id'] > 0 && (int) $payment['branch_id'] !== $home;
+                $closed  = $payment['turn_status'] === 'closed';
+
+                if ($closed && !$foreign) {
                     return $this->fail(409, 'Ese pago es del turno ' . $payment['turn_folio'] . ', que ya cerró. Reábrelo para quitarlo.');
                 }
 
@@ -682,19 +729,42 @@ class ctrl extends core {
 
                 $reopen = $settled && $left > 0.005 ? ' El pedido regresa a pendiente.' : '';
 
-                $this->log($id, 'deletion', 'Pago quitado', $payment['method'] . ' ' . money($payment['amount']) . ' · Motivo: ' . $reason . '. ' . $this->leftText($left) . $reopen . ($settled ? ' Autorizado con contraseña.' : ''));
+                // El de otra sucursal: de dónde era, quién lo cobró y si se le avisó.
+                $where = '';
+
+                if ($foreign) {
+                    $who    = trim((string) $payment['received_by']);
+                    $where  = ' Lo cobró ' . ($payment['branch'] !== '' ? $payment['branch'] : 'otra sucursal')
+                        . ($payment['turn_folio'] !== '' ? ', turno ' . $payment['turn_folio'] . ($closed ? ' (ya cerrado: su corte se recalcula en Cortes)' : '') : '')
+                        . ($who !== '' ? ', ' . $who : '') . '.';
+                    $where .= $notify ? ' Se avisó por WhatsApp a esa sucursal.' : ' Sin aviso a esa sucursal.';
+                }
+
+                $this->log($id, 'deletion', 'Pago quitado', $payment['method'] . ' ' . money($payment['amount']) . ' · Motivo: ' . $reason . '. ' . $this->leftText($left) . $reopen . $where . ($settled ? ' Autorizado con contraseña.' : ''));
+
+                if ($foreign && $notify) $gone = $payment + ['reason' => $reason, 'left' => $left];
 
                 return $this->ok('Pago quitado. ' . $this->leftText($left), ['id' => $id, 'balance' => $left, 'sale_status' => $status]);
             });
         }, 'No se pudo quitar el pago.');
+
+        // El aviso sale después de guardar y nunca tumba lo hecho.
+        if ((int) ($answer['status'] ?? 0) === 200 && $gone) {
+            session_write_close();
+            $answer['notice'] = $this->notifyPayRemoved($id, $gone);
+        }
+
+        return $answer;
     }
 
     // -- Cambiar la forma de un pago --
 
-    /*  alpha › editPaymentMethod: «Cambiar forma de pago» (PAY_METHOD) y solo
-        mientras el turno que recibió el pago siga abierto (su corte aún no se
-        guarda). La forma nueva es de la sucursal que cobró. Lo recibido queda
-        igual al importe: el cambio solo existe en efectivo y al cobrar. */
+    /*  alpha › editPaymentMethod: «Cambiar forma de pago» (PAY_METHOD; Dueño,
+        Supervisor y Cajero) y solo mientras el turno que recibió el pago siga
+        abierto (su corte aún no se guarda). Desde el 17/12/2026 pide siempre la
+        contraseña de quien lo cambia (también al Dueño) y la bitácora lo dice.
+        La forma nueva es de la sucursal que cobró. Lo recibido queda igual al
+        importe: el cambio solo existe en efectivo y al cobrar. */
     public function changePaymentMethod() {
         $fail = $this->need(self::PAY_METHOD, 'cambiar la forma de un pago') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -740,6 +810,10 @@ class ctrl extends core {
 
                 if (!$method) return $this->fail(422, 'Esa forma de pago no está disponible en la sucursal que cobró.');
 
+                // Lo demás ya se revisó: un intento que no podía pasar no gasta intentos de contraseña.
+                $key = $this->needKey('cambiar la forma de pago');
+                if ($key) return $key;
+
                 $this->must($this->qUpdatePayment([
                     'values' => ['payment_method_id', 'tendered_amount', 'change_amount', 'updated_at = NOW()'],
                     'where'  => ['id'],
@@ -747,7 +821,7 @@ class ctrl extends core {
                 ]), 'changePaymentMethod');
 
                 $this->log($id, 'payment', 'Forma de pago cambiada',
-                    'Pago de ' . money($payment['amount']) . ': ' . $payment['method'] . ' » ' . $method['name'] . '.');
+                    'Pago de ' . money($payment['amount']) . ': ' . $payment['method'] . ' » ' . $method['name'] . '. Autorizado con contraseña.');
 
                 return $this->ok('Forma de pago cambiada: ' . $payment['method'] . ' » ' . $method['name'] . '.', ['id' => $id]);
             });
@@ -756,12 +830,12 @@ class ctrl extends core {
 
     // -- Quitar el descuento --
 
-    /*  alpha › deleteDiscount: quien edita pedidos (en otra sucursal, con su
-        turno abierto), en una cotización o un pendiente. El total vuelve al
-        subtotal y el estado lo pone el dinero (statusFor). Un pendiente de un
-        corte cerrado lo autoriza Dueño o Supervisor (core::undiscountBlock). */
+    /*  alpha › deleteDiscount: quien tiene «Editar descuento» (17/12/2026, el
+        Dueño; en otra sucursal, con su turno abierto), en una cotización o un
+        pendiente. El total vuelve al subtotal y el estado lo pone el dinero
+        (statusFor). Un pendiente de un corte cerrado sigue con core::undiscountBlock. */
     public function removeDiscount() {
-        $fail = $this->need('update', 'quitar descuentos') ?: $this->needBranch();
+        $fail = $this->need(self::EDIT_DISCOUNT, 'quitar descuentos') ?: $this->needBranch();
         if ($fail) return $fail;
 
         $id = $this->postId();

@@ -41,7 +41,13 @@ class core extends mdl {
     const PAY_METHOD    = 'cambiar-forma-pago';    // lápiz de la forma de un pago
     const SEE_OPEN_Z    = 'ver-corte-z';           // Corte Z y detalle de un día sin cerrar
     const CUT_EDIT      = 'editar-corte-cerrado';  // total de un pendiente cuyo corte ya cerró
-    const TURN_FIX      = 'reabrir-turno';         // reabrir o recalcular un turno
+    const TURN_FIX      = 'reabrir-turno';         // reabrir o recalcular un turno (17/12/2026: solo el Dueño)
+
+    /*  Migración 2026-12-17_permisos-descuento-pagos: descontar ya no cuelga de
+        'create' (cobrar). Aplicar = Dueño y Supervisor; cambiar o quitar el que
+        ya tiene el pedido = Dueño. */
+    const APPLY_DISCOUNT = 'aplicar-descuento';
+    const EDIT_DISCOUNT  = 'editar-descuento';
 
     // Migración 2026-11-29: vista previa e impresión del corte con el turno abierto (Dueño y Supervisor; el Cajero, al cerrar).
     const TURN_PREVIEW  = 'ver-corte-turno';
@@ -561,13 +567,11 @@ class core extends mdl {
         return !empty($_SESSION['is_root']);
     }
 
-    /*  '' = el rol puede eliminar el pedido. root (Developer) cualquiera; el
-        Dueño solo el cancelado, como las ventas en Vendido. El dinero lo revisa deleteBlock. */
+    /*  '' = el rol puede eliminar el pedido: root (Developer) y el Dueño, los
+        dos igual (17/12/2026; antes el Dueño solo el cancelado). El dinero lo
+        revisa deleteBlock: con cobros, primero se cancela. */
     protected function deleteRole($o) {
-        if ($this->isRoot())   return '';
-        if (!$this->isOwner()) return 'Solo el Dueño o root (Developer) pueden eliminar pedidos.';
-
-        return (int) $o['sale_status_id'] === self::CANCELLED ? '' : 'Solo se elimina un pedido cancelado: primero cancélalo.';
+        return $this->isOwner() ? '' : 'Solo el Dueño o root (Developer) pueden eliminar pedidos.';
     }
 
     /*  Palomea «ya se elaboró»: solo Producción ('update' del calendario). El
@@ -906,6 +910,18 @@ class core extends mdl {
         }
 
         return '';
+    }
+
+    /*  foreign = 1: lo cobró otra sucursal que la de quien mira (homeBranchId).
+        Ese pago se quita aunque su turno ya cerró y se le puede avisar a esa
+        sucursal por WhatsApp (ctrl-cobro › deletePayment). */
+    protected function markForeignPayments(array $payments) {
+        $home = $this->homeBranchId();
+
+        return array_map(function ($p) use ($home) {
+            $p['foreign'] = (int) $p['branch_id'] > 0 && (int) $p['branch_id'] !== $home ? 1 : 0;
+            return $p;
+        }, $payments);
     }
 
     // Lo que la cancelación dejó a favor y se quita al eliminar: los pagos que no son del Monedero (PUNTOS).
@@ -1430,7 +1446,7 @@ class core extends mdl {
         }
         unset($line);
 
-        $payments = $this->qPayments($id);
+        $payments = $this->markForeignPayments($this->qPayments($id));
         $can      = $foreign ? $this->foreignCan($order, $place, $payments) : $this->orderCan($order, $payments);
 
         /*  Bitácora y «Capturó / Produjo»: solo con su permiso (hoy Dueño y
@@ -1555,7 +1571,8 @@ class core extends mdl {
         // «Editar» un pagado (como alpha): quien edita pedidos, con su contraseña; solo cambia la entrega.
         $paidEdit = !$update ? 'Tu rol no puede editar pedidos.' : (!$isPaid ? 'El pedido no está pagado.' : $this->deliveryBlock($order));
 
-        $undiscount = $update ? $this->undiscountBlock($order) : 'Tu rol no puede quitar descuentos.';
+        // Quitar el descuento es editarlo: «Editar descuento» (17/12/2026, el Dueño).
+        $undiscount = in_array(self::EDIT_DISCOUNT, $actions, true) ? $this->undiscountBlock($order) : 'Solo el Dueño cambia o quita un descuento.';
 
         $notice = $boss ? $this->noticeBlock($order) : 'Solo Dueño o Supervisor envían el aviso por WhatsApp.';
 

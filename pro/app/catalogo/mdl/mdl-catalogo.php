@@ -1100,6 +1100,7 @@ class mdl extends CRUD {
                 )))";
     }
 
+    // Primero las plantillas de Huubie y después las propias, cada grupo por nombre.
     public function qListDiscounts($companyId, $active) {
         return $this->qRows("
             SELECT
@@ -1108,7 +1109,7 @@ class mdl extends CRUD {
             FROM {$this->pos}discount_reason d
             WHERE " . $this->discountScope() . "
                 AND IFNULL(d.active, 1) = ?
-            ORDER BY d.name
+            ORDER BY (d.company_id IS NOT NULL), d.name
         ", [$companyId, $companyId, $active]);
     }
 

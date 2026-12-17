@@ -107,7 +107,11 @@ class Sale extends OrderForm {
         this.paintTurn();
         this.focusSearch();
 
-        $(document).off('fullscreenchange.sale').on('fullscreenchange.sale', () => this.paintFull());
+        // Al entrar a la pantalla completa del navegador ya no hace falta la de la página (toggleFull).
+        $(document).off('fullscreenchange.sale webkitfullscreenchange.sale').on('fullscreenchange.sale webkitfullscreenchange.sale', () => {
+            if (this.fullElement()) this.softFull = false;
+            this.paintFull();
+        });
         $(document).off('keydown.saleCharge').on('keydown.saleCharge', (e) => this.chargeKey(e));
 
         // Una promo con horario empieza o termina sola: el ticket se repinta si cambió algo.
@@ -191,8 +195,8 @@ class Sale extends OrderForm {
             }
         ];
 
-        // Solo si el navegador la permite (iPhone no la tiene).
-        if (document.fullscreenEnabled) {
+        // Solo si el navegador la permite (iPhone no la tiene; iPad, con prefijo webkit).
+        if (document.fullscreenEnabled || document.webkitFullscreenEnabled) {
             actions.push({
                 id:      'btnSaleFull',
                 text:    'Pantalla completa',
@@ -740,7 +744,7 @@ class Sale extends OrderForm {
     // En pantalla completa también se esconden la barra de arriba y el rail (order.css › body.sale-full).
     paintFull() {
         const button = $('#btnSaleFull');
-        const on     = !!document.fullscreenElement;
+        const on     = !!this.fullElement() || !!this.softFull;
 
         $('body').toggleClass('sale-full', on);
 
@@ -812,18 +816,59 @@ class Sale extends OrderForm {
     /*  Pantalla completa del navegador (como F11). Se pide para la página entera:
         los modales del cobro cuelgan de <body> y así siguen a la vista.
         Con el teclado tomado (Chrome / Edge) un Esc cierra el modal sin sacar de
-        la pantalla completa; para salir, el mismo botón o Esc sostenido. */
+        la pantalla completa; para salir, el mismo botón o Esc sostenido.
+        iPad (Firefox, iPadOS 18): dice que la permite, pero la rechaza o no
+        responde. Si en 1 s no entró, queda la de la página (softFull): solo se
+        esconden la barra de arriba y el rail; las barras del navegador siguen. */
     toggleFull() {
-        if (document.fullscreenElement) {
-            document.exitFullscreen();
+        const doc = document;
+
+        if (this.fullElement()) {
+            (doc.exitFullscreen || doc.webkitExitFullscreen).call(doc);
             return;
         }
 
-        document.documentElement.requestFullscreen()
-            .then(() => {
-                if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => { });
-            })
-            .catch(() => this.warn('El navegador no permitió la pantalla completa.'));
+        if (this.softFull) {
+            this.softFull = false;
+            this.paintFull();
+            return;
+        }
+
+        const root = doc.documentElement;
+        const ask  = root.requestFullscreen || root.webkitRequestFullscreen;
+        let   done = false;
+
+        // Una sola vez por toque: el rechazo y el plazo de 1 s no se pisan.
+        const soft = () => {
+            if (done) return;
+
+            done = true;
+
+            if (this.fullElement()) return;
+
+            this.softFull = true;
+            this.paintFull();
+        };
+
+        if (!ask) return soft();
+
+        setTimeout(soft, 1000);
+
+        // webkitRequestFullscreen no devuelve promesa (y a veces truena): por eso el try y Promise.resolve.
+        try {
+            Promise.resolve(ask.call(root))
+                .then(() => {
+                    if (this.fullElement()) done = true;
+                    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => { });
+                })
+                .catch(soft);
+        } catch (e) {
+            soft();
+        }
+    }
+
+    fullElement() {
+        return document.fullscreenElement || document.webkitFullscreenElement || null;
     }
 
     // El formato es el del ticket de alpha: ordPrintTicket (pedido-detalle.js).

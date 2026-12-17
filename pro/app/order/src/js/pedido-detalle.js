@@ -574,6 +574,8 @@ class OrderDetail extends Templates {
         this.bindGalleries();
 
         if (window.lucide) lucide.createIcons();
+
+        this.paintCommentAvatar();
     }
 
     // -- Insignias bajo el titulo --
@@ -992,19 +994,26 @@ class OrderDetail extends Templates {
             `<span class="text-[11.5px] text-gray-400">${history.length}</span>`);
     }
 
-    /*  Comentar en la Bitácora: Enter o el botón guardan. Sale a quien la ve
-        (Dueño y Supervisor). El detalle de Vendido no lo lleva: ahí solo se consulta. */
+    /*  Comentar en la Bitácora (17/12/2026, formato de la captura del usuario):
+        tarjeta gris con el avatar de quien escribe y el campo «Añadir un
+        Comentario». Enter guarda. Sale a quien la ve (Dueño y Supervisor). El
+        detalle de Vendido no lo lleva: ahí solo se consulta. */
     commentBox(id) {
         if (this.limited) return '';
 
         return `
             <div class="ord-comment">
-                <input type="text" id="ordComment" maxlength="255" autocomplete="off" placeholder="Escribe un comentario" aria-label="Comentario para la bitácora"
-                    onkeydown="if (event.key === 'Enter') { event.preventDefault(); orderDetail.saveComment(${Number(id)}); }">
-                <button type="button" class="ord-comment-go" title="Guardar comentario" aria-label="Guardar comentario" onclick="orderDetail.saveComment(${Number(id)})">
-                    <i data-lucide="send-horizontal" class="w-4 h-4"></i>
-                </button>
+                <span class="ord-comment-avatar" id="ordCommentAvatar" aria-hidden="true"><i data-lucide="user" class="w-4 h-4"></i></span>
+                <textarea id="ordComment" rows="1" maxlength="255" autocomplete="off" placeholder="Añadir un Comentario" aria-label="Comentario para la bitácora"
+                    onkeydown="if (event.key === 'Enter') { event.preventDefault(); orderDetail.saveComment(${Number(id)}); }"></textarea>
             </div>`;
+    }
+
+    // El avatar de quien comenta: el mismo de la barra (foto, o iniciales en su color).
+    paintCommentAvatar() {
+        const el = document.getElementById('ordCommentAvatar');
+
+        if (el && window.navbar && navbar.data && navbar.data.user && typeof navbar.paintAvatar === 'function') navbar.paintAvatar(el);
     }
 
     // Siempre por ctrl-pedidos: el detalle también se abre desde el calendario. Solo se repinta la bitácora.
@@ -1016,12 +1025,12 @@ class OrderDetail extends Templates {
         if (!comment) return $('#ordComment').trigger('focus');
 
         this.commenting = true;
-        $('#ordHistory .ord-comment-go').prop('disabled', true);
+        $('#ordComment').prop('readonly', true);
 
         const data = await useFetch({ url: 'ctrl/ctrl-pedidos.php', data: { opc: 'addComment', id: id, comment: comment } });
 
         this.commenting = false;
-        $('#ordHistory .ord-comment-go').prop('disabled', false);
+        $('#ordComment').prop('readonly', false);
 
         if (!data || data.status != 200) {
             alert({ icon: 'error', title: 'No se guardó el comentario', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
@@ -1037,6 +1046,8 @@ class OrderDetail extends Templates {
         $('#ordComment').trigger('focus');
 
         if (window.lucide) lucide.createIcons();
+
+        this.paintCommentAvatar();
     }
 
     toggleHistory(btn) {

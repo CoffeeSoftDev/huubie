@@ -76,6 +76,8 @@ class Navbar {
         this.themes = res.data.themes || [];
 
         this.renderSession();
+        this.paintBrand(res.data.brand || null);
+        this.saveBrand(res.data.brand || null);
         this.buildThemeList();
         this.syncScheme(this.applyTheme(res.data.theme));
 
@@ -214,7 +216,63 @@ class Navbar {
 
         // La barra nace como se vio la ultima vez, sin esperar al servidor.
         this.paintBar(this.savedBar());
+        this.paintBrand(this.savedBrand());
         this.paintRail();
+    }
+
+    // -- Logo de Huubie (Developer › Accesos › Logo) --
+
+    // Como quedó la última vez: se pinta antes de que conteste el servidor.
+    static get BRAND_KEY() { return 'huubie:pro:brand'; }
+
+    savedBrand() {
+        try { return JSON.parse(localStorage.getItem(Navbar.BRAND_KEY) || 'null'); } catch (e) { return null; }
+    }
+
+    // La página relativa a pro/, como las rutas de sections: 'app/order/ventas.php'; el Inicio = 'app/home'.
+    pagePath() {
+        const p = window.location.pathname;
+        const i = p.indexOf('/pro/');
+        return (i >= 0 ? p.slice(i + '/pro/'.length) : p).replace(/\/index\.php$/, '').replace(/^\/+|\/+$/g, '');
+    }
+
+    /*  brand null = como siempre. Con brand: show 0 oculta el logo (queda el
+        nombre de la empresa); con only (all false) solo sale en sus rutas.
+        light / dark / favicon = lo cargado ('' = el de siempre de Huubie). */
+    paintBrand(brand) {
+        if (!this.nav) return;
+
+        const b     = brand || {};
+        const shown = !brand || (!!b.show && (b.all || (b.routes || []).includes(this.pagePath())));
+        const light = this.nav.querySelector('.nav-logo-light');
+        const dark  = this.nav.querySelector('.nav-logo-dark');
+        const icon  = document.querySelector('link[rel~="icon"]');
+
+        [light, dark, icon].forEach((el) => {
+            if (el && el.dataset.huubie === undefined) el.dataset.huubie = el.getAttribute(el === icon ? 'href' : 'src') || '';
+        });
+
+        if (light) light.setAttribute('src', b.light || light.dataset.huubie);
+        if (dark)  dark.setAttribute('src', b.dark || b.light || dark.dataset.huubie);
+
+        this.nav.classList.toggle('nav-nologo', !shown);
+
+        if (!icon) return;
+
+        const fav = b.favicon || icon.dataset.huubie;
+
+        if (icon.getAttribute('href') !== fav) {
+            icon.setAttribute('href', fav);
+            // La cargada puede ser .ico o .png: sin type fijo.
+            if (b.favicon) icon.removeAttribute('type');
+        }
+    }
+
+    saveBrand(brand) {
+        try {
+            if (brand) localStorage.setItem(Navbar.BRAND_KEY, JSON.stringify(brand));
+            else localStorage.removeItem(Navbar.BRAND_KEY);
+        } catch (e) {}
     }
 
     // -- Rail: expandido o contraido --
@@ -883,6 +941,10 @@ class Navbar {
             .nav-logo-dark { display:none; }
             .navbar-main.nav-dark .nav-logo-light { display:none; }
             .navbar-main.nav-dark .nav-logo-dark { display:block; }
+            /* Logo de Huubie oculto (Developer › Accesos › Logo): queda la empresa sola, sin la raya. */
+            .navbar-main.nav-nologo .nav-logo { display:none !important; }
+            .navbar-main.nav-nologo .nav-company { padding-left:0; border-left:none; }
+            .nav-logo { max-width:180px; object-fit:contain; }
             .nav-company { padding-left:12px; border-left:1px solid #E8E3F0; font-size:13px; font-weight:500; color:#6D6977; line-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; }
             .nav-company:empty { display:none; }
             /* Barra oscura sobre pagina clara (tema Barra oscura; data-chrome lo

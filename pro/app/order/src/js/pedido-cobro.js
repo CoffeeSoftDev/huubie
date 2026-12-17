@@ -192,6 +192,7 @@ class OrderPay extends Templates {
             subtotal:        Number(o.subtotal) || 0,
             discount_amount: Number(o.discount_amount) || 0,
             discount_reason: o.discount_reason || '',
+            discount_reason_id: Number(o.discount_reason_id) || 0,
             total:           Number(o.total) || 0,
             paid:            Number(o.paid) || 0,
             cancelled:       !!o.cancelled,
@@ -208,6 +209,8 @@ class OrderPay extends Templates {
         this.userId       = Number(data.user_id) || 0;
         this.selfAuth     = !!data.self_auth;              // el Dueño que cobra autoriza él mismo: sin contraseña
         this.discBlock    = data.disc_block || '';
+        this.canApplyDisc = data.can_discount !== false;      // «Aplicar descuento»: Dueño y Supervisor
+        this.canEditDisc  = !!data.can_edit_discount;         // «Editar descuento»: cambiar el que ya tiene (el Dueño)
         this.fromDetail   = fromDetail;
         this.token        = ordToken();
         this.branches     = this.readBranches(data);
@@ -403,6 +406,8 @@ class OrderPay extends Templates {
         this.fresh       = true;
         this.discOpen    = false;
         this.discMode    = 'percent';
+        this.disc        = null;    // el descuento elegido en «Aplicar descuento»: {reason_id, mode, value, replace}
+        this.discWin     = null;    // la ventana «Aplicar descuento» abierta: {mode, replace}
         this.discAuth    = null;    // la autorización de Cortesía: {token, user, amount, reason_id}
         this.authCalc    = null;    // la ventana «Autorizar descuento» abierta, con su cálculo
         this.confirmCalc = null;
@@ -451,7 +456,8 @@ class OrderPay extends Templates {
     calc() {
         const o       = this.o;
         const d       = this.discountCalc();
-        const total   = ordRound(o.total - d.amount);
+        // replace: el descuento nuevo toma el lugar del que ya tenía (el Dueño, «Editar descuento»): sale del subtotal.
+        const total   = ordRound((d.replace ? o.subtotal : o.total) - d.amount);
         const balance = this.dueOf(total);
 
         let bad = null;
@@ -511,31 +517,38 @@ class OrderPay extends Templates {
         return { d, total, balance, rows, bad, badRec, cashTyped, cashPaid, cashGiven, payments, applied, over, missing, change, noDest };
     }
 
+    // El descuento que se eligió en la ventana «Aplicar descuento» (this.disc). Sin él, nada.
     discountCalc() {
-        const off = { amount: 0, error: '' };
+        return this.disc ? this.discCheck(this.disc) : { amount: 0, error: '' };
+    }
 
-        if (!this.discOpen) return off;
-
+    /*  Revisa un descuento {reason_id, mode, value, replace}: el de la ventana
+        mientras se escribe y el ya elegido al cobrar. Las reglas son las del
+        servidor (ctrl-cobro › discountCheck): tope del motivo sobre el
+        subtotal, no más que el total y no debajo de lo abonado. */
+    discCheck(s) {
         const o      = this.o;
-        const raw    = String($('#paDiscValue').val() || '').trim();
-        const reason = this.reasons.find((r) => String(r.id) === String($('#paReason').val()));
+        const raw    = String(s.value == null ? '' : s.value).trim();
+        const reason = this.reasons.find((r) => String(r.id) === String(s.reason_id));
         const value  = this.num(raw);
-        const fail   = (error) => ({ amount: 0, error: error });
+        const mode   = s.mode === 'amount' ? 'amount' : 'percent';
+        const base   = s.replace ? o.subtotal : o.total;
+        const fail   = (error) => ({ amount: 0, error: error, reason: reason || null, mode: mode, replace: !!s.replace });
 
-        if (raw === '' && !reason) return off;
+        if (raw === '' && !reason) return { amount: 0, error: '', mode: mode };
         if (!reason)               return fail('Elige el motivo del descuento.');
         if (raw === '')            return fail('Escribe el descuento.');
-        if (value === null || value <= 0)               return fail('El descuento tiene que ser mayor a 0.');
-        if (this.discMode === 'percent' && value > 100) return fail('El descuento no puede pasar de 100 %.');
+        if (value === null || value <= 0)    return fail('El descuento tiene que ser mayor a 0.');
+        if (mode === 'percent' && value > 100) return fail('El descuento no puede pasar de 100 %.');
 
-        const cut = this.discMode === 'percent' ? ordRound(o.subtotal * value / 100) : value;
+        const cut = mode === 'percent' ? ordRound(o.subtotal * value / 100) : value;
         const max = Number(reason.max_percent);
         const cap = ordRound(o.subtotal * max / 100);
 
-        if (cut <= 0)                                 return fail('El descuento tiene que ser mayor a $0.');
-        if (cut > cap + 0.005)                        return fail(`«${reason.name}» permite hasta ${max} % (${money(cap)}).`);
-        if (cut > o.total + 0.005)                    return fail('El descuento no puede ser mayor que el total.');
-        if (ordRound(o.total - cut) + 0.005 < o.paid) return fail(`Con ese descuento el total queda debajo de lo ya abonado (${money(o.paid)}).`);
+        if (cut <= 0)                               return fail('El descuento tiene que ser mayor a $0.');
+        if (cut > cap + 0.005)                      return fail(`«${reason.name}» permite hasta ${max} % (${money(cap)}).`);
+        if (cut > base + 0.005)                     return fail('El descuento no puede ser mayor que el total.');
+        if (ordRound(base - cut) + 0.005 < o.paid)  return fail(`Con ese descuento el total queda debajo de lo ya abonado (${money(o.paid)}).`);
 
         // Cortesía: la autoriza un Dueño o Supervisor con su contraseña al cobrar (openAuth); sirve mientras no pase del monto.
         // El Dueño que cobra la autoriza él mismo: sin contraseña (selfAuth).
@@ -552,7 +565,10 @@ class OrderPay extends Templates {
             auth:     ok ? a.token : '',
             authUser: ok ? a.user : '',
             selfAuth: Number(reason.requires_authorization) === 1 && this.selfAuth,
-            needAuth: auth && !ok
+            needAuth: auth && !ok,
+            mode:     mode,
+            replace:  !!s.replace,
+            base:     base
         };
     }
 
@@ -803,39 +819,255 @@ class OrderPay extends Templates {
             + '</div>';
     }
 
-    discHtml() {
-        const seg = (mode, text) => `<button type="button" class="pa-seg-btn${this.discMode === mode ? ' is-active' : ''}" data-act="mode" data-value="${mode}">${text}</button>`;
-        const opt = (r) => `<option value="${esc(r.id)}">${esc(r.name)} · ${Number(r.requires_authorization) === 1 && !this.selfAuth ? 'pide autorización' : `hasta ${Number(r.max_percent)} %`}</option>`;
+    /*  El descuento del cobro (17/12/2026): un botón que abre la ventana
+        «Aplicar descuento» (openDiscWin) y, ya elegido, el renglón con lo que
+        descuenta y Cambiar / Quitar. Un descuento por pedido: si ya tiene uno,
+        solo el Dueño lo cambia (can_edit_discount). Aplicar pide la casilla
+        «Aplicar descuento» (Dueño y Supervisor). Ventas no lo usa (canDiscount). */
+    discArea() {
+        return `<div class="pa-disc-wrap" id="paDiscArea">${this.discAreaInner()}</div>`;
+    }
 
-        return `<div class="pa-disc" id="paDisc"${this.discOpen ? '' : ' hidden'}>`
-            +   `<select id="paReason" class="pa-input" aria-label="Motivo del descuento"><option value="">Motivo del descuento</option>${this.reasons.map(opt).join('')}</select>`
-            +   '<div class="pa-disc-value" id="paDiscField">'
-            +     `<input id="paDiscValue" class="pa-input" type="text" inputmode="${this.inputMode()}" autocomplete="off" placeholder="0" data-field="disc" aria-label="Descuento">`
-            +     `<div class="pa-seg">${seg('percent', '%')}${seg('amount', '$')}</div>`
+    discAreaInner() {
+        const o    = this.o;
+        const note = (icon, html) => `<p class="pa-note-line">${this.ico(icon)}<span>${html}</span></p>`;
+
+        if (!this.canDiscount() || !this.reasons.length) return '';
+
+        // Corte cerrado: el descuento movería su vendido; lo autoriza quien edita cortes cerrados.
+        if (this.discBlock && !(o.discount_amount > 0)) return note('lock', esc(this.discBlock));
+
+        if (this.disc) return this.discLineHtml();
+
+        if (o.discount_amount > 0) {
+            const why  = o.discount_reason ? ` (${esc(o.discount_reason)})` : '';
+            const edit = this.canEditDisc && !this.discBlock
+                ? `<button type="button" class="pa-extra-btn" data-act="disc-edit">${this.ico('pencil')}<span>Cambiar descuento</span></button>`
+                : '';
+
+            return note('percent', `Este pedido ya tiene un descuento de <b>${money(o.discount_amount)}</b>${why}.${edit ? '' : ' Solo el Dueño lo cambia.'}`) + edit;
+        }
+
+        if (!this.canApplyDisc) return note('lock', 'Los descuentos los aplica el Dueño o el Supervisor.');
+
+        return `<button type="button" class="pa-extra-btn" id="paDiscBtn" data-act="disc" aria-pressed="false">${this.ico('percent')}<span>Descuento</span></button>`;
+    }
+
+    // El descuento ya elegido: cuánto, de qué % y por qué, con Cambiar y Quitar.
+    discLineHtml() {
+        const d = this.discCheck(this.disc);
+
+        return '<div class="pa-disc-line" id="paDiscLine">'
+            +   `<span class="pa-disc-line-ico">${this.ico('tag')}</span>`
+            +   '<span class="pa-disc-line-text">'
+            +     `<b>${this.disc.replace ? 'Nuevo descuento' : 'Descuento'} −${money(d.amount)}</b>`
+            +     `<small>${d.percent || 0} % · ${esc(d.reason ? d.reason.name : '')}</small>`
+            +   '</span>'
+            +   `<button type="button" class="pa-disc-line-btn" data-act="disc-change" title="Cambiar el descuento" aria-label="Cambiar el descuento">${this.ico('pencil')}</button>`
+            +   `<button type="button" class="pa-disc-line-btn is-bad" data-act="disc-clear" title="Quitar el descuento" aria-label="Quitar el descuento">${this.ico('x')}</button>`
+            + '</div>'
+            + '<p class="pa-disc-msg" id="paDiscMsg"></p>';
+    }
+
+    repaintDiscArea() {
+        $('#paDiscArea').html(this.discAreaInner());
+        this.icons();
+    }
+
+    // -- Ventana «Aplicar descuento» (diseño del usuario, 17/12/2026) --
+
+    /*  Sobre la ventana de pagos, como «¿Quitar pago?» (no se apila otro modal:
+        las teclas del cobro seguirían vivas): 1 · por qué (el motivo y su tope),
+        2 · cómo (Porcentaje o Monto fijo), 3 · cuánto, y el resumen con en
+        cuánto queda. Aplicar solo lo deja elegido: se guarda al cobrar. */
+    discWinHtml(s) {
+        const o      = this.o;
+        const folio  = o.id ? `${this.prefix()}${esc(o.folio)}` : 'Pedido nuevo';
+        const who    = o.customer ? ` · ${esc(o.customer)}` : '';
+        const opt    = (r) => `<option value="${esc(r.id)}"${String(r.id) === String(s.reason_id) ? ' selected' : ''}>${esc(r.name)}</option>`;
+        const seg    = (mode, icon, text) => `<button type="button" class="pa-dw-seg-btn${s.mode === mode ? ' is-active' : ''}" data-act="dw-mode" data-value="${mode}" aria-pressed="${s.mode === mode}">${this.ico(icon)}<span>${text}</span></button>`;
+
+        return '<div class="pa-confirm pa-dw-layer" id="paDiscWin" role="dialog" aria-modal="true" aria-labelledby="paDwTitle">'
+            +   '<div class="pa-dw">'
+            +     '<div class="pa-dw-head">'
+            +       `<span class="pa-dw-ico">${this.ico('tag')}</span>`
+            +       `<div class="pa-dw-title"><h3 id="paDwTitle">${s.replace ? 'Cambiar descuento' : 'Aplicar descuento'}</h3><p>Al pedido: <b>${folio}${who}</b></p></div>`
+            +       `<button type="button" class="pa-dw-x" data-act="dw-no" aria-label="Cerrar">${this.ico('x')}</button>`
+            +     '</div>'
+            +     '<div class="pa-dw-body">'
+            +       '<div class="pa-dw-step">'
+            +         '<label class="pa-dw-label" for="paDwReason">1 · ¿Por qué se descuenta? <i>*</i></label>'
+            +         `<select id="paDwReason" class="pa-dw-select" aria-label="Motivo del descuento"><option value="">Elige el motivo</option>${this.reasons.map(opt).join('')}</select>`
+            +         '<p class="pa-dw-cap" id="paDwCap" hidden></p>'
+            +       '</div>'
+            +       '<div class="pa-dw-step">'
+            +         '<span class="pa-dw-label">2 · ¿Cómo se descuenta?</span>'
+            +         `<div class="pa-dw-seg" role="group" aria-label="Cómo se descuenta">${seg('percent', 'percent', 'Porcentaje')}${seg('amount', 'circle-dollar-sign', 'Monto fijo')}</div>`
+            +       '</div>'
+            +       '<div class="pa-dw-step">'
+            +         '<label class="pa-dw-label" for="paDwValue">3 · ¿Cuánto? <i>*</i></label>'
+            +         `<div class="pa-dw-value"><input id="paDwValue" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(s.value == null ? '' : s.value)}"><span id="paDwSuffix">${s.mode === 'amount' ? 'MXN' : '%'}</span></div>`
+            +         '<p class="pa-dw-help" id="paDwHelp"></p>'
+            +       '</div>'
+            +       '<div class="pa-dw-sum" id="paDwSum"></div>'
+            +     '</div>'
+            +     '<div class="pa-dw-foot">'
+            +       '<button type="button" class="pa-btn" data-act="dw-no">Cancelar</button>'
+            +       `<button type="button" class="pa-btn is-primary pa-dw-yes" id="paDwYes" data-act="dw-yes">${this.ico('check')}<span>${s.replace ? 'Cambiar descuento' : 'Aplicar descuento'}</span></button>`
+            +     '</div>'
             +   '</div>'
-            +   '<p class="pa-disc-msg" id="paDiscMsg"></p>'
             + '</div>';
     }
 
-    // Un descuento por pedido y con motivo. Si ya tiene uno, o el corte cerró, solo se avisa.
-    discArea() {
+    // replace: cambiar el descuento que ya tiene el pedido (el Dueño). Abre con lo elegido o con el que tiene.
+    openDiscWin(replace = false) {
+        if (this.discWin || this.confirmCalc || this.delPay || this.authCalc || this.busy) return;
+        if (!this.canDiscount() || !document.getElementById('paPayForm') || this.lockState() !== '') return;
+
         const o = this.o;
 
-        if (!this.canDiscount()) return '';
+        if (!this.reasons.length) return;
+        if (this.discBlock && !(o.discount_amount > 0)) return this.warn(this.discBlock);
 
-        if (o.discount_amount > 0) {
-            const why = o.discount_reason ? ` (${esc(o.discount_reason)})` : '';
+        const had  = o.discount_amount > 0;
+        const edit = replace || (this.disc && this.disc.replace);
 
-            return `<p class="pa-note-line">${this.ico('percent')}<span>Este pedido ya tiene un descuento de <b>${money(o.discount_amount)}</b>${why}. Solo se aplica uno.</span></p>`;
+        if (had && !edit) return;
+        if (had && !this.canEditDisc) return this.warn('Solo el Dueño cambia el descuento de un pedido.');
+        if (!had && !this.canApplyDisc) return this.warn('Los descuentos los aplica el Dueño o el Supervisor.');
+
+        // Lo ya elegido; si no, el que tiene el pedido (al cambiarlo) o vacío en Porcentaje.
+        const s = this.disc
+            ? { ...this.disc }
+            : had
+                ? { reason_id: o.discount_reason_id || '', mode: 'amount', value: o.discount_amount.toFixed(2), replace: true }
+                : { reason_id: this.reasons.length === 1 ? this.reasons[0].id : '', mode: 'percent', value: '', replace: false };
+
+        this.discWin = s;
+
+        $('#paWin').append(this.discWinHtml(s));
+        this.icons();
+        this.paintDiscWin();
+
+        $(s.reason_id ? '#paDwValue' : '#paDwReason').trigger('focus');
+        if (s.reason_id) $('#paDwValue').trigger('select');
+    }
+
+    closeDiscWin() {
+        this.discWin = null;
+        $('#paDiscWin').remove();
+
+        this.focusField(this.active);
+    }
+
+    // Lo escrito en la ventana, como un descuento para discCheck.
+    discWinState() {
+        const s = this.discWin;
+
+        return { reason_id: String($('#paDwReason').val() || ''), mode: s.mode, value: String($('#paDwValue').val() || '').trim(), replace: s.replace };
+    }
+
+    // El tope del motivo, la línea de ayuda, el resumen y el botón, a cada tecla.
+    paintDiscWin() {
+        if (!this.discWin) return;
+
+        const o      = this.o;
+        const s      = this.discWinState();
+        const d      = this.discCheck(s);
+        const reason = this.reasons.find((r) => String(r.id) === s.reason_id);
+        const base   = o.subtotal;
+        const typed  = s.value !== '';
+        const ok     = !d.error && d.amount > 0;
+
+        $('#paDwSuffix').text(s.mode === 'amount' ? 'MXN' : '%');
+        $('#paDwValue').attr('placeholder', s.mode === 'amount' ? '0.00' : '0');
+
+        $('#modalOrderPay button.pa-dw-seg-btn').each((i, el) => {
+            const on = el.dataset.value === s.mode;
+
+            el.classList.toggle('is-active', on);
+            el.setAttribute('aria-pressed', String(on));
+        });
+
+        // El tope y quién autoriza del motivo elegido.
+        let cap = '';
+
+        if (reason) {
+            const max  = Number(reason.max_percent);
+            const auth = Number(reason.requires_authorization) === 1;
+            const who  = auth ? (this.selfAuth ? ' Lo autorizas tú como Dueño.' : ' Lo autoriza un Dueño o Supervisor con su contraseña al cobrar.') : '';
+
+            cap = max < 100
+                ? `«${esc(reason.name)}» permite hasta <b>${max} %</b> de este pedido.${who}`
+                : (who ? `«${esc(reason.name)}»:${who}` : '');
         }
 
-        if (!this.reasons.length) return '';
+        $('#paDwCap').html(cap ? `${this.ico('shield-check')}<span>${cap}</span>` : '').prop('hidden', !cap);
 
-        // Corte cerrado: el descuento movería su vendido; lo autoriza Dueño o Supervisor.
-        if (this.discBlock) return `<p class="pa-note-line">${this.ico('lock')}<span>${esc(this.discBlock)}</span></p>`;
+        // La línea de ayuda: qué escribir, a cuánto equivale o qué está mal.
+        let help = s.mode === 'amount' ? 'Escribe el monto para ver cuánto resta.' : 'Escribe el porcentaje para ver cuánto resta.';
+        let tone = '';
 
-        return `<button type="button" class="pa-extra-btn" id="paDiscBtn" data-act="disc" aria-pressed="false">${this.ico('percent')}<span>Descuento</span></button>`
-            + this.discHtml();
+        if (typed && d.error) {
+            help = esc(d.error);
+            tone = 'is-bad';
+        } else if (ok) {
+            help = s.mode === 'amount'
+                ? `Equivale a <b>${d.percent} %</b> de ${money(base)}`
+                : `Equivale a <b>${money(d.amount)}</b> de ${money(base)}`;
+            tone = 'is-ok';
+        }
+
+        $('#paDwHelp').attr('class', `pa-dw-help${tone ? ` ${tone}` : ''}`).html(`${this.ico(tone === 'is-bad' ? 'circle-alert' : 'check')}<span>${help}</span>`);
+
+        const cut  = ok ? d.amount : 0;
+        const left = ordRound(base - cut);
+
+        $('#paDwSum').toggleClass('is-set', ok).html(''
+            + `<div class="pa-dw-sum-row"><span>Importe del pedido</span><span>${money(base)}</span></div>`
+            + `<div class="pa-dw-sum-row is-cut"><span>Descuento${ok ? ` <em>${d.percent} %</em>` : ''}</span><span>−${money(cut)}</span></div>`
+            + `<div class="pa-dw-sum-total"><span>Queda en</span><b>${money(left)}</b></div>`);
+
+        $('#paDwYes').toggleClass('is-off', !ok);
+
+        this.icons();
+    }
+
+    // «Aplicar descuento»: queda elegido en el cobro (this.disc) y se guarda al cobrar.
+    applyDiscWin() {
+        if (!this.discWin) return;
+
+        const s = this.discWinState();
+        const d = this.discCheck(s);
+
+        if (d.error || !(d.amount > 0)) {
+            const field = d.error && /motivo/i.test(d.error) ? '#paDwReason' : '#paDwValue';
+
+            $('#paDwHelp').attr('class', 'pa-dw-help is-bad').html(`${this.ico('circle-alert')}<span>${esc(d.error || 'Escribe el descuento.')}</span>`);
+            this.icons();
+            $(field).trigger('focus');
+            return;
+        }
+
+        // Otro motivo u otro monto: la autorización de Cortesía que hubiera ya no cubre.
+        if (this.discAuth && (Number(this.discAuth.reason_id) !== Number(s.reason_id) || d.amount > Number(this.discAuth.amount) + 0.005)) this.discAuth = null;
+
+        this.disc     = s;
+        this.discMode = s.mode;
+
+        this.closeDiscWin();
+        this.repaintDiscArea();
+        this.paintCalc();
+    }
+
+    // Quitar el descuento elegido (no toca el que ya tenía guardado el pedido).
+    clearDisc() {
+        this.disc     = null;
+        this.discAuth = null;
+
+        this.repaintDiscArea();
+        this.paintCalc();
+        this.focusField(this.active);
     }
 
     /*  Horizontal y en el orden en que se cobra: el total arriba a lo ancho; a
@@ -1222,7 +1454,7 @@ class OrderPay extends Templates {
 
         const liq  = this.isSettled() && this.keyOnSettled();
         const hint = this.canDelete
-            ? `<p class="pa-hint">Un pago se quita solo con el turno abierto de la sucursal que lo cobró, y pide el motivo${liq ? '; con el pedido liquidado, también tu contraseña' : ''}.</p>`
+            ? `<p class="pa-hint">Un pago de tu sucursal se quita con su turno abierto; el que cobró otra sucursal se quita aunque su turno ya cerró y se le puede avisar por WhatsApp. Pide el motivo${liq ? '; con el pedido liquidado, también tu contraseña' : ''}.</p>`
             : '';
 
         return this.summaryHtml()
@@ -1247,7 +1479,8 @@ class OrderPay extends Templates {
 
         let act = '';
 
-        if (this.canDelete && p.turn_status !== 'closed') {
+        // El de otra sucursal (foreign) se quita aunque su turno ya cerró: desde aquí no se reabre otra caja.
+        if (this.canDelete && (p.turn_status !== 'closed' || Number(p.foreign) === 1)) {
             act = `<button type="button" class="pa-del" data-act="del" data-id="${Number(p.id)}" title="${title}" aria-label="${title}">${this.ico('trash-2')}</button>`;
         } else if (this.canDelete) {
             act = `<span class="pa-lock" title="El turno ${esc(p.turn_folio || '')} ya cerró: reábrelo para quitar este pago.">${this.ico('lock')}</span>`;
@@ -1356,6 +1589,23 @@ class OrderPay extends Templates {
             + '</div>';
     }
 
+    /*  El pago que cobró otra sucursal: de dónde es y quién lo cobró, y la
+        casilla «Avisar por WhatsApp» (marcada). El aviso va a quien recibe el
+        «Cierre de turno» de esa sucursal; la bitácora lo anota siempre. */
+    delForeignHtml(p) {
+        if (Number(p.foreign) !== 1) return '';
+
+        const where  = esc(p.branch || 'otra sucursal');
+        const who    = p.received_by && String(p.received_by).trim() ? ` por <b>${esc(p.received_by)}</b>` : '';
+        const closed = p.turn_status === 'closed' ? ` Su turno ${esc(p.turn_folio || '')} ya cerró: su corte se recalcula en Cortes.` : '';
+
+        return `<p class="pa-confirm-warn">${this.ico('arrow-right-left')}<span>Lo cobró <b>${where}</b>${who}.${closed}</span></p>`
+            + '<label class="pa-del-notify">'
+            +   '<input type="checkbox" id="paDelNotify" checked>'
+            +   `<span>Avisar por WhatsApp a <b>${where}</b> que se quitó este pago</span>`
+            + '</label>';
+    }
+
     // El motivo de alpha: sin motivo no se quita; con el pedido liquidado, también la contraseña.
     delHtml(p) {
         const liq  = this.isSettled() && this.keyOnSettled();
@@ -1370,6 +1620,7 @@ class OrderPay extends Templates {
             +   '<div class="pa-confirm-card">'
             +     `<div class="pa-confirm-head"><div class="pa-head-ico is-bad">${this.ico(liq ? 'lock' : 'trash-2')}</div><h3 id="paDelTitle">${liq ? `${this.noun()} liquidado` : '¿Quitar pago?'}</h3>`
             +       `<p>${text}</p></div>`
+            +     this.delForeignHtml(p)
             +     (liq ? this.delKeyHtml() : '')
             +     '<div class="pa-field pa-del-field" id="paDelReasonField">'
             +       this.label('Motivo')
@@ -1562,6 +1813,7 @@ class OrderPay extends Templates {
         if (recv && c.cashPaid > 0) recv.placeholder = c.cashGiven.toFixed(2);
     }
 
+    // Bajo el descuento elegido: en cuánto queda el total y quién autoriza (Cortesía).
     paintDiscount(c) {
         const msg = document.getElementById('paDiscMsg');
 
@@ -1575,15 +1827,7 @@ class OrderPay extends Templates {
             : '';
 
         msg.className = `pa-disc-msg${d.error ? ' is-bad' : (d.amount ? ' is-ok' : '')}`;
-        msg.innerHTML = d.error
-            ? esc(d.error)
-            : (d.amount ? `Descuento de <b>${money(d.amount)}</b> (${d.percent} %). El total queda en ${money(c.total)}.${who}` : 'Elige el motivo y escribe el descuento.');
-
-        $('#paDiscBtn').toggleClass('is-on', this.discOpen).attr('aria-pressed', String(this.discOpen));
-
-        $('#modalOrderPay button.pa-seg-btn').each((i, el) => {
-            el.classList.toggle('is-active', el.dataset.value === this.discMode);
-        });
+        msg.innerHTML = d.error ? esc(d.error) : (d.amount ? `El total queda en ${money(c.total)}.${who}` : '');
     }
 
     // La fila (o el campo) donde escribe el teclado lleva la barra de color.
@@ -1591,8 +1835,6 @@ class OrderPay extends Templates {
         $('#modalOrderPay .pa-row').each((i, el) => {
             el.classList.toggle('is-active', el.dataset.field === String(this.active));
         });
-
-        $('#paDiscField').toggleClass('is-active', this.active === 'disc');
 
         this.paintDest();
     }
@@ -1614,7 +1856,6 @@ class OrderPay extends Templates {
         const recv = document.getElementById('paRecvRow');
 
         if (recv && !recv.hidden) list.push('received');
-        if (this.discOpen)        list.push('disc');
 
         return list;
     }
@@ -1700,27 +1941,11 @@ class OrderPay extends Templates {
         this.focusField(String(id));
     }
 
+    // F4 y el botón «Descuento»: la ventana «Aplicar descuento» (con uno ya elegido, para cambiarlo).
     toggleDisc() {
-        const panel = document.getElementById('paDisc');
+        if (!document.getElementById('paDiscArea')) return;
 
-        if (!panel || !document.getElementById('paPayForm') || this.lockState() !== '') return;
-
-        this.discOpen = !this.discOpen;
-        panel.hidden  = !this.discOpen;
-
-        if (this.discOpen) {
-            panel.scrollIntoView({ block: 'nearest' });
-            document.getElementById('paReason').focus({ preventScroll: true });
-        } else {
-            $('#paReason, #paDiscValue').val('');
-            this.discAuth = null;
-
-            if (this.active === 'disc') this.active = this.homeId();
-
-            this.focusField(this.active);
-        }
-
-        this.paintCalc();
+        this.openDiscWin(this.o.discount_amount > 0);
     }
 
     // Otra sucursal que cobra: otro turno y otro catálogo de formas de pago. La observación se queda.
@@ -1740,8 +1965,8 @@ class OrderPay extends Templates {
 
     // El botón, Enter o F2: revisa y pide la confirmación. Nada se guarda todavía.
     save() {
-        // asking: la pregunta «¿Cómo se guarda?» está abierta (Enter o F2 no la repiten).
-        if (this.confirmCalc || this.delPay || this.busy || this.asking) return;
+        // asking: la pregunta «¿Cómo se guarda?» está abierta (Enter o F2 no la repiten). discWin: «Aplicar descuento».
+        if (this.confirmCalc || this.delPay || this.busy || this.asking || this.discWin) return;
 
         // En el historial, F2 lleva a registrar.
         if (!document.getElementById('paPayForm')) {
@@ -1885,13 +2110,16 @@ class OrderPay extends Templates {
 
         const id = this.o.id;
 
+        // replace: cambia el que ya tenía el pedido (el Dueño, «Editar descuento»).
+        const mode     = c.d.mode || this.discMode;
         const discount = c.d.amount > 0
             ? JSON.stringify({
                 reason_id: c.d.reason.id,
-                percent:   this.discMode === 'percent' ? c.d.value : '',
-                amount:    this.discMode === 'amount' ? c.d.value : '',
+                percent:   mode === 'percent' ? c.d.value : '',
+                amount:    mode === 'amount' ? c.d.value : '',
                 note:      '',
-                auth:      c.d.auth || ''
+                auth:      c.d.auth || '',
+                replace:   c.d.replace ? 1 : ''
             })
             : '';
 
@@ -2187,9 +2415,12 @@ class OrderPay extends Templates {
         this.setBusy(true);
         $('#paDelYes').prop('disabled', true);
 
+        // notify: el de otra sucursal, con «Avisar por WhatsApp» marcado.
+        const notify = $('#paDelNotify').is(':checked') ? 1 : 0;
+
         const data = await useFetch({
             url:  this._link,
-            data: { opc: 'deletePayment', id: id, payment_id: Number(p.id), reason: reason, key: keyEl ? keyEl.value : '' }
+            data: { opc: 'deletePayment', id: id, payment_id: Number(p.id), reason: reason, key: keyEl ? keyEl.value : '', notify: notify }
         });
 
         this.setBusy(false);
@@ -2241,6 +2472,17 @@ class OrderPay extends Templates {
 
         json.push({ id: 'pd_reason', lbl: 'Motivo', tipo: 'textarea', required: true, maxlength: 200, rows: 3, ph: 'Ej. Se registró dos veces', class: 'w-full' });
 
+        // El que cobró otra sucursal: de dónde es y la casilla para avisarle (delForeignHtml).
+        if (p && Number(p.foreign) === 1) {
+            json.push({
+                id:    'pd_foreign',
+                tipo:  'html',
+                class: 'w-full',
+                html:  `<p class="text-xs text-gray-500 mb-2">Lo cobró <b>${esc(p.branch || 'otra sucursal')}</b>${p.received_by ? ` por <b>${esc(p.received_by)}</b>` : ''}.${p.turn_status === 'closed' ? ` Su turno ${esc(p.turn_folio || '')} ya cerró: su corte se recalcula en Cortes.` : ''}</p>`
+                     + `<label class="flex items-center gap-2 text-sm text-gray-700 cursor-pointer"><input type="checkbox" id="pd_notify" checked> Avisar por WhatsApp a ${esc(p.branch || 'esa sucursal')} que se quitó este pago</label>`
+            });
+        }
+
         this.csModal({
             id:         'modalOrderPayDelete',
             title:      'Quitar pago',
@@ -2273,7 +2515,7 @@ class OrderPay extends Templates {
         const button = $('#modalOrderPayDelete .cs-modal-save').prop('disabled', true);
         const data   = await useFetch({
             url:  this._link,
-            data: { opc: 'deletePayment', id: orderId, payment_id: paymentId, reason: reason, key: String($('#pd_key').val() || '') }
+            data: { opc: 'deletePayment', id: orderId, payment_id: paymentId, reason: reason, key: String($('#pd_key').val() || ''), notify: $('#pd_notify').is(':checked') ? 1 : 0 }
         });
 
         this.saving = false;
@@ -2344,30 +2586,56 @@ class OrderPay extends Templates {
             width:      'max-w-lg',
             saveText:   'Guardar',
             cancelText: 'Volver',
-            info:       'El importe no cambia. Solo se puede mientras el turno de ese pago siga abierto.',
+            info:       'El importe no cambia. Solo se puede mientras el turno de ese pago siga abierto. Pide tu contraseña y queda en la bitácora.',
             json: [
-                { id: 'pm_method', lbl: 'Forma de pago', tipo: 'select', empty: false, class: 'w-full', value: Number(p.method_id) || methods[0].id, data: methods }
+                { id: 'pm_method', lbl: 'Forma de pago', tipo: 'select', empty: false, class: 'w-full', value: Number(p.method_id) || methods[0].id, data: methods },
+                // 17/12/2026: siempre con la contraseña de quien lo cambia (Dueño, Supervisor o Cajero).
+                { id: 'pm_key', lbl: 'Tu contraseña', class: 'w-full' }
             ],
             onSave: (values, close) => this.saveMethod(orderId, paymentId, close, back)
         });
 
+        $('#pm_key').attr({ type: 'password', autocomplete: 'off', placeholder: '••••••••' })
+            .after('<p id="pm_key_msg" class="text-xs text-rose-600 mt-1 mb-0"></p>')
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalOrderPayMethod .cs-modal-save').trigger('click');
+            });
+
         this.onDismiss('modalOrderPayMethod', back);
+
+        $('#pm_key').trigger('focus');
     }
 
     async saveMethod(orderId, paymentId, close, back) {
         if (this.saving) return;
 
         const methodId = Number($('#pm_method').val()) || 0;
+        const key      = String($('#pm_key').val() || '');
 
         if (!methodId) return this.warn('Elige la forma de pago.');
+
+        if (!key) {
+            $('#pm_key_msg').text('Escribe tu contraseña para cambiar la forma de pago.');
+            return $('#pm_key').trigger('focus');
+        }
 
         this.saving = true;
 
         const button = $('#modalOrderPayMethod .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: this._link, data: { opc: 'changePaymentMethod', id: orderId, payment_id: paymentId, method_id: methodId } });
+        const data   = await useFetch({ url: this._link, data: { opc: 'changePaymentMethod', id: orderId, payment_id: paymentId, method_id: methodId, key: key } });
 
         this.saving = false;
         button.prop('disabled', false);
+
+        // La contraseña falta o no es: se queda la ventana y se marca el campo.
+        if (data && data.key) {
+            $('#pm_key_msg').text(data.message || '');
+            $('#pm_key').val('').trigger('focus');
+            return;
+        }
 
         if (!data || data.status != 200) {
             alert({
@@ -2428,16 +2696,19 @@ class OrderPay extends Templates {
             }
         });
 
-        // Cortesía es regalar: al elegirla queda en 100 % (se puede cambiar).
-        modal.on('change', '#paReason', () => {
-            const reason = this.reasons.find((r) => String(r.id) === String($('#paReason').val()));
+        // «Aplicar descuento»: cada tecla repinta el resumen. Cortesía es regalar: al elegirla queda en 100 % (se puede cambiar).
+        modal.on('input', '#paDwValue', () => this.paintDiscWin());
 
-            if (reason && String(reason.code).toUpperCase() === 'CORTESIA') {
-                this.discMode = 'percent';
-                $('#paDiscValue').val('100');
+        modal.on('change', '#paDwReason', () => {
+            const reason = this.reasons.find((r) => String(r.id) === String($('#paDwReason').val()));
+
+            if (this.discWin && reason && String(reason.code).toUpperCase() === 'CORTESIA') {
+                this.discWin.mode = 'percent';
+                $('#paDwValue').val('100');
             }
 
-            this.paintCalc();
+            this.paintDiscWin();
+            $('#paDwValue').trigger('focus').trigger('select');
         });
 
         modal.on('change', '#paAuthUser', () => {
@@ -2481,7 +2752,19 @@ class OrderPay extends Templates {
 
             case 'rest':        this.takeRest(Number(el.dataset.id)); break;
             case 'key':         this.press(el.dataset.key); break;
-            case 'disc':        this.toggleDisc(); break;
+            case 'disc':        this.openDiscWin(false); break;
+            case 'disc-edit':   this.openDiscWin(true); break;
+            case 'disc-change': this.openDiscWin(!!(this.disc && this.disc.replace)); break;
+            case 'disc-clear':  this.clearDisc(); break;
+            case 'dw-no':       this.closeDiscWin(); break;
+            case 'dw-yes':      this.applyDiscWin(); break;
+
+            case 'dw-mode':
+                if (!this.discWin || this.discWin.mode === value) break;
+                this.discWin.mode = value === 'amount' ? 'amount' : 'percent';
+                this.paintDiscWin();
+                $('#paDwValue').trigger('focus').trigger('select');
+                break;
             case 'save':        this.save(); break;
             case 'confirm-no':  this.closeConfirm(); break;
             case 'confirm-yes': this.commit(); break;
@@ -2495,11 +2778,6 @@ class OrderPay extends Templates {
             case 'acct-new':    this.openAccount(); break;
             case 'acct-no':     this.closeAccount(); break;
             case 'acct-yes':    this.saveAccount(); break;
-
-            case 'mode':
-                this.discMode = value === 'amount' ? 'amount' : 'percent';
-                this.paintCalc();
-                break;
 
             case 'go':
                 if (this.lockState() === 'block' && this.blockView().go === 'Editar pedido') this.goEdit();
@@ -2547,6 +2825,20 @@ class OrderPay extends Templates {
                 } else if (e.key === 'Enter' && !e.shiftKey) {
                     stop();
                     this.removePay();
+                }
+                return;
+            }
+
+            // «Aplicar descuento»: Esc cierra; Enter aplica (en el motivo, Enter es de la lista).
+            if (this.discWin) {
+                if (e.key === 'Escape') {
+                    stop();
+                    this.closeDiscWin();
+                } else if (e.key === 'Enter' && !(e.target && e.target.matches && e.target.matches('select'))) {
+                    stop();
+                    this.applyDiscWin();
+                } else if (e.key === 'F2' || e.key === 'F4') {
+                    stop();
                 }
                 return;
             }
