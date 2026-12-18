@@ -1119,9 +1119,10 @@ class Cuts extends Templates {
 
     /*  alpha › order-visor › editPaymentMethodPrompt: el lápiz del «Historial de
         pagos», en el ticket de la lista y en el abierto desde el Corte Z.
-        «Cambiar forma de pago» de pos-pedidos (Dueño y Supervisor) y con el
-        turno del pago abierto; ctrl-cobro lo vuelve a revisar. Las formas son
-        las de la sucursal que cobró (payOptions › branches), como en el detalle. */
+        «Cambiar forma de pago» de pos-pedidos (Dueño, Supervisor y Cajero) y con
+        el turno del pago abierto; ctrl-cobro lo vuelve a revisar. Las formas son
+        las de la sucursal que cobró (payOptions › branches), como en el detalle.
+        Desde el 17/12/2026 pide siempre la contraseña de quien lo cambia. */
     async changeMethod(ticket, paymentId) {
         const p = (ticket.payments || []).find((x) => Number(x.id) === paymentId);
 
@@ -1145,25 +1146,50 @@ class Cuts extends Templates {
             width:      'max-w-lg',
             saveText:   'Guardar',
             cancelText: 'Cancelar',
-            info:       'El importe no cambia. Solo se puede mientras el turno de ese pago siga abierto.',
+            info:       'El importe no cambia. Solo se puede mientras el turno de ese pago siga abierto. Pide tu contraseña y queda en la bitácora.',
             json: [
-                { id: 'cut_pm_method', lbl: 'Forma de pago', tipo: 'select', empty: false, class: 'w-full', value: Number(p.method_id) || methods[0].id, data: methods }
+                { id: 'cut_pm_method', lbl: 'Forma de pago', tipo: 'select', empty: false, class: 'w-full', value: Number(p.method_id) || methods[0].id, data: methods },
+                { id: 'cut_pm_key', lbl: 'Tu contraseña', class: 'w-full' }
             ],
             onSave: (values, close) => this.saveMethod(id, paymentId, Number(values.cut_pm_method) || 0, close)
         });
+
+        $('#cut_pm_key').attr({ type: 'password', autocomplete: 'off', placeholder: '••••••••' })
+            .after('<p id="cut_pm_key_msg" class="text-xs text-rose-600 mt-1 mb-0"></p>')
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalCutsPayMethod .cs-modal-save').trigger('click');
+            })
+            .trigger('focus');
     }
 
     async saveMethod(id, paymentId, methodId, close) {
         if (this.saving) return;
         if (!methodId) return this.methodFail('Elige la forma de pago', { status: 422, message: 'Falta la forma de pago nueva.' });
 
+        const key = String($('#cut_pm_key').val() || '');
+
+        if (!key) {
+            $('#cut_pm_key_msg').text('Escribe tu contraseña para cambiar la forma de pago.');
+            return $('#cut_pm_key').trigger('focus');
+        }
+
         this.saving = true;
 
         const button = $('#modalCutsPayMethod .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: 'ctrl/ctrl-cobro.php', data: { opc: 'changePaymentMethod', id, payment_id: paymentId, method_id: methodId } });
+        const data   = await useFetch({ url: 'ctrl/ctrl-cobro.php', data: { opc: 'changePaymentMethod', id, payment_id: paymentId, method_id: methodId, key } });
 
         this.saving = false;
         button.prop('disabled', false);
+
+        // La contraseña falta o no es: se queda la ventana y se marca el campo.
+        if (data && data.key) {
+            $('#cut_pm_key_msg').text(data.message || '');
+            $('#cut_pm_key').val('').trigger('focus');
+            return;
+        }
 
         if (!data || data.status != 200) return this.methodFail('No se cambió la forma de pago', data);
 
