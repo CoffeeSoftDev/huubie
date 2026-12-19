@@ -76,6 +76,9 @@ class core extends mdl {
     const KEY_TRIES = 5;
     const KEY_WAIT  = 300;
 
+    // «Editar» un pagado: segundos que vale el pase de la contraseña (verifyPaidEdit) mientras se captura.
+    const PAID_PASS_TTL = 7200;
+
     private $scopeCache   = null;
     private $viewCache    = [];
     private $foreignCache = [];
@@ -469,6 +472,7 @@ class core extends mdl {
     }
 
     // '' = hoy se puede abrir turno. Si no, la frase que lo impide.
+    // La del día pendiente la lee orderTurn.dayHtml (pedido-turno.js) para pintar el día y la sucursal: si cambia, cambia allá.
     protected function dayBlock($branchId = null, $where = 'esta sucursal') {
         if ($this->dayClosedToday($branchId)) {
             return "El día de hoy ya se cerró en {$where}. Para volver a operar, root lo reabre desde «Cierre del día».";
@@ -477,7 +481,9 @@ class core extends mdl {
         $pending = $this->pendingDays($branchId);
 
         if ($pending) {
-            return 'Falta cerrar el día ' . dmy($pending[0]['date']) . '. Ciérralo desde «Cierre del día» antes de abrir el turno de hoy.';
+            $place = $where === 'esta sucursal' ? ($this->scope()['branch'] ?: $where) : $where;
+
+            return 'Falta cerrar el día ' . naturalDate($pending[0]['date']) . " en {$place}. Ciérralo desde «Cierre del día» antes de abrir el turno de hoy.";
         }
 
         return '';
@@ -815,6 +821,104 @@ class core extends mdl {
         if ((int) $o['delivery_status'] === 1) return 'Un pedido entregado no se edita.';
 
         return '';
+    }
+
+    /*  «Editar» un pagado en la captura (como alpha › editOrderPaid con
+        paidOpen): sin entregar y con el pase de la contraseña. El entregado
+        solo cambia la entrega (editDelivery). '' = se puede. */
+    protected function paidEditBlock($o, $id) {
+        if ((int) $o['delivery_status'] === 1) return 'El pedido ya se entregó: solo cambian sus datos de entrega.';
+        if (!$this->paidPass($id))              return 'Vuelve a abrir el pedido desde la lista: editarlo lo autoriza un Dueño o Supervisor con su contraseña.';
+
+        return '';
+    }
+
+    /*  El pase de «Editar» un pagado: lo autoriza un Dueño o Supervisor con
+        SU contraseña al abrir (ctrl-pedidos › verifyPaidEdit, como alpha ›
+        verifyOrderEditKey) y el guardado lo revisa aquí, sin volver a pedirla.
+        Vale para ese pedido y esa sesión PAID_PASS_TTL segundos; se gasta al
+        guardar. null = sin pase; si no, ['at', 'user_id', 'name'] de quien autorizó. */
+    protected function paidPass($id) {
+        $pass = isset($_SESSION['paid_edit'][(int) $id]) ? $_SESSION['paid_edit'][(int) $id] : null;
+
+        return is_array($pass) && (int) ($pass['at'] ?? 0) > time() - self::PAID_PASS_TTL ? $pass : null;
+    }
+
+    protected function grantPaidPass($id, array $user) {
+        if (!isset($_SESSION['paid_edit']) || !is_array($_SESSION['paid_edit'])) $_SESSION['paid_edit'] = [];
+
+        $_SESSION['paid_edit'][(int) $id] = ['at' => time(), 'user_id' => (int) $user['id'], 'name' => (string) $user['name']];
+    }
+
+    protected function dropPaidPass($id) {
+        unset($_SESSION['paid_edit'][(int) $id]);
+    }
+
+    // Lo que dice la bitácora al guardar un pagado: quién lo autorizó.
+    protected function paidPassNote($id) {
+        $pass = $this->paidPass($id);
+
+        return $pass ? " (pedido pagado, autorizó {$pass['name']} con contraseña)" : ' (pedido pagado, autorizado con contraseña)';
+    }
+
+    /*  Quienes autorizan editar un pagado en la sucursal: el Dueño y los roles
+        con 'cancel' de Pedidos (hoy Supervisor). Con su foto (URL; 4 = los
+        dirname() de app/order/ctrl/ a pro/) y su color, para el selector. */
+    protected function paidEditAuthorizers() {
+        return array_map(fn ($u) => ['id' => (int) $u['id'], 'name' => $u['name'], 'photo' => userPhotoUrl($u['photo'], 4), 'color' => (string) $u['color']],
+            $this->qDiscountAuthorizers($this->companyId(), $this->branchId(), self::SECTION, 'cancel'));
+    }
+
+    /*  La contraseña de quien autoriza (user_id de paidEditAuthorizers), no
+        la de quien opera. El mismo freno que needKey (KEY_TRIES, KEY_WAIT).
+        Devuelve ['id', 'name'] de quien autorizó o la respuesta de error
+        (key = true: la ventana sigue abierta; field = 'user': falta elegirlo). */
+    protected function needBossKey($what) {
+        $guard = isset($_SESSION['order_key']) && is_array($_SESSION['order_key']) ? $_SESSION['order_key'] : [];
+        $fails = isset($guard['fails']) ? (int) $guard['fails'] : 0;
+        $until = isset($guard['until']) ? (int) $guard['until'] : 0;
+
+        if ($until > time()) {
+            $minutes = (int) ceil(($until - time()) / 60);
+
+            return ['status' => 429, 'message' => 'Demasiados intentos. Espera ' . ($minutes === 1 ? '1 minuto' : "{$minutes} minutos") . ' y vuelve a intentar.', 'key' => true];
+        }
+
+        $who  = $this->intOf($this->post('user_id'));
+        $user = null;
+
+        foreach ($this->paidEditAuthorizers() as $row) {
+            if ($row['id'] === $who) $user = $row;
+        }
+
+        if (!$user) return ['status' => 422, 'message' => 'Elige quién autoriza.', 'key' => true, 'field' => 'user'];
+
+        // Sin trim: la contraseña se compara tal cual se escribió, igual que al entrar.
+        $key = isset($_POST['key']) ? (string) $_POST['key'] : '';
+
+        if ($key === '') return ['status' => 401, 'message' => "Escribe la contraseña de {$user['name']} para {$what}.", 'key' => true];
+
+        if (!password_verify($key, $this->qUserPassword($user['id']))) {
+            $fails++;
+
+            $_SESSION['order_key'] = $fails >= self::KEY_TRIES
+                ? ['fails' => 0, 'until' => time() + self::KEY_WAIT]
+                : ['fails' => $fails, 'until' => 0];
+
+            $left = self::KEY_TRIES - $fails;
+
+            return [
+                'status'  => 401,
+                'message' => $left <= 0
+                    ? 'Contraseña incorrecta. Espera ' . (int) ceil(self::KEY_WAIT / 60) . ' minutos y vuelve a intentar.'
+                    : 'Contraseña incorrecta. Te ' . ($left === 1 ? 'queda 1 intento' : "quedan {$left} intentos") . '.',
+                'key'     => true
+            ];
+        }
+
+        unset($_SESSION['order_key']);
+
+        return $user;
     }
 
     /*  Quién cancela (como alpha): Dueño o Supervisor (permiso cancel)
@@ -1269,9 +1373,9 @@ class core extends mdl {
         detalle, así que no depende de ver la tabla. Pide 'update' de Pedidos.
         Un pedido pagado lo autoriza Dueño o Supervisor (permiso cancel) con su
         contraseña.
-        $paidEdit = «Editar» de un pedido pagado (alpha › editOrderPaid): los
-        mismos campos, pero lo hace quien edita pedidos, con su contraseña y el
-        turno de hoy abierto. Todo se valida antes de escribir: transaction()
+        $paidEdit = «Editar» de un pedido pagado y entregado (alpha › editOrderPaid):
+        los mismos campos, pero lo hace quien edita pedidos, con el pase que
+        autorizó un Dueño o Supervisor (paidPass) y el turno de hoy abierto. Todo se valida antes de escribir: transaction()
         confirma lo hecho aunque se devuelva un fail.
         $notice: al guardar, los renglones de la bitácora (lo que avisa «Pedido editado» por WhatsApp en ctrl-pedidos). */
     protected function editDelivery($id, $paidEdit = false, &$notice = null) {
@@ -1323,9 +1427,10 @@ class core extends mdl {
 
                 if ($paidEdit && !$paid) return $this->fail(409, 'El pedido ya no está pagado: vuelve a abrirlo para editarlo.');
 
+                // «Editar» un pagado: lo autorizó un Dueño o Supervisor al abrir (paidPass); sin pase, se vuelve a pedir.
                 if ($paid) {
                     $fail = $paidEdit
-                        ? $this->needKey('editar el pedido')
+                        ? ($this->paidPass($id) ? null : ['status' => 401, 'message' => 'La autorización para editar el pedido venció: vuelve a pedirla.', 'key' => true])
                         : ($this->need('cancel', 'editar la entrega de un pedido pagado') ?: $this->needKey('editar la entrega'));
                     if ($fail) return $fail;
                 }
@@ -1341,7 +1446,7 @@ class core extends mdl {
                 ]), 'editDelivery');
 
                 $this->log($id, 'edition', 'Pedido editado',
-                    implode(' · ', array_column($changes, 'log')) . ($paid ? ' (pedido pagado, autorizado con contraseña)' : ''));
+                    implode(' · ', array_column($changes, 'log')) . ($paidEdit ? $this->paidPassNote($id) : ($paid ? ' (pedido pagado, autorizado con contraseña)' : '')));
 
                 // La pantalla lista cada cambio: campo, antes y después.
                 $shown = array_map(function ($c) {
@@ -1568,7 +1673,7 @@ class core extends mdl {
 
         if ($delivery === '' && $isPaid && !$boss) $delivery = 'La entrega de un pedido pagado la edita Dueño o Supervisor.';
 
-        // «Editar» un pagado (como alpha): quien edita pedidos, con su contraseña; solo cambia la entrega.
+        // «Editar» un pagado (como alpha): quien edita pedidos, con la contraseña de un Dueño o Supervisor. paid_pass = ya autorizó (paidPass).
         $paidEdit = !$update ? 'Tu rol no puede editar pedidos.' : (!$isPaid ? 'El pedido no está pagado.' : $this->deliveryBlock($order));
 
         // Quitar el descuento es editarlo: «Editar descuento» (17/12/2026, el Dueño).
@@ -1583,6 +1688,7 @@ class core extends mdl {
             'edit_reason'     => $edit,
             'edit_paid'       => $paidEdit === '',
             'edit_paid_reason' => $paidEdit,
+            'paid_pass'       => $paidEdit === '' && $this->paidPass((int) $order['id']) !== null,
             'lock_old'        => $lockOld,
             'lock_reason'     => $lockOld ? 'Este pedido ' . $this->closedCut($order) . ': puedes agregar productos, pero los de días anteriores quedan fijos. Cambiarlos o quitarlos lo autoriza Dueño o Supervisor.' : '',
             'money'           => $money === '',
@@ -1785,6 +1891,20 @@ if (!function_exists('dmy')) {
         $time = $date ? strtotime($date) : false;
 
         return $time ? date('d/m/Y', $time) : '';
+    }
+}
+
+// 'AAAA-MM-DD...' -> 'jueves 17 de diciembre del 2026'. Vacio o invalido -> ''.
+if (!function_exists('naturalDate')) {
+    function naturalDate($date) {
+        $time = $date ? strtotime($date) : false;
+
+        if (!$time) return '';
+
+        $days   = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+        $months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+        return $days[(int) date('w', $time)] . ' ' . date('j', $time) . ' de ' . $months[(int) date('n', $time) - 1] . ' del ' . date('Y', $time);
     }
 }
 

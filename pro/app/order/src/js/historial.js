@@ -596,7 +596,7 @@ class SaleHistory extends Templates {
                 f_size:  13,
                 // Folio 1 · Sucursal 2 · Fecha 3 · Cliente 4 · Pago 5 · Total 6 · Deuda 7 · Atendió 8 · Tipo 9 · Estado 10 · acciones 11
                 right:   [6, 7],
-                center:  [1, 3, 5, 9, 10, 11],
+                center:  [1, 2, 3, 5, 8, 9, 10, 11],
                 ...ORD_TABLE,
                 ...this.emptyState()
             },

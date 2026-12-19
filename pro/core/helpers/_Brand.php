@@ -1,8 +1,8 @@
 <?php
 require_once __DIR__ . '/../database/_CRUD.php';
 
-/*  El logo de Huubie en las pantallas de acceso: login (index.php) y
-    recuperar contraseña. Lo configura Developer › Accesos › Logo (app_logo,
+/*  El logo de Huubie en las pantallas de acceso: login (index.php),
+    recuperar contraseña y la despedida al cerrar sesión (logout.php). Lo configura Developer › Accesos › Logo (app_logo,
     migración 2026-12-17_logo-huubie); la barra de la aplicación lo lee aparte
     (auth/ctrl/ctrl-nav.php › brand).
 

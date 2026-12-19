@@ -1408,10 +1408,11 @@ class mdl extends CRUD {
 
     /*  Quienes autorizan un descuento en la sucursal: el Dueño de la empresa y
         quien tiene ahí un rol con la casilla ($action de la sección $section).
-        Activos y con contraseña (sin ella no podrían autorizar). */
+        Activos y con contraseña (sin ella no podrían autorizar). photo y
+        color: su foto o sus iniciales en «Quién autoriza» (como la barra). */
     public function qDiscountAuthorizers($companyId, $branchId, $section, $action) {
         return $this->qRows("
-            SELECT u.id, TRIM(CONCAT(IFNULL(u.name, ''), ' ', IFNULL(u.last_name, ''))) AS name
+            SELECT u.id, TRIM(CONCAT(IFNULL(u.name, ''), ' ', IFNULL(u.last_name, ''))) AS name, IFNULL(u.photo, '') AS photo, IFNULL(u.color, '') AS color
             FROM {$this->bd}users u
             WHERE u.status = 'active'
                 AND IFNULL(u.password, '') <> ''

@@ -330,8 +330,6 @@ function renderHome(d) {
         if (html) (zones[w.zone] || zones.main).push(html);
     });
 
-    zones.side.push(supportCard());
-
     const main = zones.main.join('');
     const side = zones.side.join('');
 
@@ -359,6 +357,7 @@ const HOME_WIDGETS = {
     suscripcion:    (w) => planCard(w),
     modulos:        (w, d) => modulesCard(w, d),
     actividad:      (w) => activityCard(w),
+    soporte:        (w) => supportCard(w),
     // Ventas
     ventasHoy:      (w) => kpis(w),
     ventasSucursal: (w) => branchesCard(w),
@@ -602,12 +601,12 @@ function planCard(w) {
 }
 
 /*  A quien acude el dueño con una duda o un problema con Huubie: nosotros
-    (SOPORTE). Va siempre en la columna lateral; no es una tarjeta que se
-    pueda quitar. */
-function supportCard() {
+    (SOPORTE). Es una tarjeta del catalogo (fn soporte): sale de fabrica en la
+    columna lateral y se quita o se mueve desde Personalizar. */
+function supportCard(w) {
     return `
-        <div class="pg-card">
-            <div class="pg-card-head"><p class="pg-card-title"><span class="pg-ico"><i data-lucide="headset"></i></span>Soporte Huubie</p></div>
+        <div class="pg-card" data-widget="${Page.esc(w.code)}">
+            <div class="pg-card-head"><p class="pg-card-title"><span class="pg-ico"><i data-lucide="${Page.esc(w.icon)}"></i></span><span class="pg-ellipsis">${Page.esc(w.name)}</span></p></div>
             <p class="pg-dim pg-small" style="margin-bottom:12px !important">¿Alguna duda o problema con Huubie? Escríbenos o llámanos.</p>
             <div class="pg-row">
                 <span class="pg-avatar is-photo"><img src="${Page.root}assets/img/huubie192.png" alt=""></span>

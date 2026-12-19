@@ -302,7 +302,7 @@ class SalidaForm {
                 </td>
                 <td class="px-2 py-2 align-middle text-center w-36" data-stock-cell>${this.stockCell(p, i)}</td>
                 <td class="px-2 py-2 align-middle w-24">
-                    <input type="number" min="1" step="0.01" value="${cant}" class="${cls.qtyInp}" data-field="cantidad" data-idx="${i}">
+                    <input type="text" inputmode="decimal" autocomplete="off" value="${cant}" class="${cls.qtyInp}" data-qty data-field="cantidad" data-idx="${i}">
                 </td>
                 <td class="px-2 py-2 align-middle text-center w-20">
                     <span class="text-[11px] font-medium text-gray-600">${this.esc(p.unidad || '-')}</span>
@@ -968,13 +968,10 @@ class SalidaForm {
         this.renderLote();
     }
 
-    // Solo la cantidad es editable; 2 decimales como máximo (lo de más se corta).
+    // Solo la cantidad es editable (data-qty: inventarios.js la deja en números con 2 decimales).
     updateField($el) {
         const idx = Number($el.data('idx'));
         if (isNaN(idx) || !this.lote[idx] || $el.data('field') !== 'cantidad') return;
-        const raw = String($el.val());
-        const cut = raw.replace(/^(\d*\.\d{2})\d+$/, '$1');
-        if (cut !== raw) $el.val(cut);
         this.lote[idx].cantidad = $el.val();
         this.refreshRow(idx);
         this.updateTotals();

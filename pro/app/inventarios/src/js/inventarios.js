@@ -40,6 +40,32 @@ function invQty(n) {
     return Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
+// -- Campos de cantidad (input[data-qty]) --
+// Solo números: enteros o con hasta 2 decimales. Lo demás (letras, signos, un
+// segundo punto) se quita al teclear o pegar, en fase de captura: cuando la
+// captura de Entradas, Salidas o Traspasos lee el campo, ya viene limpio.
+
+function invQtyText(text) {
+    const [whole, ...rest] = String(text).replace(/[^\d.]/g, '').split('.');
+
+    return rest.length ? `${whole || '0'}.${rest.join('').slice(0, 2)}` : whole;
+}
+
+document.addEventListener('input', (e) => {
+    const el = e.target;
+
+    if (!el.matches || !el.matches('input[data-qty]')) return;
+
+    const clean = invQtyText(el.value);
+
+    if (clean === el.value) return;
+
+    const caret = invQtyText(el.value.slice(0, el.selectionStart)).length;
+
+    el.value = clean;
+    el.setSelectionRange(caret, caret);
+}, true);
+
 // Título «Entradas de Inventario · Reginas Cuarta» con la sucursal en el color del tema.
 function invTitleHtml(title, branch) {
     return branch

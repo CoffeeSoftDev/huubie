@@ -141,6 +141,14 @@ class HomeWidgets {
         return $this->plan;
     }
 
+    /*  SOPORTE HUUBIE: a quién acude el dueño con una duda o un problema con
+        Huubie. No lee nada: el correo y el teléfono son fijos (home.js ›
+        SOPORTE, los mismos del aviso de pago). Antes salía siempre; ahora es
+        una tarjeta más y se quita desde Personalizar. */
+    function soporte() {
+        return [];
+    }
+
     /*  Las tarjetas de los modulos ya vienen en data.modules (las usa tambien
         el hub de submodulos). Aqui solo Mi perfil y Configuración del dueño,
         que el rail ya no trae (ctrl-nav :: extras). root los conserva en el

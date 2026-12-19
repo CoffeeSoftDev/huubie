@@ -11,8 +11,9 @@
     [type=button] transparente. Alto y letra de input/select llevan !important
     por compact.css. */
 
-/* -- Tokens -- */
-#modalOrderPay {
+/* -- Tokens (también «Aplicar descuento» de Ventas, que usa las mismas .pa-dw-*) -- */
+#modalOrderPay,
+#modalSaleDiscount {
     --pa-surface:  #FFFFFF;
     --pa-sunken:   #F6F7F9;
     --pa-line:     #E5E7EB;
@@ -41,7 +42,8 @@
     --pa-info:      #2A55A3;
 }
 
-body.dark-mode #modalOrderPay {
+body.dark-mode #modalOrderPay,
+body.dark-mode #modalSaleDiscount {
     --pa-surface:  var(--dk-card, #1F2A37);
     --pa-sunken:   var(--dk-sunken, #1A2332);
     --pa-line:     var(--dk-line, #374151);
@@ -405,45 +407,47 @@ body.dark-mode #modalOrderPay {
 #modalOrderPay button.pa-dw-x:hover { background: var(--pa-sunken); color: var(--pa-ink); }
 #modalOrderPay button.pa-dw-x svg { width: 18px; height: 18px; }
 
-#modalOrderPay .pa-dw-body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 14px 18px 16px; overflow-y: auto; }
-#modalOrderPay .pa-dw-step { display: flex; flex-direction: column; gap: 7px; }
-#modalOrderPay .pa-dw-label { margin: 0; color: var(--pa-ink-2); font-size: 12.5px; font-weight: 600; }
-#modalOrderPay .pa-dw-label i { color: #DC2626; font-style: normal; }
-#modalOrderPay .pa-win select.pa-dw-select { width: 100%; height: 44px !important; padding: 0 12px !important; border: 1px solid var(--pa-line-hi); border-radius: 10px !important; background-color: var(--pa-surface); color: var(--pa-ink); font-size: 14px !important; font-weight: 600; cursor: pointer; }
-#modalOrderPay .pa-win select.pa-dw-select:focus { outline: none; border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
+/* De aquí al resumen: las comparte la ventana de Ventas (#modalSaleDiscount, ventas.js › discountBody).
+   Allá el encabezado y el pie son los de csModal (order.css › «Ventas · Aplicar descuento»). */
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 14px 18px 16px; overflow-y: auto; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-step { display: flex; flex-direction: column; gap: 7px; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-label { margin: 0; color: var(--pa-ink-2); font-size: 12.5px; font-weight: 600; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-label i { color: #DC2626; font-style: normal; }
+:is(#modalOrderPay .pa-win, #modalSaleDiscount .pa-dw-body) select.pa-dw-select { width: 100%; height: 44px !important; padding: 0 12px !important; border: 1px solid var(--pa-line-hi); border-radius: 10px !important; background-color: var(--pa-surface); color: var(--pa-ink); font-size: 14px !important; font-weight: 600; cursor: pointer; }
+:is(#modalOrderPay .pa-win, #modalSaleDiscount .pa-dw-body) select.pa-dw-select:focus { outline: none; border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
 
-#modalOrderPay .pa-dw-cap { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px 12px; border: 1px solid var(--pa-line); border-radius: 10px; background: var(--pa-sunken); color: var(--pa-ink-2); font-size: 12px; line-height: 1.45; }
-#modalOrderPay .pa-dw-cap[hidden] { display: none; }
-#modalOrderPay .pa-dw-cap svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; color: var(--pa-brand-ink); }
-#modalOrderPay .pa-dw-cap b { color: var(--pa-ink); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-cap { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px 12px; border: 1px solid var(--pa-line); border-radius: 10px; background: var(--pa-sunken); color: var(--pa-ink-2); font-size: 12px; line-height: 1.45; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-cap[hidden] { display: none; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-cap svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; color: var(--pa-brand-ink); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-cap b { color: var(--pa-ink); }
 
-#modalOrderPay .pa-dw-seg { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--pa-line); border-radius: 11px; background: var(--pa-sunken); }
-#modalOrderPay button.pa-dw-seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pa-ink-2); font-size: 13px; font-weight: 600; cursor: pointer; }
-#modalOrderPay button.pa-dw-seg-btn svg { width: 15px; height: 15px; }
-#modalOrderPay button.pa-dw-seg-btn:hover { color: var(--pa-ink); }
-#modalOrderPay button.pa-dw-seg-btn.is-active { border-color: var(--pa-brand-line); background: var(--pa-surface); color: var(--pa-brand-ink); box-shadow: 0 1px 2px rgb(15 23 42 / .06); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-seg { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--pa-line); border-radius: 11px; background: var(--pa-sunken); }
+:is(#modalOrderPay, #modalSaleDiscount) button.pa-dw-seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pa-ink-2); font-size: 13px; font-weight: 600; cursor: pointer; }
+:is(#modalOrderPay, #modalSaleDiscount) button.pa-dw-seg-btn svg { width: 15px; height: 15px; }
+:is(#modalOrderPay, #modalSaleDiscount) button.pa-dw-seg-btn:hover { color: var(--pa-ink); }
+:is(#modalOrderPay, #modalSaleDiscount) button.pa-dw-seg-btn.is-active { border-color: var(--pa-brand-line); background: var(--pa-surface); color: var(--pa-brand-ink); box-shadow: 0 1px 2px rgb(15 23 42 / .06); }
 
-#modalOrderPay .pa-dw-value { display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; border: 1px solid var(--pa-line-hi); border-radius: 12px; background: var(--pa-surface); }
-#modalOrderPay .pa-dw-value:focus-within { border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
-#modalOrderPay .pa-win .pa-dw-value input { flex: 1; min-width: 0; height: 100% !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent; color: var(--pa-ink); font-size: 26px !important; font-weight: 800; font-variant-numeric: tabular-nums; box-shadow: none !important; }
-#modalOrderPay .pa-win .pa-dw-value input:focus { outline: none; }
-#modalOrderPay .pa-dw-value input::placeholder { color: var(--pa-muted); opacity: .7; }
-#modalOrderPay .pa-dw-value > span { flex-shrink: 0; color: var(--pa-muted); font-size: 15px; font-weight: 700; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-value { display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; border: 1px solid var(--pa-line-hi); border-radius: 12px; background: var(--pa-surface); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-value:focus-within { border-color: var(--pa-brand); box-shadow: 0 0 0 3px var(--pa-brand-soft); }
+:is(#modalOrderPay .pa-win, #modalSaleDiscount .pa-dw-body) .pa-dw-value input { flex: 1; min-width: 0; height: 100% !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent; color: var(--pa-ink); font-size: 26px !important; font-weight: 800; font-variant-numeric: tabular-nums; box-shadow: none !important; }
+:is(#modalOrderPay .pa-win, #modalSaleDiscount .pa-dw-body) .pa-dw-value input:focus { outline: none; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-value input::placeholder { color: var(--pa-muted); opacity: .7; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-value > span { flex-shrink: 0; color: var(--pa-muted); font-size: 15px; font-weight: 700; }
 
-#modalOrderPay .pa-dw-help { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--pa-muted); font-size: 12px; }
-#modalOrderPay .pa-dw-help svg { width: 14px; height: 14px; flex-shrink: 0; }
-#modalOrderPay .pa-dw-help b { color: var(--pa-ink); }
-#modalOrderPay .pa-dw-help.is-bad { color: var(--pa-bad); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-help { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--pa-muted); font-size: 12px; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-help svg { width: 14px; height: 14px; flex-shrink: 0; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-help b { color: var(--pa-ink); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-help.is-bad { color: var(--pa-bad); }
 
-#modalOrderPay .pa-dw-sum { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--pa-line); border-radius: 12px; background: var(--pa-sunken); }
-#modalOrderPay .pa-dw-sum-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pa-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
-#modalOrderPay .pa-dw-sum-row.is-cut > span:last-child { color: var(--pa-muted); font-weight: 600; }
-#modalOrderPay .pa-dw-sum-row em { display: inline-flex; align-items: center; height: 20px; margin-left: 6px; padding: 0 8px; border: 1px solid #FCD34D; border-radius: 999px; background: #FFFBEB; color: #B45309; font-size: 11.5px; font-style: normal; font-weight: 700; }
-#modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #B45309; font-weight: 700; }
-#modalOrderPay .pa-dw-sum-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--pa-line-hi); }
-#modalOrderPay .pa-dw-sum-total > span { color: var(--pa-ink); font-size: 13px; font-weight: 700; }
-#modalOrderPay .pa-dw-sum-total > b { color: var(--pa-ink); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
-#modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #047857; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--pa-line); border-radius: 12px; background: var(--pa-sunken); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pa-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-row.is-cut > span:last-child { color: var(--pa-muted); font-weight: 600; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-row em { display: inline-flex; align-items: center; height: 20px; margin-left: 6px; padding: 0 8px; border: 1px solid #FCD34D; border-radius: 999px; background: #FFFBEB; color: #B45309; font-size: 11.5px; font-style: normal; font-weight: 700; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #B45309; font-weight: 700; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--pa-line-hi); }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-total > span { color: var(--pa-ink); font-size: 13px; font-weight: 700; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-total > b { color: var(--pa-ink); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+:is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #047857; }
 
 #modalOrderPay .pa-dw-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 18px 16px; border-top: 1px solid var(--pa-line); }
 #modalOrderPay .pa-dw-foot button.pa-btn { flex: 0 0 auto; height: 42px; padding: 0 18px; border-radius: 10px; }
@@ -451,9 +455,9 @@ body.dark-mode #modalOrderPay {
 #modalOrderPay .pa-dw-foot button.pa-dw-yes svg { width: 16px; height: 16px; }
 #modalOrderPay .pa-dw-foot button.pa-dw-yes.is-off { opacity: .5; }
 
-body.dark-mode #modalOrderPay .pa-dw-sum-row em { border-color: rgb(251 191 36 / .45); background: rgb(251 191 36 / .12); color: #FCD34D; }
-body.dark-mode #modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #FCD34D; }
-body.dark-mode #modalOrderPay .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #6EE7B7; }
+body.dark-mode :is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum-row em { border-color: rgb(251 191 36 / .45); background: rgb(251 191 36 / .12); color: #FCD34D; }
+body.dark-mode :is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum.is-set .pa-dw-sum-row.is-cut > span:last-child { color: #FCD34D; }
+body.dark-mode :is(#modalOrderPay, #modalSaleDiscount) .pa-dw-sum.is-set .pa-dw-sum-total > b { color: #6EE7B7; }
 
 /* -- Tableta angosta y celular: una sola columna -- */
 /* Mismo orden que en grande: formas de pago, sucursales (y su aviso), observación. */

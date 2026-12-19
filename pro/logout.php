@@ -15,6 +15,18 @@ header('Cache-Control: no-store');
 $version = function ($file) {
     return filemtime(__DIR__ . '/' . $file);
 };
+
+/*  El logo de Huubie, igual que el login (Developer › Accesos › Logo,
+    core/helpers/_Brand.php): oculto, la despedida va sin el panel del logo
+    (el mensaje queda solo, al centro); cargado, reemplaza al de siempre; la
+    miniatura de la pestaña también. */
+require_once __DIR__ . '/core/helpers/_Brand.php';
+
+$brand     = Brand::login();
+$h         = function ($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); };
+$logoLight = $brand['light'] ?: 'assets/img/huubie-vector.svg';
+$logoDark  = $brand['dark'] ?: ($brand['light'] ?: 'assets/img/huubie-vector-dark.svg');
+$favicon   = $brand['favicon'] ?: 'assets/img/favicon.svg';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -24,7 +36,7 @@ $version = function ($file) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#FFFFFF">
     <title>Huubie · Nos vemos pronto</title>
-    <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="<?= $h($favicon) ?>"<?= $brand['favicon'] ? '' : ' type="image/svg+xml"' ?>>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -50,11 +62,13 @@ $version = function ($file) {
             </div>
         </main>
 
-        <!-- Marca: logo vectorial, sin el aro del punto -->
+        <!-- Marca: logo vectorial, sin el aro del punto. Con el logo oculto no va. -->
+        <?php if ($brand['show']): ?>
         <aside class="auth-hero reveal" style="--i:1" aria-hidden="true">
-            <img class="brand-logo on-light" src="assets/img/huubie-vector.svg" alt="">
-            <img class="brand-logo on-dark" src="assets/img/huubie-vector-dark.svg" alt="">
+            <img class="brand-logo on-light" src="<?= $h($logoLight) ?>" alt="">
+            <img class="brand-logo on-dark" src="<?= $h($logoDark) ?>" alt="">
         </aside>
+        <?php endif; ?>
     </div>
 
     <script>

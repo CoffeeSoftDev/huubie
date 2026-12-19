@@ -19,8 +19,9 @@
     «Editar entrega» va al pie de Informacion (abajo, a la derecha) y sale tambien en
     el calendario: editDelivery() cambia solo fecha, hora, tipo, direccion y
     nota. En un pagado la misma ventana pide la contraseña. «Editar» un
-    pagado (editPaid, alpha › editOrderPaid) usa la misma ventana: lo hace
-    quien edita pedidos, con su contraseña y el turno de hoy abierto.
+    pagado (editPaid, alpha › editOrderPaid) pide primero la contraseña de
+    quien edita pedidos, con el turno de hoy abierto: sin entregar abre la
+    captura (se agregan productos); entregado, la ventana de la entrega.
 
     Lo usan pedidos.js y calendario.js: orderDetail.show(id), .print(id), .deliveryState(id). */
 
@@ -551,9 +552,10 @@ class OrderDetail extends Templates {
             width: 'max-w-5xl',
             saveText: false,
             cancelText: 'Cerrar',
+            focus: false,   // el único campo es el comentario de la bitácora: abre sin el cursor ahí
             // El de otra sucursal dice de cuál es y si ahí se puede cambiar (reglas de alpha), también en el calendario.
             info: !data.can ? '' : data.foreign ? (data.can.foreign_reason || '') : !this.editable ? ''
-                : !data.can.edit ? (data.can.edit_paid ? 'Pedido pagado: editarlo pide tu contraseña y solo cambia los datos de entrega.' : (data.can.edit_reason || ''))
+                : !data.can.edit ? (data.can.edit_paid ? this.paidEditInfo(data.order) : (data.can.edit_reason || ''))
                 : (data.can.lock_reason || data.can.money_reason || ''),
             body: `
                 <div id="orderDetailsContainer" class="flex flex-col lg:flex-row gap-[16px] p-[20px] max-h-[70vh] overflow-y-auto">
@@ -743,7 +745,7 @@ class OrderDetail extends Templates {
         if (can.delivery_state) main.push(btn('ord-deliver', 'package-check', 'Estado de entrega', `orderDetail.deliveryState(${id}, { state: ${Number(o.delivery_status) || 0}, fromDetail: true })`));
 
         if (this.editable && can.edit) side.push(btn('ord-act', 'pencil-line', 'Editar pedido', `orderDetail.editOrder(${id})`));
-        else if (this.editable && can.edit_paid) side.push(btn('ord-act', 'lock', 'Editar pedido', `orderDetail.editPaid(${id}, { fromDetail: true })`, 'Pedido pagado: pide tu contraseña y solo cambia los datos de entrega'));
+        else if (this.editable && can.edit_paid) side.push(btn('ord-act', 'lock', 'Editar pedido', `orderDetail.editPaid(${id}, { fromDetail: true })`, this.paidEditInfo(o)));
 
         // Como alpha (Eliminar descuento): el total vuelve al subtotal.
         if (!this.limited && can.remove_discount) side.push(btn('ord-act', 'percent', 'Quitar descuento', `orderDetail.removeDiscount(${id}, { fromDetail: true })`));
@@ -994,19 +996,30 @@ class OrderDetail extends Templates {
             `<span class="text-[11.5px] text-gray-400">${history.length}</span>`);
     }
 
-    /*  Comentar en la Bitácora (17/12/2026, formato de la captura del usuario):
-        tarjeta gris con el avatar de quien escribe y el campo «Añadir un
-        Comentario». Enter guarda. Sale a quien la ve (Dueño y Supervisor). El
-        detalle de Vendido no lo lleva: ahí solo se consulta. */
+    /*  Comentar en la Bitácora: un solo campo con el avatar de quien escribe y
+        el botón de enviar, que se enciende al escribir (18/12/2026). Abre sin el
+        cursor, crece con el texto y Enter también guarda. Sale a quien la ve
+        (Dueño y Supervisor). El detalle de Vendido no lo lleva: ahí solo se consulta. */
     commentBox(id) {
         if (this.limited) return '';
 
         return `
             <div class="ord-comment">
                 <span class="ord-comment-avatar" id="ordCommentAvatar" aria-hidden="true"><i data-lucide="user" class="w-4 h-4"></i></span>
-                <textarea id="ordComment" rows="1" maxlength="255" autocomplete="off" placeholder="Añadir un Comentario" aria-label="Comentario para la bitácora"
+                <textarea id="ordComment" rows="1" maxlength="255" autocomplete="off" placeholder="Añadir un comentario" aria-label="Comentario para la bitácora"
+                    oninput="orderDetail.fitComment(this)"
                     onkeydown="if (event.key === 'Enter') { event.preventDefault(); orderDetail.saveComment(${Number(id)}); }"></textarea>
+                <button type="button" class="ord-comment-send" title="Guardar comentario" aria-label="Guardar comentario" disabled
+                    onclick="orderDetail.saveComment(${Number(id)})"><i data-lucide="send-horizontal"></i></button>
             </div>`;
+    }
+
+    // El campo toma el alto de lo escrito; sin texto, el botón queda apagado. !important: compact.css fija el alto de los textarea.
+    fitComment(el) {
+        el.style.setProperty('height', 'auto', 'important');
+        el.style.setProperty('height', `${el.scrollHeight}px`, 'important');
+
+        $(el).siblings('.ord-comment-send').prop('disabled', el.value.trim() === '');
     }
 
     // El avatar de quien comenta: el mismo de la barra (foto, o iniciales en su color).
@@ -1570,9 +1583,209 @@ class OrderDetail extends Templates {
 
     // -- Datos de entrega --
 
-    // «Editar» un pedido pagado (como alpha): la ventana de la entrega, con contraseña y el turno de hoy abierto.
-    editPaid(id, opts = {}) {
-        return this.editDelivery(id, Object.assign({}, opts, { paid: true }));
+    // -- Editar un pagado --
+
+    // Lo que deja «Editar» en un pagado, como alpha: sin entregar se agregan productos; entregado, solo la entrega.
+    paidEditInfo(o) {
+        return Number(o && o.delivery_status) === 1
+            ? 'Pedido pagado y entregado: editarlo lo autoriza Dueño o Supervisor con su contraseña y solo cambia los datos de entrega.'
+            : 'Pedido pagado: editarlo lo autoriza Dueño o Supervisor con su contraseña. Puedes agregar productos; lo ya cobrado queda fijo.';
+    }
+
+    /*  «Editar» un pedido pagado (alpha › editOrderPaid): primero el turno de
+        hoy y, siempre, la contraseña de un Dueño o Supervisor («Quién
+        autoriza», lsPaidAuthorizers), antes de abrir nada. Correcta, el ctrl
+        deja un pase para ese pedido (verifyPaidEdit) y se abre lo que alpha
+        deja editar: sin entregar, la captura (orderForm.edit, sin volver a
+        pedirla); entregado, la ventana de la entrega. La bitácora anota quién
+        autorizó al guardar. Si vino del detalle y se cancela, lo vuelve a abrir. */
+    async editPaid(id, opts = {}) {
+        $('ul.ct3-dropdown-menu').addClass('hidden');
+
+        if (this.checkingPaid) return;
+
+        const data = await this.fetchOrder(id);
+        if (!data) return;
+
+        const o   = data.order;
+        const can = data.can || {};
+
+        if (!can.edit_paid) {
+            alert({ icon: 'info', title: 'No se puede editar', html: ordWhoCan(can.edit_paid_reason || 'Este pedido ya no se edita.'), btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        // Como alpha (requireOpenShift): sin el turno de hoy no se pide la contraseña. El ctrl lo vuelve a revisar.
+        if (data.edit_turn) {
+            const lock = data.edit_turn;
+
+            if (Number(lock.status) === 423) return orderTurn.locked(lock, () => this.editPaid(id, opts));
+
+            alert({ icon: 'warning', title: lock.title || 'Sin turno abierto', text: lock.message || '', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        // Quién autoriza: el Dueño y los Supervisores de la sucursal del pedido (vive solo en ctrl-pedidos).
+        const auth = await useFetch({ url: 'ctrl/ctrl-pedidos.php', data: { opc: 'lsPaidAuthorizers', id: id } });
+
+        if (!auth || auth.status != 200) {
+            alert({ icon: 'error', title: 'No se puede editar', text: (auth && auth.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        const people = auth.authorizers || [];
+
+        if (!people.length) {
+            alert({ icon: 'info', title: 'No se puede editar', text: 'No hay un Dueño o Supervisor con contraseña en esta sucursal: nadie puede autorizar editar un pedido pagado.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        // Como «Autorizar descuento»: quien opera sale elegido si autoriza; con uno solo, ese.
+        const me    = people.find((p) => Number(p.id) === Number(auth.me));
+        const pick  = me ? me.id : (people.length === 1 ? people[0].id : '');
+        const given = Number(o.delivery_status) === 1;
+        const back  = () => (opts.fromDetail ? this.show(id) : null);
+
+        if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        this.csModal({
+            id:         'modalOrderPaidKey',
+            title:      'Pedido liquidado',
+            subtitle:   `Pedido P${o.folio || o.id} · ${o.customer || 'Sin cliente'}`,
+            lucideIcon: 'lock',
+            width:      'max-w-md',
+            saveText:   'Continuar',
+            cancelText: 'Cancelar',
+            info:       given ? 'Ya se entregó: solo cambia la entrega.' : 'Puedes agregar productos; lo cobrado queda fijo.',
+            json: [
+                { id: 'pk_text', tipo: 'html', class: 'w-full', html: '<p class="text-[13px] text-gray-600 mb-0">Para editar este pedido, un Dueño o Supervisor lo autoriza con su contraseña.</p>' },
+                { id: 'pk_user', lbl: 'Quién autoriza', tipo: 'select', required: true, class: 'w-full', empty: '— Elige —', value: pick, data: people.map((p) => ({ id: p.id, valor: p.name })) },
+                { id: 'pk_key', lbl: 'Su contraseña', tipo: 'text', required: true, class: 'w-full', ph: '••••••••', help: 'La de quien autoriza.' }
+            ],
+            onSave: (values, close) => this.checkPaidKey(id, values, close, opts, back)
+        });
+
+        orderPay.onDismiss('modalOrderPaidKey', back);
+
+        // csModal no tiene campo de contraseña. one-time-code: el navegador no la rellena sola.
+        $('#pk_key')
+            .attr({ type: 'password', autocomplete: 'one-time-code', spellcheck: 'false' })
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalOrderPaidKey .cs-modal-save').trigger('click');
+            });
+
+        this.authSelect(people);
+
+        if (pick) $('#pk_key').trigger('focus');
+        else this.focusAuth();
+    }
+
+    // El foco en «Quién autoriza»: con select2 lo recibe su caja, no el <select> escondido.
+    focusAuth() {
+        const box = $('#pk_user').next('.select2-container').find('.select2-selection');
+
+        (box.length ? box : $('#pk_user')).trigger('focus');
+    }
+
+    /*  «Quién autoriza» con select2: cada persona con su foto o, sin foto, sus
+        iniciales sobre su color (users.color), como el avatar de la barra.
+        Sin buscador: son pocas. La lista cuelga del panel del modal (el CSS de
+        csModal la viste igual que sus campos). */
+    authSelect(people) {
+        const select = $('#pk_user');
+
+        if (!$.fn.select2 || !select.length) return;
+
+        const byId = {};
+
+        people.forEach((p) => { byId[String(p.id)] = p; });
+
+        const item = (o) => {
+            const p = byId[String(o.id)];
+
+            if (!p) return o.text;
+
+            return $(`<span class="ord-auth-opt">${this.personAvatar(p)}<span class="ord-auth-name">${esc(p.name)}</span></span>`);
+        };
+
+        // placeholder: «— Elige —» queda en gris en la caja y sale de la lista.
+        select.select2({
+            dropdownParent:          select.closest('.cs-modal-panel'),
+            width:                   '100%',
+            minimumResultsForSearch: Infinity,
+            placeholder:             { id: '', text: '— Elige —' },
+            templateResult:          item,
+            templateSelection:       item
+        });
+
+        // Al cerrar, select2 regresa el foco a su caja: la contraseña lo toma un cuadro después.
+        select.on('select2:select', () => setTimeout(() => $('#pk_key').trigger('focus'), 0));
+    }
+
+    // La foto si tiene; si no, sus iniciales sobre su color. Sin color, el gris de la barra.
+    personAvatar(p) {
+        const color = /^#[0-9A-Fa-f]{6}$/.test(p.color || '') ? p.color : '';
+        const ink   = color && window.navbar && typeof navbar.ink === 'function' ? navbar.ink(color) : '#FFFFFF';
+        const parts = String(p.name || '').trim().split(/\s+/);
+        const marks = ((parts[0] ? parts[0][0] : '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+        const style = color ? ` style="background:${color};color:${ink}"` : '';
+
+        return `<span class="ord-auth-ava"${style}>${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(marks)}</span>`;
+    }
+
+    // Contraseña mal (data.key): la ventana sigue abierta y lo dice bajo el campo, como alpha › «Reintentar».
+    async checkPaidKey(id, values, close, opts, back) {
+        if (this.checkingPaid) return;
+
+        const user  = String(values.pk_user || '');
+        const key   = String(values.pk_key || '');
+        const field = $('#pk_key');
+        const say   = (text) => field.next('p').removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
+        const wrong = (text) => {
+            say(text);
+            field.val('').trigger('focus');
+        };
+
+        if (!user) {
+            say('Elige quién autoriza.');
+            return this.focusAuth();
+        }
+
+        if (!key) return wrong('Escribe la contraseña de quien autoriza.');
+
+        this.checkingPaid = true;
+
+        const button = $('#modalOrderPaidKey .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: 'ctrl/ctrl-pedidos.php', data: { opc: 'verifyPaidEdit', id: id, user_id: user, key: key } });
+
+        this.checkingPaid = false;
+        button.prop('disabled', false);
+
+        if (data && data.field === 'user') {
+            say(data.message || 'Elige quién autoriza.');
+            return this.focusAuth();
+        }
+
+        if (data && data.key) return wrong(data.message || 'Contraseña incorrecta.');
+
+        orderPay.closeQuiet('modalOrderPaidKey', close);
+
+        if (data && Number(data.status) === 423) return orderTurn.locked(data, () => this.editPaid(id, opts));
+
+        if (!data || data.status != 200) {
+            const soft = data && [403, 404, 409].includes(Number(data.status));
+
+            await alert({ icon: soft ? 'info' : 'error', title: 'No se puede editar', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+
+            return back();
+        }
+
+        if (data.delivered) return this.editDelivery(id, Object.assign({}, opts, { paid: true }));
+
+        orderForm.edit(id, false);
     }
 
     /*  «Editar entrega» (como alpha): solo fecha, hora, tipo de entrega,
@@ -1621,7 +1834,8 @@ class OrderDetail extends Templates {
         const fromDetail = !!opts.fromDetail;
         const back       = () => (fromDetail ? this.show(id) : null);
         const date       = String(o.delivery_date || '').slice(0, 10);
-        const ctx        = { date: date, today: today, keyed: paid || !!can.delivery_key, paid: paid };
+        // Un pagado ya lo autorizó un Dueño o Supervisor en editPaid (paid_pass): aquí no se vuelve a pedir.
+        const ctx        = { date: date, today: today, keyed: !paid && !!can.delivery_key, paid: paid };
 
         if (fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
 
@@ -1742,6 +1956,9 @@ class OrderDetail extends Templates {
         if (Number(data.status) === 422) return warn(data.message || 'Revisa los datos de entrega.');
 
         orderPay.closeQuiet('modalOrderDelivery', close);
+
+        // La autorización venció (PAID_PASS_TTL): se vuelve a pedir.
+        if (data.key) return this.editPaid(id);
 
         // Sin turno de hoy (editar un pagado): se ofrece abrirlo y se vuelve a la ventana.
         if (Number(data.status) === 423) return orderTurn.locked(data, () => this.editPaid(id));

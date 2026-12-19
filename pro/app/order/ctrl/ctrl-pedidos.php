@@ -25,8 +25,13 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
         Supervisor cancelan cualquier pedido; la cajera, solo cotizaciones.
       - «Editar entrega» cambia solo fecha, hora, tipo, direccion y nota
         (core::editDelivery). Sirve tambien en un pagado: ahi lo autoriza Dueño
-        o Supervisor con su contraseña. «Editar» un pagado (editPaidOrder) cambia
-        lo mismo, pero lo hace quien edita pedidos, con su contraseña.
+        o Supervisor con su contraseña.
+      - «Editar» un pagado (como alpha › editOrderPaid): antes de abrir, un
+        Dueño o Supervisor lo autoriza con SU contraseña (verifyPaidEdit) y
+        queda un pase para ese pedido (core::paidPass). Sin entregar se edita en la captura: el
+        cliente y lo ya cobrado quedan fijos, se agregan productos y, si sube
+        el total, vuelve a Pendiente (editOrder). Entregado, solo la entrega
+        (editPaidOrder). La bitácora dice quién lo autorizó.
       - Nombre y precio de un producto del catalogo, y precio de cada opcion del
         pastel, salen de la base: lo que mande el navegador no cuenta.
       - Una linea ya guardada conserva su producto y su precio.
@@ -285,7 +290,7 @@ class ctrl extends core {
         if (in_array('update', $actions, true) && $this->editBlock($o) === '' && $may('edit')) {
             $menu[] = ['icon' => 'icon-pencil', 'text' => 'Editar', 'onclick' => "orderForm.edit({$id})"];
         } elseif (in_array('update', $actions, true) && $statusId === self::PAID && $this->deliveryBlock($o) === '' && $may('edit')) {
-            // Pagado (como alpha): pide la contraseña y solo cambia los datos de entrega.
+            // Pagado (como alpha): primero la contraseña; sin entregar se agregan productos, entregado solo la entrega.
             $menu[] = ['icon' => 'icon-lock', 'text' => 'Editar', 'onclick' => "orderDetail.editPaid({$id})"];
         }
 
@@ -961,17 +966,27 @@ class ctrl extends core {
         // Lo que cambió, para el aviso «Pedido editado» (notifyOrderEdit): lo mismo que la bitácora, sin la nota del corte.
         $notice = [];
 
-        $answer = $this->attempt(function () use ($id, &$notice) {
-            return $this->transaction(function () use ($id, &$notice) {
+        // Un pagado sin entregar, con el pase de la contraseña (verifyPaidEdit): como alpha › paidOpen.
+        $paidEdit = false;
+
+        $answer = $this->attempt(function () use ($id, &$notice, &$paidEdit) {
+            return $this->transaction(function () use ($id, &$notice, &$paidEdit) {
                 $order = $this->qLockOrder($id, $this->branchId());
 
                 if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
 
-                $block = $this->editBlock($order);
+                $paidEdit = (int) $order['sale_status_id'] === self::PAID;
+
+                $block = $paidEdit ? $this->paidEditBlock($order, $id) : $this->editBlock($order);
                 if ($block !== '') return $this->fail(409, $block);
 
                 $in = $this->orderInput($order);
                 if (isset($in['status'])) return $in;
+
+                // El cliente ya quedó ligado a lo cobrado (como alpha › lockPaidOrderForm).
+                if ($paidEdit && (int) $in['customer_id'] !== (int) $order['customer_id']) {
+                    return $this->fail(409, 'El cliente de un pedido pagado no cambia.');
+                }
 
                 $current = $this->currentLines($id);
                 $lines   = $this->resolveLines($in['lines'], $current);
@@ -990,7 +1005,8 @@ class ctrl extends core {
 
                 // Antes de escribir: transaction() confirma lo hecho aunque se devuelva un fail.
                 // La cajera en un pendiente de corte cerrado (como alpha): lo de días anteriores queda fijo.
-                $fixed = $this->lockOld($order) ? $this->fixedBlock($current, $lines) : '';
+                // Un pagado: todo lo que ya tenía queda fijo (lo nuevo se agrega aparte).
+                $fixed = $paidEdit ? $this->fixedBlock($current, $lines, true) : ($this->lockOld($order) ? $this->fixedBlock($current, $lines) : '');
                 if ($fixed !== '') return $this->fail(403, $fixed);
 
                 $retotal = round((float) $order['total'], 2) !== $total;
@@ -998,6 +1014,10 @@ class ctrl extends core {
                 // status = 'pending': la cotización se eligió Pendiente sin anticipo («¿Cómo se
                 // guarda?» de la ventana de pagos, como addOrder). Sin importe sigue cotización.
                 $pending = $this->post('status') === 'pending' && (int) $order['sale_status_id'] === self::QUOTE && $total > 0.005;
+
+                // Un pagado al que se le agregó algo (como alpha): con saldo vuelve a Pendiente.
+                $due    = round($total - (float) $order['paid'], 2);
+                $reopen = $paidEdit && $due > 0.005;
 
                 $changes = $this->headerChanges($order, $in);
                 $kept    = [];
@@ -1025,13 +1045,14 @@ class ctrl extends core {
                 }
 
                 if ($pending) $changes[] = 'Estado: Cotización » Pendiente';
+                if ($reopen)  $changes[] = 'Estado: Pagado » Pendiente';
 
                 if (empty($changes)) return $this->ok('Sin cambios.', ['id' => $id, 'unchanged' => true]);
 
                 if ($retotal) {
                     $changes[] = 'Total: ' . money($order['total']) . ' » ' . money($total);
 
-                    if ($this->cutNote($order) !== '' && (int) $order['sale_status_id'] === self::PENDING) $changes[] = $this->cutNote($order);
+                    if ($this->cutNote($order) !== '' && in_array((int) $order['sale_status_id'], [self::PENDING, self::PAID], true)) $changes[] = $this->cutNote($order);
                 }
 
                 $this->must($this->qUpdateOrder([
@@ -1046,7 +1067,7 @@ class ctrl extends core {
                     ]
                 ]), 'editOrder');
 
-                if ($pending) {
+                if ($pending || $reopen) {
                     $this->must($this->qUpdateOrder([
                         'values' => ['sale_status_id'],
                         'where'  => ['id'],
@@ -1054,16 +1075,23 @@ class ctrl extends core {
                     ]), 'editOrder pendiente');
                 }
 
-                $this->log($id, 'edition', 'Pedido editado', implode(' · ', $changes));
+                // Como alpha (logOrderEditionDiff): el pagado dice quién lo autorizó con su contraseña.
+                $this->log($id, 'edition', 'Pedido editado', implode(' · ', $changes) . ($paidEdit ? $this->paidPassNote($id) : ''));
 
                 $cut    = $this->cutNote($order);
                 $notice = array_values(array_filter($changes, fn ($change) => $cut === '' || $change !== $cut));
 
-                return $this->ok($pending ? "Pedido P{$id} guardado como pendiente." : "Pedido P{$id} actualizado.", ['id' => $id, 'pending' => $pending]);
+                $message = $pending ? "Pedido P{$id} guardado como pendiente."
+                         : ($reopen ? "Pedido P{$id} actualizado: queda pendiente con saldo de " . money($due) . '.' : "Pedido P{$id} actualizado.");
+
+                return $this->ok($message, ['id' => $id, 'pending' => $pending]);
             });
         }, 'No se pudo guardar el pedido.');
 
         $this->rememberToken($token, $answer);
+
+        // Guardado: el pase de la contraseña se gasta. Otra edición la vuelve a pedir.
+        if ($paidEdit && (int) ($answer['status'] ?? 0) === 200) $this->dropPaidPass($id);
 
         // La cotización que pasa a Pendiente sin anticipo = pedido terminado: su aviso, como addOrder.
         // Un pedido que ya se avisó: «Pedido editado» con lo que cambió (solo si ya salió «Pedido nuevo»). Nunca tumba el guardado.
@@ -1086,14 +1114,62 @@ class ctrl extends core {
         return $this->deliveryNotice($answer, $notice);
     }
 
-    /*  «Editar» un pedido pagado (alpha › editOrderPaid): quien edita pedidos,
-        con su contraseña y el turno de hoy abierto. Solo cambian fecha, hora,
-        tipo de entrega, dirección y nota; productos, cliente y pagos quedan. */
+    /*  «Editar» un pedido pagado y entregado (alpha › editOrderPaid): quien
+        edita pedidos, con el pase de su contraseña (verifyPaidEdit) y el turno
+        de hoy abierto. Solo cambian fecha, hora, tipo de entrega, dirección y
+        nota; productos, cliente y pagos quedan. Guardado, el pase se gasta. */
     public function editPaidOrder() {
         $notice = [];
         $answer = $this->editDelivery($this->postId(), true, $notice);
 
+        if ((int) ($answer['status'] ?? 0) === 200) $this->dropPaidPass($this->postId());
+
         return $this->deliveryNotice($answer, $notice);
+    }
+
+    /*  «Quién autoriza» de la ventana «Pedido liquidado»: el Dueño y los
+        Supervisores de la sucursal del pedido, con contraseña. me = quien
+        opera, para dejarlo elegido si está en la lista. */
+    public function lsPaidAuthorizers() {
+        $fail = $this->need('update', 'editar pedidos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $fail = $this->adoptOrderBranch($this->postId(), 'edit');
+        if ($fail) return $fail;
+
+        return ['status' => 200, 'authorizers' => $this->paidEditAuthorizers(), 'me' => (int) $this->userId()];
+    }
+
+    /*  «Editar» un pagado, paso 1 (como alpha › verifyOrderEditKey): lo
+        autoriza un Dueño o Supervisor con SU contraseña, ANTES de abrir nada,
+        para no descubrir una mal escrita después de capturar. Correcta, deja
+        el pase de ese pedido con quién autorizó (core::grantPaidPass), que
+        revisan editOrder y editPaidOrder al guardar.
+        delivered: entregado = solo la ventana de la entrega. */
+    public function verifyPaidEdit() {
+        $fail = $this->need('update', 'editar pedidos') ?: $this->needBranch();
+        if ($fail) return $fail;
+
+        $id = $this->postId();
+        if ($id <= 0) return $this->fail(422, 'Falta el pedido.');
+
+        $fail = $this->adoptOrderBranch($id, 'edit') ?: $this->needEditTurn();
+        if ($fail) return $fail;
+
+        $order = $this->qGetOrder($id, $this->branchId());
+
+        if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
+        if ((int) $order['sale_status_id'] !== self::PAID) return $this->fail(409, 'El pedido ya no está pagado: vuelve a abrirlo para editarlo.');
+
+        $block = $this->deliveryBlock($order);
+        if ($block !== '') return $this->fail(409, $block);
+
+        $user = $this->needBossKey('editar el pedido');
+        if (isset($user['status'])) return $user;
+
+        $this->grantPaidPass($id, $user);
+
+        return $this->ok("Autorizó {$user['name']}.", ['id' => $id, 'delivered' => (int) $order['delivery_status'] === 1]);
     }
 
     // «Pedido editado» por WhatsApp con lo que cambió de la entrega, como editOrder (solo si ya salió «Pedido nuevo»). Nunca tumba el guardado.
@@ -1603,8 +1679,10 @@ class ctrl extends core {
 
     /*  La cajera en un pendiente de un corte cerrado (core::lockOld), como
         alpha: las líneas agregadas antes de hoy no se quitan ni cambian de
-        cantidad o precio; las de hoy y las nuevas, sí. '' = puede guardar. */
-    private function fixedBlock(array $current, array $lines) {
+        cantidad o precio; las de hoy y las nuevas, sí. '' = puede guardar.
+        $paid = «Editar» un pagado (como alpha › paidOpen): todas las que ya
+        tenía quedan fijas, sean del día que sean; solo se agregan nuevas. */
+    private function fixedBlock(array $current, array $lines, $paid = false) {
         $today = date('Y-m-d');
         $sent  = [];
 
@@ -1613,15 +1691,19 @@ class ctrl extends core {
         }
 
         foreach ($current['lines'] as $lineId => $old) {
-            if (substr((string) $old['created_at'], 0, 10) >= $today) continue;
+            if (!$paid && substr((string) $old['created_at'], 0, 10) >= $today) continue;
 
-            if (!isset($sent[$lineId])) return "«{$old['name']}» es de un día anterior: quitarlo lo autoriza Dueño o Supervisor.";
+            if (!isset($sent[$lineId])) {
+                return $paid ? "«{$old['name']}» ya está pagado: no se quita." : "«{$old['name']}» es de un día anterior: quitarlo lo autoriza Dueño o Supervisor.";
+            }
 
             $now  = $sent[$lineId];
             $same = $now['quantity'] === (int) round((float) $old['quantity'])
                  && round($now['price'], 2) === round((float) $old['price'], 2);
 
-            if (!$same) return "«{$old['name']}» es de un día anterior: su cantidad y su precio quedan fijos. Cambiarlos lo autoriza Dueño o Supervisor.";
+            if (!$same) {
+                return $paid ? "«{$old['name']}» ya está pagado: su cantidad y su precio quedan fijos." : "«{$old['name']}» es de un día anterior: su cantidad y su precio quedan fijos. Cambiarlos lo autoriza Dueño o Supervisor.";
+            }
         }
 
         return '';
