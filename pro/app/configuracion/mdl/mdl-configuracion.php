@@ -328,7 +328,7 @@ class configMdl extends core {
         return $this->_CUD("UPDATE {$this->bd}role_levels SET is_active = ? WHERE id = ? AND company_id = ?", $array);
     }
 
-    function deleteLevel($array) {
+    function removeLevel($array) {
         // [id, company_id]
         return $this->_CUD("DELETE FROM {$this->bd}role_levels WHERE id = ? AND company_id = ?", $array);
     }
@@ -445,7 +445,7 @@ class configMdl extends core {
         return is_array($r) && !empty($r) ? $r[0] : null;
     }
 
-    function saveSecurityKey($array) {
+    function storeSecurityKey($array) {
         // [company_id, password_hash, updated_by]
         $query = "
             INSERT INTO {$this->bd}company_security (company_id, password_hash, updated_at, updated_by)

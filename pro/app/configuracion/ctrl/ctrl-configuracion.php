@@ -963,7 +963,7 @@ class ctrl extends configMdl {
         $rules = $this->countLevelRules([$id, $this->cid]);
         if ($rules > 0) return ['status' => 400, 'message' => ($rules === 1 ? '1 acción crítica lo pide' : $rules . ' acciones críticas lo piden') . ' como nivel mínimo. Cámbialas primero.'];
 
-        $ok = $this->deleteLevel([$id, $this->cid]) === true;
+        $ok = $this->removeLevel([$id, $this->cid]) === true;
 
         return ['status' => $ok ? 200 : 500, 'message' => $ok ? 'Nivel ' . $level['name'] . ' eliminado.' : 'No se pudo eliminar el nivel.'];
     }
@@ -1131,7 +1131,7 @@ class ctrl extends configMdl {
         if ($current === '')                                return $this->invalid('current', 'Escribe tu contraseña para confirmar.');
         if ($hash === '' || !password_verify($current, $hash)) return $this->invalid('current', 'Tu contraseña no es correcta.');
 
-        $ok = $this->saveSecurityKey([$this->cid, password_hash($key, PASSWORD_DEFAULT), (int) Session::user()]) === true;
+        $ok = $this->storeSecurityKey([$this->cid, password_hash($key, PASSWORD_DEFAULT), (int) Session::user()]) === true;
 
         return ['status' => $ok ? 200 : 500, 'message' => $ok ? 'Contraseña de seguridad guardada.' : 'No se pudo guardar la contraseña.', 'key' => $ok ? $this->keyState() : null];
     }
