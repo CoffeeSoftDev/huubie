@@ -364,6 +364,131 @@ class mdl extends CRUD {
         return empty($sql) ? ['sales' => 0, 'sold' => 0] : $sql[0];
     }
 
+    /*  ============================================== REPORTES (tarjeta reportes)
+
+        Mismas reglas que listSalesByBranch (vendido = estado 2 y 3, active
+        NULL cuenta como activo, por created_at). Todas reciben
+        [company_id, desde, hasta, sucursal, sucursal]: sucursal 0 = todas las
+        activas de la empresa.
+
+        $bucket es la expresion SQL del periodo (dia, semana o mes): viene de
+        HomeWidgets::BUCKETS, nunca del navegador. */
+    const BRANCH_FILTER = "AND (? = 0 OR s.branch_id = ?)";
+
+    // El margen de una linea: lo que se cobro menos lo que costo (product.cost x piezas).
+    const LINE_AMOUNT = "(d.price * d.quantity - IFNULL(d.discount_amount, 0))";
+    const LINE_MARGIN = "(d.price * d.quantity - IFNULL(d.discount_amount, 0) - IFNULL(p.cost, 0) * d.quantity)";
+
+    // Ventas y facturacion por periodo.
+    function listReportSales($array, $bucket) {
+        $query = "
+            SELECT {$bucket} AS bucket, COUNT(*) AS tickets, IFNULL(SUM(s.total), 0) AS sold
+            FROM " . self::POS . "sale s
+            " . self::IN_COMPANY . "s.branch_id
+            WHERE s.sale_status_id IN (2, 3)
+              AND IFNULL(s.active, 1) = 1
+              AND s.created_at >= ? AND s.created_at < ?
+              " . self::BRANCH_FILTER . "
+            GROUP BY bucket
+        ";
+
+        $sql = $this->_Read($query, $array);
+        return is_array($sql) ? $sql : [];
+    }
+
+    /*  El costo de lo vendido por periodo (product.cost x piezas de las lineas
+        vivas). El margen del periodo es lo facturado menos esto: asi el
+        descuento a toda la venta tambien le pega al margen. */
+    function listReportCost($array, $bucket) {
+        $query = "
+            SELECT {$bucket} AS bucket, IFNULL(SUM(IFNULL(p.cost, 0) * d.quantity), 0) AS cost
+            FROM " . self::POS . "detail_sale d
+            INNER JOIN " . self::POS . "sale s ON s.id = d.sale_id
+            " . self::IN_COMPANY . "s.branch_id
+            LEFT JOIN " . self::POS . "product p ON p.id = d.product_id
+            WHERE s.sale_status_id IN (2, 3)
+              AND IFNULL(s.active, 1) = 1
+              AND IFNULL(d.active, 1) = 1
+              AND s.created_at >= ? AND s.created_at < ?
+              " . self::BRANCH_FILTER . "
+            GROUP BY bucket
+        ";
+
+        $sql = $this->_Read($query, $array);
+        return is_array($sql) ? $sql : [];
+    }
+
+    /*  Los productos del periodo, por $order ('amount' o 'margin'). Fuera los
+        personalizados (is_custom: un producto propio de un solo pedido,
+        nombrado por su cliente), como en listTopProducts. Una linea sin
+        producto no tiene a quien sumarse. */
+    function listReportProducts($array, $order) {
+        $order = $order === 'margin' ? 'margin' : 'amount';
+
+        $query = "
+            SELECT
+                p.id,
+                MAX(p.name)                             AS name,
+                MAX(p.image)                            AS image,
+                IFNULL(SUM(d.quantity), 0)              AS qty,
+                IFNULL(SUM(" . self::LINE_AMOUNT . "), 0) AS amount,
+                IFNULL(SUM(" . self::LINE_MARGIN . "), 0) AS margin
+            FROM " . self::POS . "detail_sale d
+            INNER JOIN " . self::POS . "sale s ON s.id = d.sale_id
+            " . self::IN_COMPANY . "s.branch_id
+            INNER JOIN " . self::POS . "product p ON p.id = d.product_id
+            WHERE s.sale_status_id IN (2, 3)
+              AND IFNULL(s.active, 1) = 1
+              AND IFNULL(d.active, 1) = 1
+              AND IFNULL(p.is_custom, 0) = 0
+              AND s.created_at >= ? AND s.created_at < ?
+              " . self::BRANCH_FILTER . "
+            GROUP BY p.id
+            ORDER BY {$order} DESC, qty DESC
+            LIMIT 5
+        ";
+
+        $sql = $this->_Read($query, $array);
+        return is_array($sql) ? $sql : [];
+    }
+
+    // Las ultimas ventas del periodo.
+    function listReportLastSales($array) {
+        $query = "
+            SELECT s.id, s.folio, s.total, s.created_at, b.name AS branch
+            FROM " . self::POS . "sale s
+            " . self::IN_COMPANY . "s.branch_id
+            WHERE s.sale_status_id IN (2, 3)
+              AND IFNULL(s.active, 1) = 1
+              AND s.created_at >= ? AND s.created_at < ?
+              " . self::BRANCH_FILTER . "
+            ORDER BY s.created_at DESC, s.id DESC
+            LIMIT 4
+        ";
+
+        $sql = $this->_Read($query, $array);
+        return is_array($sql) ? $sql : [];
+    }
+
+    // Las lineas vivas de esas ventas (sus ids ya salieron de listReportLastSales).
+    function listReportSaleLines(array $saleIds) {
+        $ids = array_values(array_filter(array_map('intval', $saleIds)));
+        if (!$ids) return [];
+
+        $query = "
+            SELECT d.sale_id, COALESCE(NULLIF(TRIM(d.name), ''), p.name, 'Producto') AS name, IFNULL(p.image, '') AS image,
+                   d.quantity, " . self::LINE_AMOUNT . " AS amount
+            FROM " . self::POS . "detail_sale d
+            LEFT JOIN " . self::POS . "product p ON p.id = d.product_id
+            WHERE d.sale_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ")
+              AND IFNULL(d.active, 1) = 1
+            ORDER BY d.sale_id, d.id
+        ";
+
+        $sql = $this->_Read($query, $ids);
+        return is_array($sql) ? $sql : [];
+    }
+
     // [company_id]. Lo ultimo que paso con los pedidos y ventas de la empresa.
     function listActivityByCompany($array) {
         $query = "

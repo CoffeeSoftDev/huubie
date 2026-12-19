@@ -56,6 +56,7 @@ class HomeLayout extends CRUD {
         'ventasDias'     => ['name' => 'Gráfica de ventas de 14 días',       'module' => 'pedidos',        'zones' => 'top,main,side'],
         'topProductos'   => ['name' => 'Ranking de productos del mes',       'module' => 'pedidos',        'zones' => 'main,side'],
         'topClientes'    => ['name' => 'Ranking de clientes del mes',        'module' => 'pedidos',        'zones' => 'main,side'],
+        'reportes'       => ['name' => 'Reportes de ventas, facturación y margen', 'module' => 'pedidos',  'zones' => 'top'],
         'entregas'       => ['name' => 'Entregas de hoy a pasado mañana',    'module' => 'pedidos',        'zones' => 'top,main,side'],
         'cumpleanos'     => ['name' => 'Cumpleaños del mes',                 'module' => 'capital-humano', 'zones' => 'main,side'],
         'lealtadMes'     => ['name' => 'Resumen de lealtad del mes',         'module' => 'lealtad',        'zones' => 'main,side'],

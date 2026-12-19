@@ -364,7 +364,8 @@ const HOME_WIDGETS = {
     ventasDias:     (w) => salesDaysCard(w),
     topProductos:   (w) => topProductsCard(w),
     topClientes:    (w) => topCustomersCard(w),
-    entregas:       (w) => deliveriesCard(w),
+    reportes:       (w) => reportsSection(w),
+    entregas:      (w) => deliveriesCard(w),
     // Capital Humano
     cumpleanos:     (w) => peopleCard(w, `Nadie de tu equipo cumple años en ${mesActual()}.`, (p) => `${p.day} de ${mesActual()}`),
     // Lealtad
@@ -945,6 +946,333 @@ function hour12(time) {
     const h = Number(m[1]);
     return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'am' : 'pm'}`;
 }
+
+// =============================================================== Reportes
+
+/*  REPORTES (HomeWidgets :: reportes): filtros en un renglon (sucursal,
+    agrupacion, rango) y debajo seis tarjetas: tres graficas de area (ventas,
+    facturacion y margen, una serie cada una, sin leyenda: el titulo dice que
+    es) y tres listas (lo que mas facturo, lo que mas margen dejo y las
+    ultimas ventas con sus lineas). Al cambiar un filtro se vuelve a pedir solo
+    esta tarjeta (ctrl-home :: reportes) y se repinta su cuerpo. */
+const REP_GROUPS = [['day', 'Por día'], ['week', 'Por semana'], ['month', 'Por mes']];
+const REP_RANGES = [['7d', 'Últimos 7 días'], ['30d', 'Últimos 30 días'], ['90d', 'Últimos 90 días'], ['month', 'Este mes'], ['last_month', 'Mes anterior'], ['year', 'Este año']];
+
+// La tarjeta del catalogo de cada seccion de reportes (code -> w): sus filtros la repintan.
+const REP_WIDGETS = {};
+
+function reportsSection(w) {
+    const r = w.data;
+    if (!r) return '';
+
+    REP_WIDGETS[w.code] = w;
+
+    const branches = [[0, 'Todas las sucursales']].concat(r.branches.map((b) => [b.id, b.name]));
+
+    return `
+        <section class="pg-rep" data-widget="${Page.esc(w.code)}" data-rep="${Page.esc(w.code)}">
+            <h2 class="pg-rep-h2">${Page.esc(w.name)}</h2>
+            <div class="pg-rep-filters" role="group" aria-label="Filtros de ${Page.esc(w.name)}">
+                ${repSelect('branch', 'building-2', 'Sucursal', branches, r.filters.branch, branches.length > 2)}
+                ${repSelect('group', 'chart-column-increasing', 'Agrupar', REP_GROUPS, r.filters.group, true)}
+                ${repSelect('range', 'calendar-range', 'Periodo', REP_RANGES, r.filters.range, true)}
+            </div>
+            <div class="pg-rep-body">${reportsBody(w, r)}</div>
+        </section>`;
+}
+
+// Un filtro: boton con su icono, el valor elegido y su flecha; el <select> nativo encima.
+function repSelect(name, icon, label, options, value, enabled) {
+    if (!enabled) return '';
+
+    return `
+        <label class="pg-rep-filter">
+            <i data-lucide="${icon}"></i>
+            <select name="${name}" aria-label="${Page.esc(label)}">
+                ${options.map(([v, text]) => `<option value="${Page.esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${Page.esc(text)}</option>`).join('')}
+            </select>
+            <i data-lucide="chevron-down"></i>
+        </label>`;
+}
+
+function reportsBody(w, r) {
+    const g     = r.filters.group;
+    const count = (v) => Math.round(v).toLocaleString('es-MX');
+    const span  = `${repDate(r.from, true)} – ${repDate(r.to, true)}`;
+
+    return `
+        <p class="pg-rep-sub">Ventas <span>${Page.esc(span)}</span></p>
+        <div class="pg-rep-grid">
+            ${repChartCard(w, 'tickets', 'Ventas', count(r.totals.tickets), r.series, g, count, (v) => count(v))}
+            ${repChartCard(w, 'sold', 'Facturación', repMoney(r.totals.sold), r.series, g, repMoney, axisMoney)}
+            ${repChartCard(w, 'margin', 'Margen', repMoney(r.totals.margin), r.series, g, repMoney, axisMoney)}
+            ${repProductsCard(w, 'Productos más Vendidos', 'Facturación', r.top, 'amount')}
+            ${repProductsCard(w, 'Productos con más Margen', 'Margen', r.margins, 'margin')}
+            ${repSalesCard(w, r.sales)}
+        </div>`;
+}
+
+// Caja de una tarjeta de reportes: titulo y su «Ver reporte».
+function repCard(w, title, body, cls) {
+    const more = w.route ? `<a class="pg-link" href="${Page.esc(Page.root + w.route.replace(/^\/+/, ''))}">Ver reporte</a>` : '';
+
+    return `
+        <div class="pg-card pg-rep-card ${cls || ''}">
+            <div class="pg-card-head"><p class="pg-card-title">${Page.esc(title)}</p>${more}</div>
+            ${body}
+        </div>`;
+}
+
+/*  Grafica de area de una sola serie, desde cero. La linea es una curva
+    monotona (no se pasa de los datos ni baja de cero). Encima, una columna
+    invisible por periodo: al pasar o enfocarla sale la guia vertical, el punto
+    y el globo con el valor. La tabla escondida la lee el lector de pantalla. */
+function repChartCard(w, key, title, total, series, group, fmt, axis) {
+    const values = series.map((p) => p[key]);
+    const max    = Math.max(...values, 0);
+    const low    = Math.min(...values, 0);
+
+    if (!series.length || (max === 0 && low === 0)) {
+        return repCard(w, title, `<p class="pg-rep-big">${Page.esc(total)}</p><div class="pg-empty"><i data-lucide="chart-area"></i>Sin ventas en este periodo.</div>`);
+    }
+
+    // El margen puede ser negativo (vender abajo del costo): el eje baja de cero.
+    const top    = niceCeil(max);
+    const bottom = low < 0 ? -niceCeil(-low) : 0;
+    const height = top - bottom;
+    const W = 600, H = 200, n = series.length;
+
+    const pts = values.map((v, i) => [((i + 0.5) / n) * W, H - ((v - bottom) / height) * H]);
+    const line = repCurve(pts);
+    const base = H - ((0 - bottom) / height) * H;
+    const area = `${line} L${pts[n - 1][0].toFixed(1)},${base.toFixed(1)} L${pts[0][0].toFixed(1)},${base.toFixed(1)} Z`;
+    const gid  = `rep-g-${Page.esc(w.code)}-${key}`;
+
+    const ticks = [0, 1, 2, 3, 4].map((i) => bottom + (height * (4 - i)) / 4);
+    const every = Math.ceil(n / 7);
+
+    const cols = series.map((p, i) => {
+        const edge = n > 2 && i < n / 4 ? 'is-start' : (n > 2 && i >= n - n / 4 ? 'is-end' : '');
+        const when = repPeriod(p.key, group);
+        const tip  = key === 'tickets' ? '' : `<span>${plural(p.tickets, 'venta', 'ventas')}</span>`;
+
+        return `
+            <div class="pg-area-col ${edge}" tabindex="0" aria-label="${Page.esc(when)}: ${Page.esc(fmt(p[key]))}">
+                <span class="pg-area-dot" style="top:${(pts[i][1] / H) * 100}%"></span>
+                <span class="pg-bars-tip" aria-hidden="true"><b>${Page.esc(fmt(p[key]))}</b><span>${Page.esc(when)}</span>${tip}</span>
+            </div>`;
+    }).join('');
+
+    const xs = series.map((p, i) => `<span>${(n - 1 - i) % every === 0 ? Page.esc(repTick(p.key, group)) : ''}</span>`).join('');
+
+    const table = `
+        <table class="pg-sr">
+            <caption>${Page.esc(title)}</caption>
+            <thead><tr><th>Periodo</th><th>${Page.esc(title)}</th></tr></thead>
+            <tbody>${series.map((p) => `<tr><td>${Page.esc(repPeriod(p.key, group))}</td><td>${Page.esc(fmt(p[key]))}</td></tr>`).join('')}</tbody>
+        </table>`;
+
+    return repCard(w, title, `
+        <p class="pg-rep-big">${Page.esc(total)}</p>
+        <div class="pg-area">
+            <div class="pg-bars-y pg-area-y" aria-hidden="true">${ticks.map((t, i) => `<span style="top:${i * 25}%">${Page.esc(axis(t))}</span>`).join('')}</div>
+            <div class="pg-area-plot">
+                <div class="pg-area-grid" aria-hidden="true">${ticks.map((t, i) => `<span style="top:${i * 25}%"></span>`).join('')}</div>
+                <svg class="pg-area-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+                    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+                    <path d="${area}" fill="url(#${gid})"/>
+                    <path d="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
+                </svg>
+                <div class="pg-area-cols" style="grid-template-columns:repeat(${n}, minmax(0, 1fr))">${cols}</div>
+                <div class="pg-area-x" aria-hidden="true" style="grid-template-columns:repeat(${n}, minmax(0, 1fr))">${xs}</div>
+            </div>
+        </div>
+        ${table}`);
+}
+
+// Curva monotona (Fritsch-Carlson) por los puntos: sin picos que no existen.
+function repCurve(pts) {
+    const n = pts.length;
+    if (n === 1) return `M0,${pts[0][1].toFixed(1)} L600,${pts[0][1].toFixed(1)}`;
+
+    const dx = [], m = [], t = [];
+    for (let i = 0; i < n - 1; i++) {
+        dx[i] = pts[i + 1][0] - pts[i][0];
+        m[i]  = (pts[i + 1][1] - pts[i][1]) / dx[i];
+    }
+
+    t[0] = m[0];
+    t[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+
+    for (let i = 0; i < n - 1; i++) {
+        if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; }
+
+        const a = t[i] / m[i], b = t[i + 1] / m[i], s = a * a + b * b;
+        if (s > 9) {
+            const k = 3 / Math.sqrt(s);
+            t[i] = k * a * m[i];
+            t[i + 1] = k * b * m[i];
+        }
+    }
+
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 0; i < n - 1; i++) {
+        const h = dx[i] / 3;
+        d += ` C${(pts[i][0] + h).toFixed(1)},${(pts[i][1] + t[i] * h).toFixed(1)} ${(pts[i + 1][0] - h).toFixed(1)},${(pts[i + 1][1] - t[i + 1] * h).toFixed(1)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(1)}`;
+    }
+
+    return d;
+}
+
+// Los productos de un ranking, con su foto y su cifra.
+function repProductsCard(w, title, label, list, key) {
+    if (!list.length) return repCard(w, title, '<div class="pg-empty"><i data-lucide="package"></i>Sin productos vendidos en este periodo.</div>');
+
+    const rows = list.map((p) => `
+        <div class="pg-rep-row">
+            ${repThumb(p.image, p.name)}
+            <p class="pg-rep-name" title="${Page.esc(p.name)}">${Page.esc(p.name)}</p>
+            <p class="pg-rep-num">${Page.esc(repMoney(p[key]))}</p>
+        </div>`).join('');
+
+    return repCard(w, title, `
+        <div class="pg-rep-thead"><span>Producto</span><span>${Page.esc(label)}</span></div>
+        <div class="pg-rep-list">${rows}</div>`, 'is-list');
+}
+
+// Las ultimas ventas: cada una con sus primeras lineas colgando de ella.
+const REP_LINES = 2;
+
+function repSalesCard(w, sales) {
+    const title = 'Detalle de Ventas';
+
+    if (!sales.length) return repCard(w, title, '<div class="pg-empty"><i data-lucide="receipt-text"></i>Sin ventas en este periodo.</div>');
+
+    const rows = sales.map((s) => {
+        const lines = s.lines.slice(0, REP_LINES).map((l) => `
+            <div class="pg-rep-row">
+                ${repThumb(l.image, l.name)}
+                <p class="pg-rep-name" title="${Page.esc(l.name)}">${Page.esc(l.name)}${l.qty !== 1 ? ` <span class="pg-dim">× ${Page.esc(Number(l.qty).toLocaleString('es-MX'))}</span>` : ''}</p>
+                <p class="pg-rep-num">${Page.esc(repMoney(l.amount))}</p>
+            </div>`).join('');
+
+        const more = s.lines.length > REP_LINES ? `<p class="pg-dim pg-small pg-rep-more">y ${plural(s.lines.length - REP_LINES, 'producto más', 'productos más')}</p>` : '';
+
+        return `
+            <div class="pg-rep-sale">
+                <div class="pg-rep-row">
+                    <span class="pg-ico"><i data-lucide="receipt-text"></i></span>
+                    <div class="pg-rep-name">
+                        <p class="pg-ellipsis">Venta #${Page.esc(s.folio)}</p>
+                        <p class="pg-dim pg-small pg-ellipsis">${Page.esc([ago(s.at), s.branch].filter(Boolean).join(' · '))}</p>
+                    </div>
+                    <p class="pg-rep-num">${Page.esc(repMoney(s.total))}</p>
+                </div>
+                ${lines || more ? `<div class="pg-rep-lines">${lines}${more}</div>` : ''}
+            </div>`;
+    }).join('');
+
+    return repCard(w, title, `
+        <div class="pg-rep-thead"><span>Venta</span><span>Total</span></div>
+        <div class="pg-rep-list">${rows}</div>`, 'is-list');
+}
+
+/*  La foto de un producto. Las rutas son de la raiz del sitio
+    ('alpha_files/...'); en local no existen: se reintenta en produccion y si
+    tampoco, queda el icono. */
+const REP_FILES_REMOTE = 'https://huubie.com.mx/';
+
+function repThumb(path, name) {
+    const p = String(path || '').trim();
+    if (!p) return '<span class="pg-rep-thumb"><i data-lucide="image"></i></span>';
+
+    const src = /^https?:\/\//i.test(p) ? p : '/' + encodeURI(p.replace(/^\/+/, ''));
+
+    return `<span class="pg-rep-thumb"><img src="${Page.esc(src)}" data-path="${Page.esc(p)}" alt="${Page.esc(name)}" loading="lazy" onerror="repThumbError(this)"></span>`;
+}
+
+function repThumbError(img) {
+    const path = img.dataset.path || '';
+
+    if (path && !img.dataset.retry && !/^https?:\/\//i.test(path)) {
+        img.dataset.retry = '1';
+        img.src = REP_FILES_REMOTE + encodeURI(path.replace(/^\/+/, ''));
+        return;
+    }
+
+    const box = img.parentNode;
+    box.innerHTML = '<i data-lucide="image"></i>';
+    Page.icons();
+}
+
+// Pesos sin centavos: en un reporte los centavos estorban.
+function repMoney(v) {
+    return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(Math.round(v || 0));
+}
+
+function repDay(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d);
+}
+
+// '2026-12-12' -> '12 dic' (con año: '12 dic 2026').
+function repDate(iso, year) {
+    const opts = { day: 'numeric', month: 'short' };
+    if (year) opts.year = 'numeric';
+    return repDay(iso).toLocaleDateString('es-MX', opts).replace('.', '');
+}
+
+// Lo que dice el eje de abajo.
+function repTick(key, group) {
+    if (group === 'month') return repDay(key).toLocaleDateString('es-MX', { month: 'short' }).replace('.', '');
+    return repDate(key);
+}
+
+// Lo que dice el globo y la tabla.
+function repPeriod(key, group) {
+    if (group === 'month') return capital(repDay(key).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' }));
+    if (group === 'week') return `Semana del ${repDate(key)}`;
+    return capital(repDay(key).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }));
+}
+
+// Un filtro cambio: se vuelve a pedir la seccion con los tres filtros.
+document.addEventListener('change', async (e) => {
+    const select = e.target.closest('.pg-rep-filter select');
+    if (!select) return;
+
+    const section = select.closest('[data-rep]');
+    const w       = REP_WIDGETS[section.dataset.rep];
+    const body    = section.querySelector('.pg-rep-body');
+    const filters = { opc: 'reportes' };
+
+    section.querySelectorAll('.pg-rep-filter select').forEach((s) => { filters[s.name] = s.value; });
+
+    // Al cambiar el rango, la agrupacion que le queda (un año por dia son 365 puntos).
+    if (select.name === 'range') {
+        const group = section.querySelector('select[name="group"]');
+        const fit   = { '7d': 'day', '30d': 'day', '90d': 'week', month: 'day', last_month: 'day', year: 'month' }[select.value];
+
+        if (group && fit) group.value = filters.group = fit;
+    }
+
+    const asked = JSON.stringify(filters);
+    section.dataset.asked = asked;
+    section.classList.add('is-loading');
+
+    const res = await Page.post(HOME_API, filters);
+
+    // Si mientras tanto se pidio otra cosa, esta respuesta ya no cuenta.
+    if (section.dataset.asked !== asked) return;
+
+    section.classList.remove('is-loading');
+
+    body.innerHTML = res.status === 200
+        ? reportsBody(w, res.data)
+        : `<div class="pg-card"><div class="pg-empty"><i data-lucide="cloud-off"></i>${Page.esc(res.message || 'No se pudieron cargar los reportes.')}</div></div>`;
+
+    Page.icons();
+});
 
 // ========================================================= Capital Humano
 

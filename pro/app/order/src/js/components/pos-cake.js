@@ -110,7 +110,7 @@ function posCakeCSS() {
         + 'div.pos-ck-opt.is-on{border-color:var(--po-brand);background:var(--po-brand-soft)}'
         + 'button.pos-ck-opt.is-off,div.pos-ck-opt.is-off{display:none}'
         + '.pos-ck-opt-main{display:flex;flex-direction:column;flex:1 1 0%;gap:1px;min-width:0}'
-        + '.pos-ck-opt-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;overflow-wrap:anywhere}'
+        + '.pos-ck-opt-name{font-weight:500;overflow-wrap:anywhere}'
         + '.pos-ck-opt-sub{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--po-muted)}'
         + '.pos-ck-pill{display:inline-flex;align-items:center;flex-shrink:0;height:22px;padding:0 9px;border-radius:999px;background:var(--po-hover);color:var(--po-ink-2);font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;transition:background-color .15s,color .15s}'
         + 'button.pos-ck-opt.is-on .pos-ck-pill{background:rgb(255 255 255 / .22);color:#fff}'
@@ -210,6 +210,19 @@ function posCakeCSS() {
         + 'label.pos-ck-drop.is-busy .pos-ck-drop-icon{display:none}'
         + 'label.pos-ck-drop.is-busy .pos-ck-drop-spin{display:inline-flex}'
         + '.pos-ck label.pos-ck-drop input{position:absolute;left:0;top:0;width:1px;height:1px !important;padding:0;border:0;opacity:0;pointer-events:none}'
+        + '.pos-ck-sec.is-photos .pos-ck-sec-head{flex-wrap:wrap;row-gap:6px}'
+        + '.pos-ck-sec.is-photos .pos-ck-sec-title,.pos-ck-count{white-space:nowrap}'
+        + '.pos-ck-sec-tools{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}'
+        + '.pos-ck button.pos-ck-paste{display:inline-flex;align-items:center;gap:5px;height:26px;margin:0;padding:0 10px;border:1px solid var(--po-line-hi);border-radius:999px;background:var(--po-surface,transparent);color:var(--po-brand-ink);font-size:11.5px;font-weight:600;line-height:1;cursor:pointer;transition:background-color .15s,border-color .15s}'
+        + '.pos-ck button.pos-ck-paste:hover{border-color:var(--po-brand);background:var(--po-brand-soft)}'
+        + '.pos-ck button.pos-ck-paste:focus-visible{outline:none;box-shadow:0 0 0 3px var(--po-ring)}'
+        + '.pos-ck button.pos-ck-paste.is-off{display:none}'
+        + '.pos-ck button.pos-ck-paste svg{width:13px;height:13px;color:var(--po-brand)}'
+        + '.pos-ck-drop-text{display:flex;flex-direction:column;align-items:center;gap:3px}'
+        + '.pos-ck-shots.is-empty .pos-ck-drop-text{align-items:flex-start;text-align:left}'
+        + '.pos-ck-drop-keys{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:500;color:var(--po-muted)}'
+        + '.pos-ck-drop-keys kbd{display:inline-block;min-width:18px;padding:1px 5px;border:1px solid var(--po-line-hi);border-bottom-width:2px;border-radius:5px;background:var(--po-surface,#fff);font-family:inherit;font-size:10px;font-weight:700;line-height:1.4;text-align:center;color:var(--po-ink,inherit)}'
+        + 'label.pos-ck-drop.is-busy .pos-ck-drop-keys{display:none}'
         + '@keyframes pos-ck-spin{to{transform:rotate(360deg)}}'
         + '@keyframes pos-ck-bounce{0%,100%{transform:translateY(-18%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}'
         + '@media (prefers-reduced-motion:reduce){.pos-ck-cake{animation:none}}'
@@ -358,6 +371,9 @@ Templates.prototype.posCake = function (options) {
     const counter      = $('<span>', { class: 'pos-ck-count' });
     const file         = $('<input>', { id: `${opts.id}File`, type: 'file', accept: 'image/*', multiple: true });
     const dropText     = $('<span>');
+    const dropKeys     = $('<span>', { class: 'pos-ck-drop-keys' });
+    const pasteText    = $('<span>', { text: 'Pegar' });
+    const pasteBtn     = $('<button>', { type: 'button', class: 'pos-ck-paste', title: 'Pegar una imagen copiada (Ctrl + V)' }).append(icon('clipboard-paste'), pasteText);
     const drop         = $('<label>', { class: 'pos-ck-drop' });
 
     let rows = [];
@@ -407,6 +423,18 @@ Templates.prototype.posCake = function (options) {
             if (!on) state.picks[o.id] = 1;
 
             sync();
+
+            // Una sola opción: elegida, pasa sola al paso que sigue (un respiro para ver la marca).
+            // Quitarla no avanza; en el último paso se queda.
+            clearTimeout(state.advance);
+
+            const at = state.step;
+
+            if (!on && at < groups.length - 1) {
+                state.advance = setTimeout(() => {
+                    if (state.step === at) go(at + 1);
+                }, 280);
+            }
         });
 
         return {
@@ -721,7 +749,9 @@ Templates.prototype.posCake = function (options) {
 
         shots.toggleClass('is-empty', n === 0);
         drop.toggleClass('is-off', n >= opts.maxImages).toggleClass('is-busy', state.busy);
-        dropText.text(state.busy ? 'Subiendo…' : (n ? 'Agregar' : 'Arrastra fotos aquí o haz clic para elegirlas'));
+        dropText.text(state.busy ? 'Subiendo…' : (n ? 'Agregar' : 'Arrastra o haz clic para elegir fotos'));
+        dropKeys.html(`${n ? '' : '<span>o pega con</span>'}<kbd>Ctrl</kbd>+<kbd>V</kbd>`);
+        pasteBtn.toggleClass('is-off', n >= opts.maxImages).prop('disabled', state.busy);
         counter.text(`${n} de ${opts.maxImages}`);
         file.prop('disabled', state.busy);
 
@@ -803,7 +833,7 @@ Templates.prototype.posCake = function (options) {
     drop.append(
         $('<span>', { class: 'pos-ck-drop-icon' }).append(icon('upload')),
         $('<span>', { class: 'pos-ck-drop-spin' }).append(icon('loader-circle')),
-        dropText,
+        $('<span>', { class: 'pos-ck-drop-text' }).append(dropText, dropKeys),
         file
     );
 
@@ -818,7 +848,7 @@ Templates.prototype.posCake = function (options) {
         extra || null
     );
 
-    photos.append(secHead('image', 'Fotos de referencia', counter), shots);
+    photos.append(secHead('image', 'Fotos de referencia', $('<span>', { class: 'pos-ck-sec-tools' }).append(pasteBtn, counter)), shots);
 
     more.append(
         $('<span>', { class: 'pos-ck-card-title', text: 'Detalles del pastel' }),
@@ -960,6 +990,53 @@ Templates.prototype.posCake = function (options) {
         e.preventDefault();
 
         if (data && state.images.length < opts.maxImages) send(data.files);
+    });
+
+    /*  Pegar (Ctrl + V) una imagen copiada: entra como las de «Agregar». Con la
+        ventana abierta, en cualquier parte; si lo copiado es solo texto, se pega
+        normal en el campo. Al cerrarse la ventana el escucha se quita solo. */
+    $(document).off('paste.posCake').on('paste.posCake', (e) => {
+        if (!document.body.contains(root[0])) {
+            $(document).off('paste.posCake');
+            return;
+        }
+
+        const items  = Array.from((e.originalEvent.clipboardData || {}).items || []);
+        const images = items.filter((it) => it.kind === 'file' && /^image\//.test(it.type)).map((it) => it.getAsFile()).filter(Boolean);
+
+        if (!images.length) return;
+
+        e.preventDefault();
+
+        if (state.images.length < opts.maxImages) send(images);
+    });
+
+    /*  Botón «Pegar»: lugar visible para pegar. Lee la imagen copiada del
+        portapapeles; si el navegador no lo permite, recuerda usar Ctrl + V. */
+    const pasteTip = (text) => {
+        clearTimeout(state.pasteTip);
+        pasteText.text(text);
+        state.pasteTip = setTimeout(() => pasteText.text('Pegar'), 2200);
+    };
+
+    const clipImage = (item) => {
+        const type = item.types.find((t) => /^image\//.test(t));
+
+        return type ? item.getType(type).then((blob) => new File([blob], `pegada.${type.split('/')[1]}`, { type: type })) : null;
+    };
+
+    pasteBtn.on('click', () => {
+        if (!navigator.clipboard || !navigator.clipboard.read) return pasteTip('Usa Ctrl + V');
+
+        navigator.clipboard.read()
+            .then((list) => Promise.all(list.map(clipImage)))
+            .then((files) => {
+                const images = files.filter(Boolean);
+
+                if (!images.length) return pasteTip('Copia una imagen');
+                if (state.images.length < opts.maxImages) send(images);
+            })
+            .catch(() => pasteTip('Usa Ctrl + V'));
     });
 
     if (groups.length) renderStep();

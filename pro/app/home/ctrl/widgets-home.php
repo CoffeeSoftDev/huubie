@@ -260,6 +260,136 @@ class HomeWidgets {
         ];
     }
 
+    /*  REPORTES: ventas, facturacion y margen por periodo, los productos que
+        mas facturaron y mas margen dejaron y las ultimas ventas con sus
+        lineas. El inicio la pide sin filtros (los de fabrica); los filtros de
+        la tarjeta la vuelven a pedir por ctrl-home :: reportes.
+
+          branch  id de una sucursal activa de la empresa; 0 = todas
+          group   day, week o month (REPORT_GROUPS)
+          range   7d, 30d, 90d, month, last_month o year (REPORT_RANGES)
+
+        null si la empresa no tiene Ventas o no le abre. */
+    const REPORT_GROUPS = [
+        'day'   => "DATE(s.created_at)",
+        'week'  => "DATE(DATE_SUB(s.created_at, INTERVAL WEEKDAY(s.created_at) DAY))",
+        'month' => "DATE_FORMAT(s.created_at, '%Y-%m-01')",
+    ];
+    const REPORT_RANGES = ['7d', '30d', '90d', 'month', 'last_month', 'year'];
+
+    function reportes(array $filters = []) {
+        if (!$this->allows(self::POS_MODULE)) return null;
+
+        $branches = array_map(function ($b) {
+            return ['id' => (int) $b['id'], 'name' => (string) $b['name']];
+        }, $this->db->listBranchesByCompany([$this->cid]));
+
+        $branch = (int) ($filters['branch'] ?? 0);
+        if ($branch && !in_array($branch, array_column($branches, 'id'), true)) $branch = 0;
+
+        $group = (string) ($filters['group'] ?? 'day');
+        if (!isset(self::REPORT_GROUPS[$group])) $group = 'day';
+
+        $range = (string) ($filters['range'] ?? '7d');
+        if (!in_array($range, self::REPORT_RANGES, true)) $range = '7d';
+
+        list($from, $to) = $this->reportRange($range);
+
+        $args   = [$this->cid, $from, $to, $branch, $branch];
+        $bucket = self::REPORT_GROUPS[$group];
+
+        // Todos los periodos del rango, aunque no hayan vendido: la grafica no se salta dias.
+        $series = [];
+        $cursor = $this->bucketStart($from, $group);
+
+        while ($cursor < $to) {
+            $series[$cursor] = ['key' => $cursor, 'tickets' => 0, 'sold' => 0.0, 'margin' => 0.0];
+            $cursor = date('Y-m-d', strtotime($cursor . ($group === 'day' ? ' +1 day' : ($group === 'week' ? ' +7 days' : ' +1 month'))));
+        }
+
+        foreach ($this->db->listReportSales($args, $bucket) as $row) {
+            if (!isset($series[$row['bucket']])) continue;
+            $series[$row['bucket']]['tickets'] = (int) $row['tickets'];
+            $series[$row['bucket']]['sold']    = round((float) $row['sold'], 2);
+        }
+
+        $cost = [];
+        foreach ($this->db->listReportCost($args, $bucket) as $row) $cost[$row['bucket']] = (float) $row['cost'];
+
+        foreach ($series as $key => $p) $series[$key]['margin'] = round($p['sold'] - ($cost[$key] ?? 0), 2);
+
+        $series = array_values($series);
+        $totals = ['tickets' => 0, 'sold' => 0.0, 'margin' => 0.0];
+
+        foreach ($series as $p) {
+            foreach ($totals as $key => $value) $totals[$key] = $value + $p[$key];
+        }
+
+        $product = function ($row) {
+            return [
+                'name'   => (string) $row['name'],
+                'image'  => (string) $row['image'],
+                'qty'    => (float) $row['qty'],
+                'amount' => round((float) $row['amount'], 2),
+                'margin' => round((float) $row['margin'], 2),
+            ];
+        };
+
+        // Las ultimas ventas, cada una con sus lineas.
+        $last  = $this->db->listReportLastSales($args);
+        $lines = [];
+
+        foreach ($this->db->listReportSaleLines(array_column($last, 'id')) as $line) {
+            $lines[(int) $line['sale_id']][] = [
+                'name'   => (string) $line['name'],
+                'image'  => (string) $line['image'],
+                'qty'    => (float) $line['quantity'],
+                'amount' => round((float) $line['amount'], 2),
+            ];
+        }
+
+        return [
+            'filters'  => ['branch' => $branch, 'group' => $group, 'range' => $range],
+            'branches' => $branches,
+            'from'     => $from,
+            'to'       => date('Y-m-d', strtotime($to . ' -1 day')),
+            'series'   => $series,
+            'totals'   => ['tickets' => $totals['tickets'], 'sold' => round($totals['sold'], 2), 'margin' => round($totals['margin'], 2)],
+            'top'      => array_map($product, $this->db->listReportProducts($args, 'amount')),
+            'margins'  => array_map($product, $this->db->listReportProducts($args, 'margin')),
+            'sales'    => array_map(function ($s) use ($lines) {
+                return [
+                    'folio'  => (string) $s['folio'],
+                    'total'  => round((float) $s['total'], 2),
+                    'at'     => (string) $s['created_at'],
+                    'branch' => (string) $s['branch'],
+                    'lines'  => $lines[(int) $s['id']] ?? [],
+                ];
+            }, $last),
+        ];
+    }
+
+    // [desde, hasta): hasta es el dia siguiente al ultimo que entra.
+    private function reportRange($range) {
+        $tomorrow = date('Y-m-d', strtotime('+1 day'));
+
+        switch ($range) {
+            case '30d':        return [date('Y-m-d', strtotime('-29 days')), $tomorrow];
+            case '90d':        return [date('Y-m-d', strtotime('-89 days')), $tomorrow];
+            case 'month':      return [date('Y-m-01'), $tomorrow];
+            case 'last_month': return [date('Y-m-01', strtotime('first day of last month')), date('Y-m-01')];
+            case 'year':       return [date('Y-01-01'), $tomorrow];
+            default:           return [date('Y-m-d', strtotime('-6 days')), $tomorrow];
+        }
+    }
+
+    // El primer dia del periodo al que cae $day (la semana empieza en lunes, como WEEKDAY()).
+    private function bucketStart($day, $group) {
+        if ($group === 'week')  return date('Y-m-d', strtotime($day . ' -' . (date('N', strtotime($day)) - 1) . ' days'));
+        if ($group === 'month') return date('Y-m-01', strtotime($day));
+        return $day;
+    }
+
     // ======================================================== Capital Humano
 
     // Las cuentas activas de la empresa que cumplen años este mes (users.birth_date).

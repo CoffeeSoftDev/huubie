@@ -933,6 +933,89 @@ body.dark-mode .pg-bars-tip { background: #0B1220; border: 1px solid var(--dk-li
 .pg-bars-x .is-today { color: var(--ink); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .pg-bars-col, .pg-bars-tip { transition: none; } }
 
+/* -- Reportes (home.js › reportsSection) --
+   Filtros en un renglón y seis tarjetas de tres en tres: arriba las gráficas
+   de área (una serie, en el color de la marca), abajo las listas. */
+.pg-rep { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s ease; }
+.pg-rep.is-loading .pg-rep-body { opacity: .45; pointer-events: none; }
+.pg-rep-h2 { font-size: 19px; font-weight: 600; color: var(--ink); }
+.pg-rep-sub { font-size: 17px; font-weight: 600; color: var(--ink); margin-top: 8px !important; }
+.pg-rep-sub span { margin-left: 6px; font-size: 13px; font-weight: 300; color: var(--ink-dim); }
+.pg-rep-body { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s ease; }
+
+.pg-rep-filters { display: flex; flex-wrap: wrap; gap: 10px; }
+.pg-rep-filter {
+    position: relative; display: inline-flex; align-items: center; gap: 8px;
+    height: 36px; padding: 0 12px; border-radius: 10px; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    font-size: 13.5px; font-weight: 400;
+}
+.pg-rep-filter:hover { border-color: rgb(var(--brand-600, 80 48 165) / .45); }
+.pg-rep-filter:focus-within { box-shadow: 0 0 0 3px rgb(var(--brand-600, 80 48 165) / .18); border-color: rgb(var(--brand-600, 80 48 165) / .6); }
+.pg-rep-filter svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--ink-dim); pointer-events: none; }
+.pg-rep-filter select {
+    appearance: none; -webkit-appearance: none; border: 0; outline: 0; background: transparent;
+    color: inherit; font: inherit; cursor: pointer; padding: 0; max-width: 220px;
+}
+.pg-rep-filter select option { color: #111827; background: #FFFFFF; }
+
+.pg-rep-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1100px) { .pg-rep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px)  { .pg-rep-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.pg-rep-card { display: flex; flex-direction: column; }
+.pg-rep-card .pg-card-head { margin-bottom: 6px; }
+.pg-rep-big { font-size: 28px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-bottom: 14px !important; }
+
+/* La gráfica de área: eje, rejilla de un pelo, el SVG estirado al ancho y
+   una columna invisible por periodo para el globo. */
+.pg-area { --area-h: 190px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; margin-top: auto; }
+.pg-area-y { height: var(--area-h); }
+.pg-area-plot { position: relative; min-width: 0; }
+.pg-area-grid { position: absolute; left: 0; right: 0; top: 0; height: var(--area-h); pointer-events: none; }
+.pg-area-grid span { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.pg-area-svg { display: block; width: 100%; height: var(--area-h); overflow: visible; color: rgb(var(--brand-600, 80 48 165)); }
+body.dark-mode .pg-area-svg { color: rgb(var(--brand-400, 155 127 224)); }
+.pg-area-cols { position: absolute; left: 0; right: 0; top: 0; height: var(--area-h); display: grid; }
+.pg-area-col { position: relative; height: 100%; outline: none; }
+.pg-area-col::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed var(--ink-dim); opacity: 0; }
+.pg-area-dot {
+    position: absolute; left: 50%; width: 10px; height: 10px; border-radius: 9999px; transform: translate(-50%, -50%);
+    background: rgb(var(--brand-600, 80 48 165)); box-shadow: 0 0 0 2px var(--surface); opacity: 0;
+}
+body.dark-mode .pg-area-dot { background: rgb(var(--brand-400, 155 127 224)); }
+.pg-area-col:hover::before, .pg-area-col:focus-visible::before,
+.pg-area-col:hover .pg-area-dot, .pg-area-col:focus-visible .pg-area-dot,
+.pg-area-col:hover .pg-bars-tip, .pg-area-col:focus-visible .pg-bars-tip { opacity: 1; }
+.pg-area-col.is-start .pg-bars-tip { left: 0; transform: translate(0, -100%); }
+.pg-area-col.is-end .pg-bars-tip { left: auto; right: 0; transform: translate(0, -100%); }
+.pg-area-x { display: grid; margin-top: 8px; font-size: 11px; color: var(--ink-dim); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pg-area-x span { overflow: visible; }
+
+/* Las listas: encabezado gris, foto, nombre y cifra. */
+.pg-rep-card.is-list { padding-bottom: 14px; }
+.pg-rep-thead {
+    display: flex; justify-content: space-between; margin: 4px -22px 8px; padding: 10px 22px;
+    font-size: 13px; color: var(--ink-dim); background: rgb(var(--gray-100, 243 244 246) / .8);
+}
+body.dark-mode .pg-rep-thead { background: rgb(255 255 255 / .04); }
+.pg-rep-list { display: flex; flex-direction: column; }
+.pg-rep-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 7px 0; }
+.pg-rep-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 400; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-rep-num { flex-shrink: 0; font-size: 13.5px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pg-rep-thumb {
+    width: 38px; height: 38px; flex-shrink: 0; border-radius: 8px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line); color: var(--ink-dim); background: rgb(var(--gray-100, 243 244 246) / .6);
+}
+body.dark-mode .pg-rep-thumb { background: rgb(255 255 255 / .04); }
+.pg-rep-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pg-rep-thumb svg { width: 18px; height: 18px; }
+.pg-rep-sale .pg-ico { width: 38px; height: 38px; }
+.pg-rep-lines { margin-left: 18px; padding-left: 26px; border-left: 1px solid var(--line); }
+.pg-rep-more { padding: 2px 0 6px; }
+@media (prefers-reduced-motion: reduce) { .pg-rep, .pg-rep-body { transition: none; } }
+
 
 /* ============================================================
    MI INICIO (Configuración › configuracion.js › hmRender)
