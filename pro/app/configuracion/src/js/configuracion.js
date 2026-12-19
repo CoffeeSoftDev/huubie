@@ -92,8 +92,9 @@ $(async () => {
 
 // -- Pestañas --
 
+// El ancla puede traer una sub-pestaña: #roles/niveles es la pestaña Roles.
 function cfgTab() {
-    const id   = window.location.hash.replace('#', '');
+    const id   = window.location.hash.replace('#', '').split('/')[0];
     const tabs = cfgTabs();
 
     return tabs.some((t) => t.id === id) ? id : tabs[0].id;
@@ -855,13 +856,40 @@ async function cfgUserPhoto(id, file, me) {
       mod    el módulo de la pestaña  find   lo que se busca
       open   secciones con sus especiales a la vista
       diff   Comparar: solo donde los roles difieren
-      role   getRole del rol abierto  cmp    compareRoles */
+      role   getRole del rol abierto  cmp    compareRoles
+
+    Encima van las sub-pestañas de la jerarquía (pro/docs/message.txt), cada
+    una con su ancla (#roles/niveles):
+
+      pane   la sub-pestaña abierta   jq     Jerarquía: el rol cuya cadena se resalta
+      crit   criticalActions          sim    Simulador: el rol y la acción elegidos */
 const cfgRl = {
     sel: 0, view: 'editor', mod: 0, find: '', open: new Set(), diff: true,
-    role: null, saved: new Set(), marks: new Set(), cmp: null
+    role: null, saved: new Set(), marks: new Set(), cmp: null,
+    pane: 'permisos', jq: 0, crit: null, sim: { role: 0, action: 0 }
 };
 
+const CFG_RN = [
+    { id: 'permisos',  icon: 'shield-check',  label: 'Permisos' },
+    { id: 'niveles',   icon: 'crown',         label: 'Niveles de poder' },
+    { id: 'jerarquia', icon: 'network',       label: 'Jerarquía' },
+    { id: 'criticas',  icon: 'zap',           label: 'Acciones críticas' },
+    { id: 'simulador', icon: 'flask-conical', label: 'Simulador' }
+];
+
+// La sub-pestaña que pide el ancla (#roles/criticas); sin ella, Permisos.
+function cfgRnHash() {
+    const sub = window.location.hash.split('/')[1] || '';
+    return CFG_RN.some((p) => p.id === sub) ? sub : 'permisos';
+}
+
 async function cfgRoles() {
+    // Llegar a otra sub-pestaña con el ancla (atrás del navegador) con permisos sin guardar: se pregunta.
+    if (cfgRl.pane === 'permisos' && cfgRnHash() !== 'permisos' && document.getElementById('cfgRl') && !(await cfgRlLeave())) {
+        history.replaceState(null, '', '#roles');
+        return;
+    }
+
     const d = await cfgLoad('roles', 'roles');
     if (!d) return;
 
@@ -871,7 +899,67 @@ async function cfgRoles() {
         cfgRl.sel = first ? first.id : 0;
     }
 
+    cfgRl.pane = cfgRnHash();
+    cfgRl.role = null;
+
     cfgPanel(`
+        <nav class="pg-rn-nav" id="cfgRnNav" aria-label="Roles y permisos">
+            ${CFG_RN.map((p) => `<button type="button" class="pg-rn-tab" data-pane="${p.id}"><i data-lucide="${p.icon}"></i><span>${p.label}</span></button>`).join('')}
+        </nav>
+        <div id="cfgRnPane"></div>`);
+
+    document.getElementById('cfgRnNav').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pane]');
+        if (b) cfgRnGo(b.dataset.pane);
+    });
+
+    cfgRnShow();
+}
+
+// -- Sub-pestañas --
+
+async function cfgRnGo(pane) {
+    if (pane === cfgRl.pane) return;
+    if (cfgRl.pane === 'permisos' && !(await cfgRlLeave())) return;
+
+    cfgRl.role = null;
+    cfgRl.pane = pane;
+    history.replaceState(null, '', pane === 'permisos' ? '#roles' : `#roles/${pane}`);
+    cfgRnShow();
+}
+
+function cfgRnShow() {
+    document.querySelectorAll('#cfgRnNav [data-pane]').forEach((b) => {
+        const on = b.dataset.pane === cfgRl.pane;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+
+    ({ permisos: cfgRlPermisos, niveles: cfgLv, jerarquia: cfgJq, criticas: cfgAc, simulador: cfgSim })[cfgRl.pane]();
+}
+
+// Pinta la sub-pestaña. Devuelve su caja para colgarle los escuchas.
+function cfgRnPaint(html) {
+    const box = document.getElementById('cfgRnPane');
+    box.innerHTML = html;
+    Page.icons();
+    return box;
+}
+
+// ¿Sigue abierta esta sub-pestaña? (una respuesta que llega tarde se tira)
+function cfgRnIs(pane) {
+    return cfgTab() === 'roles' && cfgRl.pane === pane && !!document.getElementById('cfgRnPane');
+}
+
+// Sin la migración de niveles, las sub-pestañas nuevas lo dicen y no piden nada.
+function cfgRnMissing() {
+    cfgRnPaint('<div class="pg-card"><div class="pg-empty"><i data-lucide="database"></i>Los niveles de poder todavía no están listos en tu cuenta. Avísale a soporte de Huubie.</div></div>');
+}
+
+function cfgRlPermisos() {
+    const d = cfg.data.roles;
+
+    cfgRnPaint(`
         <div class="pg-rl" id="cfgRl">
             <div class="pg-rl-pick" id="cfgRlPick">${cfgRlPick(d)}</div>
             <aside class="pg-card pg-rl-side" id="cfgRlSide" aria-label="Roles">${cfgRlSide(d)}</aside>
@@ -890,6 +978,40 @@ async function cfgRoles() {
     cfgRlOpen(cfgRl.sel, false);
 }
 
+// -- Niveles: piezas que usan todas las sub-pestañas --
+
+// Los niveles que ve la empresa (null: falta la migración) y uno por id.
+function cfgLvAll() {
+    return cfg.data.roles ? cfg.data.roles.levels : null;
+}
+
+function cfgLvOf(id) {
+    const all = cfgLvAll();
+    return all && id ? all.find((l) => l.id === id) || null : null;
+}
+
+function cfgRlById(id) {
+    return cfg.data.roles ? cfg.data.roles.roles.find((r) => r.id === id) || null : null;
+}
+
+// El número de poder de un rol; null = sin nivel.
+function cfgRlPower(r) {
+    const l = r ? cfgLvOf(r.level) : null;
+    return l ? l.power : null;
+}
+
+// Color del nivel como variables: --lv el fondo, --lv-ink la letra que se lee encima.
+function cfgLvVars(l) {
+    const hex = /^#[0-9A-Fa-f]{6}$/.test(l.color || '') ? l.color : '#64748B';
+    return `--lv:${hex};--lv-ink:${Page.ink(hex)}`;
+}
+
+// La pastilla de un nivel: «N3 · Supervisor» en su color.
+function cfgLvChip(l) {
+    if (!l) return '<span class="pg-chip is-mini is-warn">Sin nivel</span>';
+    return `<span class="pg-lv-chip" style="${cfgLvVars(l)}">N${l.power} · ${Page.esc(l.name)}</span>`;
+}
+
 // -- Lista de roles --
 
 function cfgRlSide(d) {
@@ -898,6 +1020,7 @@ function cfgRlSide(d) {
     const item = (r) => {
         const on  = cfgRl.view === 'editor' && r.id === cfgRl.sel;
         const pct = total ? Math.round(r.sections / total * 100) : 0;
+        const lv  = cfgLvOf(r.level);
         const sub = r.system ? 'De Huubie · solo consulta' : `${r.active ? '' : 'Inactivo · '}${r.sections} de ${total} secciones`;
 
         return `
@@ -905,7 +1028,7 @@ function cfgRlSide(d) {
                 <span class="pg-ico"><i data-lucide="${r.system ? 'shield' : 'shield-check'}"></i></span>
                 <span class="pg-rl-role-text">
                     <b>${Page.esc(r.name)}</b>
-                    <small>${sub}</small>
+                    <small>${lv ? `<span class="pg-rl-lv" style="${cfgLvVars(lv)}">N${lv.power}</span>` : ''}${sub}</small>
                     <span class="pg-rl-meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
                 </span>
                 <span class="pg-rl-people" title="Personas con este rol"><i data-lucide="user"></i>${r.users}</span>
@@ -1081,15 +1204,27 @@ function cfgRlEditor() {
         : `<button type="button" class="pg-btn is-ghost pg-rl-sm" data-copy><i data-lucide="copy"></i>Copiar de…</button>
            <span class="pg-rl-toggle">${cfgSwitch(r.active, 'data-active', r.active ? 'Desactivar rol' : 'Activar rol')}<span>${r.active ? 'Activo' : 'Inactivo'}</span></span>`;
 
+    // Su lugar en la jerarquía (con la migración de niveles): nivel, superior y equivalente.
+    const li     = cfgRlById(r.id);
+    const parent = li && li.parent ? cfgRlById(li.parent) : null;
+    const peer   = li && li.peer ? cfgRlById(li.peer) : null;
+    const place  = cfgLvAll() && li ? `
+        <p class="pg-rl-place">
+            ${cfgLvChip(cfgLvOf(li.level))}
+            ${parent ? `<span><i data-lucide="corner-left-up"></i>Reporta a <b>${Page.esc(parent.name)}</b></span>` : ''}
+            ${peer ? `<span><i data-lucide="equal"></i>Mismo poder que <b>${Page.esc(peer.name)}</b></span>` : ''}
+        </p>` : '';
+
     document.getElementById('cfgRlMain').innerHTML = `
         <section class="pg-card pg-rl-ed" aria-labelledby="cfgRlName">
             <header class="pg-rl-head">
                 <div class="pg-rl-head-text">
                     <div class="pg-rl-title">
                         <h2 id="cfgRlName">${Page.esc(r.name)}</h2>
-                        ${lock ? '<span class="pg-chip is-off is-mini">De Huubie</span>' : '<button type="button" class="pg-btn is-ghost is-round" data-rename title="Cambiar nombre" aria-label="Cambiar nombre del rol"><i data-lucide="pencil"></i></button>'}
+                        ${lock ? '<span class="pg-chip is-off is-mini">De Huubie</span>' : `<button type="button" class="pg-btn is-ghost is-round" data-rename title="${cfgLvAll() ? 'Editar nombre y nivel' : 'Cambiar nombre'}" aria-label="Editar el rol"><i data-lucide="pencil"></i></button>`}
                     </div>
                     <p class="pg-dim pg-small" id="cfgRlSub"></p>
+                    ${place}
                 </div>
                 <div class="pg-rl-actions">${actions}</div>
             </header>
@@ -1317,16 +1452,21 @@ async function cfgRlSave() {
     if (cfgTab() === 'roles' && cfgRl.view === 'editor' && cfgRl.sel === r.id) cfgRlOpen(r.id, true);
 }
 
+// Nombre y, con la migración de niveles, su lugar en la jerarquía. Lo marcado no cambia.
 function cfgRlRename() {
-    const r = cfgRl.role;
+    const r      = cfgRl.role;
+    const li     = cfgRlById(r.id);
+    const levels = !!cfgLvAll();
 
     cfgModal({
-        title:  'Cambiar nombre',
-        sub:    'Solo el nombre: lo marcado no cambia.',
+        title:  levels ? 'Editar rol' : 'Cambiar nombre',
+        sub:    levels ? 'Nombre, nivel de poder y a quién reporta. Lo marcado no cambia.' : 'Solo el nombre: lo marcado no cambia.',
         submit: 'Guardar',
-        body:   `<div class="pg-form is-one">${cfgField('name', 'Nombre del rol', r.name, 'maxlength="60" required')}</div>`,
+        wide:   levels,
+        body:   `<div class="pg-form ${levels ? '' : 'is-one'}">${cfgField('name', 'Nombre del rol', r.name, 'maxlength="60" required', 'is-wide')}${cfgRlPlaceFields(li)}</div>`,
+        onOpen: (form) => cfgRlPlaceWire(form, li),
         onSubmit: async (data) => {
-            const res = await Page.post(CFG_API, { opc: 'saveRole', id: r.id, name: data.name });
+            const res = await Page.post(CFG_API, { opc: 'saveRole', id: r.id, ...data });
 
             if (res.status === 200) {
                 cfgToast(res.message, true);
@@ -1399,7 +1539,8 @@ function cfgRlCopy() {
 async function cfgRlNew(from) {
     if (!(await cfgRlLeave())) return;
 
-    const roles = cfg.data.roles.roles.filter((x) => x.active || x.id === from);
+    const roles  = cfg.data.roles.roles.filter((x) => x.active || x.id === from);
+    const levels = !!cfgLvAll();
 
     cfgModal({
         title:  'Nuevo rol',
@@ -1407,9 +1548,10 @@ async function cfgRlNew(from) {
         submit: 'Crear y abrir',
         wide:   true,
         body: `
-            <div class="pg-form is-one">
-                ${cfgField('name', 'Nombre del rol', '', 'maxlength="60" required placeholder="Ej. Encargado de sucursal"')}
-                <div class="pg-field">
+            <div class="pg-form ${levels ? '' : 'is-one'}">
+                ${cfgField('name', 'Nombre del rol', '', 'maxlength="60" required placeholder="Ej. Encargado de sucursal"', 'is-wide')}
+                ${cfgRlPlaceFields(null)}
+                <div class="pg-field is-wide ${levels ? 'pg-form-sep' : ''}">
                     <span class="pg-label">Empezar con los permisos de</span>
                     <div class="pg-rl-opts">
                         <label class="pg-rl-opt">
@@ -1421,8 +1563,9 @@ async function cfgRlNew(from) {
                     <p class="pg-dim pg-small">Es una copia: cambiar después el rol original no cambia este.</p>
                 </div>
             </div>`,
+        onOpen: (form) => cfgRlPlaceWire(form, null),
         onSubmit: async (data) => {
-            const res = await Page.post(CFG_API, { opc: 'saveRole', id: 0, name: data.name, from_role: Number(data.from_role || 0) });
+            const res = await Page.post(CFG_API, { opc: 'saveRole', id: 0, ...data, from_role: Number(data.from_role || 0) });
 
             if (res.status === 200) {
                 cfgToast(res.message, true);
@@ -1438,6 +1581,72 @@ async function cfgRlNew(from) {
             return res;
         }
     });
+}
+
+/*  Nivel, Reporta a y Mismo poder que, para Editar rol y Nuevo rol. Solo con
+    la migración de niveles. r: el rol de la lista (null = uno nuevo). Las
+    opciones de los dos últimos dependen del nivel: las pone cfgRlPlaceWire. */
+function cfgRlPlaceFields(r) {
+    const all = cfgLvAll();
+    if (!all) return '';
+
+    const own = all.filter((l) => !l.system && (l.active || (r && l.id === r.level)));
+
+    return `
+        <div class="pg-field is-wide pg-form-sep">
+            <p class="pg-card-title"><span class="pg-ico"><i data-lucide="network"></i></span>Lugar en la jerarquía</p>
+            <p class="pg-dim pg-small">${own.length ? 'El nivel dice cuánta autoridad tiene; «Reporta a», quién está arriba de él.' : 'Todavía no tienes niveles. Créalos en Niveles de poder para acomodar este rol.'}</p>
+        </div>
+        <div class="pg-field">
+            <label class="pg-label" for="cfgRlLevel">Nivel de poder</label>
+            <select class="pg-input" id="cfgRlLevel" name="level_id">
+                <option value="0">Sin nivel</option>
+                ${own.map((l) => `<option value="${l.id}" ${r && r.level === l.id ? 'selected' : ''}>N${l.power} · ${Page.esc(l.name)}${l.active ? '' : ' (apagado)'}</option>`).join('')}
+            </select>
+        </div>
+        <div class="pg-field">
+            <label class="pg-label" for="cfgRlParent">Reporta a</label>
+            <select class="pg-input" id="cfgRlParent" name="parent_id"></select>
+        </div>
+        <div class="pg-field is-wide">
+            <label class="pg-label" for="cfgRlPeer">Mismo poder que</label>
+            <select class="pg-input" id="cfgRlPeer" name="peer_id"></select>
+            <span class="pg-dim pg-small">Otro rol del mismo nivel: la misma autoridad, con otras funciones.</span>
+        </div>`;
+}
+
+// Reporta a: roles con más autoridad (número menor). Mismo poder: roles del mismo nivel.
+function cfgRlPlaceWire(form, r) {
+    const level = form.querySelector('#cfgRlLevel');
+    if (!level) return;
+
+    const parent = form.querySelector('#cfgRlParent');
+    const peer   = form.querySelector('#cfgRlPeer');
+    const others = cfg.data.roles.roles.filter((x) => !r || x.id !== r.id);
+    const byPow  = (a, b) => cfgRlPower(a) - cfgRlPower(b) || a.name.localeCompare(b.name);
+
+    // Lo que estaba elegido se respeta mientras siga siendo válido para el nivel.
+    let up = r ? r.parent : 0;
+    let eq = r ? r.peer : 0;
+
+    const paint = () => {
+        const lv  = cfgLvOf(Number(level.value));
+        const ups = lv ? others.filter((x) => cfgRlPower(x) !== null && cfgRlPower(x) < lv.power).sort(byPow) : [];
+        const eqs = lv ? others.filter((x) => x.level === lv.id) : [];
+
+        parent.innerHTML = `<option value="0">${lv ? 'Nadie: es el de más arriba' : 'Ponle nivel primero'}</option>`
+            + ups.map((x) => `<option value="${x.id}" ${x.id === up ? 'selected' : ''}>${Page.esc(x.name)} · N${cfgRlPower(x)}</option>`).join('');
+        peer.innerHTML = `<option value="0">${lv ? (eqs.length ? 'Ninguno' : 'No hay otro rol en este nivel') : 'Ponle nivel primero'}</option>`
+            + eqs.map((x) => `<option value="${x.id}" ${x.id === eq ? 'selected' : ''}>${Page.esc(x.name)}</option>`).join('');
+
+        parent.disabled = !lv;
+        peer.disabled   = !lv || !eqs.length;
+    };
+
+    level.addEventListener('change', paint);
+    parent.addEventListener('change', () => { up = Number(parent.value); });
+    peer.addEventListener('change', () => { eq = Number(peer.value); });
+    paint();
 }
 
 // -- Comparar roles --
@@ -1555,6 +1764,732 @@ function cfgRlCmpPaint() {
 
     foot.hidden    = !(cfgRl.diff && hidden);
     foot.innerHTML = `<i data-lucide="eye-off"></i>${hidden === 1 ? '1 permiso oculto' : `${hidden} permisos ocultos`}: ${Page.esc(list)} ${names.length > 1 ? 'los tienen igual' : 'lo tiene así'}.`;
+
+    Page.icons();
+}
+
+// Vuelve a pedir roles y niveles y repinta la sub-pestaña abierta.
+async function cfgRnReload() {
+    const pane = cfgRl.pane;
+
+    await cfgRlList();
+    if (cfgRnIs(pane)) cfgRnShow();
+}
+
+// -- Niveles de poder --
+
+/*  De más autoridad a menos. El 1 (Propietario) es de Huubie y no se mueve;
+    del 2 en adelante los crea la empresa. Un nivel con roles no cambia de
+    número, ni se apaga ni se elimina (el servidor lo revisa y lo explica).
+    El 0 (Root) no se enseña. */
+const CFG_LV_COLORS = ['#B45309', '#0F766E', '#5030A5', '#2563EB', '#BE185D', '#15803D', '#7C3AED', '#64748B'];
+
+function cfgLv() {
+    const all = cfgLvAll();
+    if (!all) return cfgRnMissing();
+
+    const roles = cfg.data.roles.roles;
+    const own   = all.filter((l) => !l.system);
+
+    const row = (l) => {
+        const rs     = roles.filter((r) => r.level === l.id);
+        const people = rs.reduce((n, r) => n + r.users, 0);
+        const busy   = rs.length > 0;
+
+        const actions = l.system ? '<span class="pg-chip is-mini is-off"><i data-lucide="lock"></i>No se mueve</span>' : `
+            <button type="button" class="pg-btn is-ghost is-round" data-lv-edit="${l.id}" title="Editar" aria-label="Editar ${Page.esc(l.name)}"><i data-lucide="pencil"></i></button>
+            <button type="button" class="pg-btn is-ghost is-round" data-lv-del="${l.id}" ${busy ? 'disabled' : ''} title="${busy ? 'Tiene roles: no se elimina' : 'Eliminar'}" aria-label="Eliminar ${Page.esc(l.name)}"><i data-lucide="trash-2"></i></button>
+            ${cfgSwitch(l.active, `data-lv-toggle="${l.id}" ${busy && l.active ? 'disabled' : ''}`, l.active ? (busy ? 'Tiene roles: no se apaga' : 'Apagar nivel') : 'Encender nivel')}`;
+
+        return `
+            <div class="pg-lv ${l.system ? 'is-sys' : ''} ${l.active ? '' : 'is-off'}">
+                <span class="pg-lv-power" style="${cfgLvVars(l)}"><b>${l.power}</b><small>nivel</small></span>
+                <div class="pg-lv-text">
+                    <p class="pg-lv-name"><b>${Page.esc(l.name)}</b>${l.system ? '<span class="pg-chip is-mini is-off">De Huubie</span>' : ''}${l.active ? '' : '<span class="pg-chip is-mini is-off">Apagado</span>'}</p>
+                    ${l.text ? `<p class="pg-lv-desc">${Page.esc(l.text)}</p>` : ''}
+                    <p class="pg-lv-meta">
+                        <span><i data-lucide="shield-check"></i>${rs.length ? Page.esc(rs.map((r) => r.name).join(', ')) : 'Sin roles'}</span>
+                        <span><i data-lucide="users"></i>${people === 1 ? '1 persona' : `${people} personas`}</span>
+                    </p>
+                </div>
+                <div class="pg-lv-actions">${actions}</div>
+            </div>`;
+    };
+
+    const box = cfgRnPaint(`
+        <div class="pg-card">
+            <div class="pg-card-head pg-toolbar">
+                <div>
+                    <p class="pg-card-title">Niveles de poder</p>
+                    <p class="pg-dim pg-small">Cuánta autoridad tiene cada rol. Menor número, más autoridad: el 1 es del Propietario y del 2 en adelante los acomodas tú.</p>
+                </div>
+                <div class="pg-toolbar-side">
+                    <button type="button" class="pg-btn is-primary" data-lv-new><i data-lucide="plus"></i>Nuevo nivel</button>
+                </div>
+            </div>
+            <div class="pg-lv-list">${all.map(row).join('')}</div>
+            ${own.length ? '' : '<div class="pg-empty"><i data-lucide="layers"></i>Todavía no tienes niveles propios. Por ejemplo: 2 Gerente, 3 Supervisor y 4 Operativo.</div>'}
+            <p class="pg-rn-note"><i data-lucide="info"></i><span>Un nivel con roles no cambia de número, ni se apaga ni se elimina. Primero pasa sus roles a otro nivel en Permisos › Editar rol.</span></p>
+        </div>`);
+
+    box.firstElementChild.addEventListener('click', async (e) => {
+        let el;
+
+        if (e.target.closest('[data-lv-new]')) return cfgLvForm(null);
+        if ((el = e.target.closest('[data-lv-edit]'))) return cfgLvForm(cfgLvOf(Number(el.dataset.lvEdit)));
+
+        if ((el = e.target.closest('[data-lv-toggle]')) && !el.disabled) {
+            const l   = cfgLvOf(Number(el.dataset.lvToggle));
+            const res = await Page.post(CFG_API, { opc: 'toggleLevel', id: l.id, active: l.active ? 0 : 1 });
+
+            cfgToast(res.message || 'No se pudo cambiar el estado.', res.status === 200);
+            if (res.status === 200) cfgRnReload();
+            return;
+        }
+
+        if ((el = e.target.closest('[data-lv-del]')) && !el.disabled) {
+            const l = cfgLvOf(Number(el.dataset.lvDel));
+            if (!await cfgAsk(`¿Eliminar el nivel ${l.name}?`, 'Sale de la jerarquía. No tiene roles, así que nadie cambia de lugar.', 'Sí, eliminar')) return;
+
+            const res = await Page.post(CFG_API, { opc: 'deleteLevel', id: l.id });
+
+            cfgToast(res.message || 'No se pudo eliminar el nivel.', res.status === 200);
+            if (res.status === 200) cfgRnReload();
+        }
+    });
+}
+
+function cfgLvForm(l) {
+    const all    = cfgLvAll();
+    const own    = all.filter((x) => !x.system);
+    const roles  = l ? cfg.data.roles.roles.filter((r) => r.level === l.id).length : 0;
+    const next   = own.length ? Math.max(...own.map((x) => x.power)) + 1 : 2;
+    const color  = l ? String(l.color).toUpperCase() : CFG_LV_COLORS[own.length % CFG_LV_COLORS.length];
+    const custom = !CFG_LV_COLORS.includes(color);
+
+    cfgModal({
+        title:  l ? 'Editar nivel' : 'Nuevo nivel',
+        sub:    l ? (roles ? `Tiene ${roles === 1 ? '1 rol' : `${roles} roles`}: el número de poder no se mueve.` : 'Todavía sin roles: puedes cambiarle todo.') : 'Se acomoda por su número: menor número, más autoridad.',
+        submit: l ? 'Guardar' : 'Crear nivel',
+        body: `
+            <div class="pg-form">
+                ${cfgField('power', 'Número de poder', String(l ? l.power : next), `type="number" min="2" max="99" step="1" inputmode="numeric" required ${roles ? 'readonly' : ''}`)}
+                ${cfgField('name', 'Nombre', l ? l.name : '', 'maxlength="60" required placeholder="Ej. Supervisor"')}
+                <div class="pg-field is-wide">
+                    <span class="pg-label">Color</span>
+                    <div class="pg-swatches" id="cfgLvColors">
+                        ${CFG_LV_COLORS.map((c) => `<button type="button" class="pg-swatch ${c === color ? 'is-on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
+                        <span class="pg-swatch is-custom ${custom ? 'is-on' : ''}" title="Color personalizado">
+                            <i data-lucide="pipette"></i>
+                            <input type="color" id="cfgLvCustom" value="${custom ? color : CFG_LV_COLORS[0]}" aria-label="Color personalizado">
+                        </span>
+                    </div>
+                    <input type="hidden" name="color" value="${color}">
+                </div>
+                ${cfgField('description', 'Qué hace este nivel (opcional)', l ? l.text : '', 'maxlength="160" placeholder="Ej. Autoriza y revisa el trabajo del día"', 'is-wide')}
+                <div class="pg-field is-wide"><div class="pg-lv-preview" id="cfgLvPreview" aria-live="polite"></div></div>
+            </div>`,
+        onOpen: (form) => {
+            const hidden  = form.querySelector('[name="color"]');
+            const preview = form.querySelector('#cfgLvPreview');
+            const picker  = form.querySelector('#cfgLvCustom');
+            const mine    = picker.parentElement;
+            const others  = all.filter((x) => !l || x.id !== l.id);
+
+            // Cómo queda: su bloque de color y entre qué niveles se acomoda.
+            const paint = () => {
+                const p     = Number(form.querySelector('[name="power"]').value);
+                const name  = form.querySelector('[name="name"]').value.trim() || 'Nuevo nivel';
+                const same  = others.find((x) => x.power === p);
+                const above = others.filter((x) => x.power < p).pop();
+                const below = others.find((x) => x.power > p);
+                const where = [above ? `debajo de «${above.name}»` : '', below ? `arriba de «${below.name}»` : ''].filter(Boolean).join(' y ');
+                const say   = same ? `El ${p} ya es de «${same.name}».` : (p >= 2 && where ? `Queda ${where}.` : 'El poder va del 2 al 99.');
+
+                preview.innerHTML = `<span class="pg-lv-power" style="${cfgLvVars({ color: hidden.value })}"><b>${p || '?'}</b><small>nivel</small></span><span><b>${Page.esc(name)}</b> · ${Page.esc(say)}</span>`;
+            };
+
+            const pick = (swatch, hex) => {
+                form.querySelectorAll('#cfgLvColors .pg-swatch').forEach((el) => el.classList.toggle('is-on', el === swatch));
+                hidden.value = hex;
+                paint();
+            };
+
+            const paintMine = (hex) => {
+                mine.style.background = hex;
+                mine.style.color      = Page.ink(hex);
+                mine.classList.add('has-color');
+            };
+
+            if (custom) paintMine(color);
+
+            form.querySelector('#cfgLvColors').addEventListener('click', (e) => {
+                const swatch = e.target.closest('.pg-swatch[data-color]');
+                if (swatch) pick(swatch, swatch.dataset.color);
+            });
+
+            picker.addEventListener('input', () => {
+                paintMine(picker.value.toUpperCase());
+                pick(mine, picker.value.toUpperCase());
+            });
+
+            form.addEventListener('input', (e) => { if (e.target.name === 'power' || e.target.name === 'name') paint(); });
+            paint();
+        },
+        onSubmit: async (data) => {
+            const res = await Page.post(CFG_API, { opc: 'saveLevel', id: l ? l.id : 0, ...data });
+
+            if (res.status === 200) {
+                cfgToast(res.message, true);
+                cfgRnReload();
+            }
+
+            return res;
+        }
+    });
+}
+
+// -- Jerarquía --
+
+/*  El organigrama: una banda por nivel, de más autoridad a menos, con sus
+    roles. Cada línea une a un rol con quien le reporta (cfgJqDraw las traza
+    en SVG sobre las bandas). Tocar un rol resalta su cadena de mando: a
+    quién reporta, quién le reporta a él y su equivalente. */
+function cfgJq() {
+    const all = cfgLvAll();
+    if (!all) return cfgRnMissing();
+
+    const d     = cfg.data.roles;
+    const roles = d.roles;
+
+    if (cfgRl.jq && !cfgRlById(cfgRl.jq)) cfgRl.jq = 0;
+
+    const bands = all.map((l) => ({ l: l, roles: roles.filter((r) => r.level === l.id) })).filter((b) => b.roles.length);
+    const loose = roles.filter((r) => !cfgLvOf(r.level));
+
+    const count = (list) => {
+        const people = list.reduce((n, r) => n + r.users, 0);
+        return `${list.length === 1 ? '1 rol' : `${list.length} roles`} · ${people === 1 ? '1 persona' : `${people} personas`}`;
+    };
+
+    const card = (r) => {
+        const lv     = cfgLvOf(r.level);
+        const parent = r.parent ? cfgRlById(r.parent) : null;
+        // Equivalentes en los dos sentidos: el que eligió y quien lo eligió a él.
+        const peers  = roles.filter((x) => x.id !== r.id && (x.id === r.peer || x.peer === r.id));
+
+        return `
+            <div class="pg-jq-card ${r.system ? 'is-sys' : ''} ${r.active ? '' : 'is-off'}" data-jq-card="${r.id}">
+                <div class="pg-jq-card-top">
+                    <button type="button" class="pg-jq-pick" data-jq="${r.id}" aria-pressed="false" title="Ver su cadena de mando">
+                        <span class="pg-jq-ico" ${lv ? `style="${cfgLvVars(lv)}"` : ''}><i data-lucide="${r.system ? 'shield' : 'shield-check'}"></i></span>
+                        <span class="pg-jq-card-text"><b>${Page.esc(r.name)}</b><small>${r.users === 1 ? '1 persona' : `${r.users} personas`} · ${r.sections} de ${d.sections} secciones</small></span>
+                    </button>
+                    <button type="button" class="pg-btn is-ghost is-round pg-jq-open" data-jq-open="${r.id}" title="Abrir sus permisos" aria-label="Abrir los permisos de ${Page.esc(r.name)}"><i data-lucide="arrow-up-right"></i></button>
+                </div>
+                <div class="pg-jq-tags">
+                    ${parent ? `<span class="pg-jq-tag is-up"><i data-lucide="corner-left-up"></i>Reporta a ${Page.esc(parent.name)}</span>` : (lv && lv.power > 1 ? '<span class="pg-jq-tag">Sin superior</span>' : '')}
+                    ${peers.map((p) => `<span class="pg-jq-tag is-eq"><i data-lucide="equal"></i>${Page.esc(p.name)}</span>`).join('')}
+                    ${r.system ? '<span class="pg-jq-tag">De Huubie</span>' : ''}
+                    ${r.active ? '' : '<span class="pg-jq-tag is-off">Inactivo</span>'}
+                </div>
+            </div>`;
+    };
+
+    const band = (chip, note, list, cls) => `
+        <section class="pg-jq-band ${cls || ''}">
+            <header class="pg-jq-head">${chip}<span class="pg-jq-note">${note}</span></header>
+            <div class="pg-jq-cards">${list.map(card).join('')}</div>
+        </section>`;
+
+    const html = bands.map((b) => band(`<span class="pg-jq-chip" style="${cfgLvVars(b.l)}">${b.l.power} · ${Page.esc(b.l.name)}</span>`, count(b.roles), b.roles)).join('')
+        + (loose.length ? band('<span class="pg-jq-chip is-none">Sin nivel</span>', `${count(loose)} · no hacen acciones críticas`, loose, 'is-loose') : '');
+
+    const box = cfgRnPaint(`
+        <div class="pg-card">
+            <div class="pg-card-head pg-toolbar">
+                <div>
+                    <p class="pg-card-title">Jerarquía de roles</p>
+                    <p class="pg-dim pg-small">De más autoridad a menos. Cada línea une a un rol con quien le reporta. Toca un rol para ver su cadena de mando.</p>
+                </div>
+                <div class="pg-toolbar-side pg-jq-legend">
+                    <span><i class="pg-jq-key"></i>De tu empresa</span>
+                    <span><i class="pg-jq-key is-dash"></i>De Huubie</span>
+                    <span><i class="pg-jq-key is-eq"></i>Mismo poder</span>
+                </div>
+            </div>
+            ${roles.length ? `<div class="pg-jq" id="cfgJq"><svg class="pg-jq-lines" id="cfgJqLines" aria-hidden="true"></svg>${html}</div>` : '<div class="pg-empty"><i data-lucide="network"></i>Todavía no hay roles.</div>'}
+        </div>`);
+
+    box.firstElementChild.addEventListener('click', (e) => {
+        let el;
+
+        if ((el = e.target.closest('[data-jq-open]'))) {
+            cfgRl.sel  = Number(el.dataset.jqOpen);
+            cfgRl.view = 'editor';
+            return cfgRnGo('permisos');
+        }
+
+        if ((el = e.target.closest('[data-jq]'))) {
+            const id = Number(el.dataset.jq);
+            cfgRl.jq = cfgRl.jq === id ? 0 : id;
+            cfgJqMark();
+        }
+    });
+
+    cfgJqMark();
+
+    // Las líneas dependen de dónde quedó cada tarjeta: con otro ancho se vuelven a trazar.
+    const jq = document.getElementById('cfgJq');
+
+    if (cfgJq.watch) cfgJq.watch.disconnect();
+    if (jq && typeof ResizeObserver !== 'undefined') {
+        cfgJq.watch = new ResizeObserver(() => cfgJqDraw());
+        cfgJq.watch.observe(jq);
+    }
+}
+
+// El rol, todos a los que reporta hacia arriba y todos los que le reportan hacia abajo.
+function cfgJqChain(id) {
+    const roles = cfg.data.roles.roles;
+    const on    = new Set([id]);
+
+    let up = cfgRlById(id);
+    while (up && up.parent && !on.has(up.parent)) {
+        on.add(up.parent);
+        up = cfgRlById(up.parent);
+    }
+
+    const queue = [id];
+    while (queue.length) {
+        const boss = queue.shift();
+        roles.forEach((r) => {
+            if (r.parent === boss && !on.has(r.id)) {
+                on.add(r.id);
+                queue.push(r.id);
+            }
+        });
+    }
+
+    return on;
+}
+
+function cfgJqMark() {
+    const box = document.getElementById('cfgJq');
+    if (!box) return;
+
+    const sel   = cfgRl.jq;
+    const me    = sel ? cfgRlById(sel) : null;
+    const chain = me ? cfgJqChain(sel) : null;
+    const peers = new Set(me ? cfg.data.roles.roles.filter((x) => x.id !== sel && (x.id === me.peer || x.peer === sel)).map((x) => x.id) : []);
+
+    box.classList.toggle('has-pick', !!me);
+
+    box.querySelectorAll('[data-jq-card]').forEach((c) => {
+        const id = Number(c.dataset.jqCard);
+
+        c.classList.toggle('is-pick', id === sel);
+        c.classList.toggle('is-chain', !!chain && chain.has(id) && id !== sel);
+        c.classList.toggle('is-peer', peers.has(id));
+        c.querySelector('[data-jq]').setAttribute('aria-pressed', id === sel ? 'true' : 'false');
+    });
+
+    cfgJqDraw();
+}
+
+// Una curva de cada superior (abajo de su tarjeta) a quien le reporta (arriba de la suya).
+function cfgJqDraw() {
+    const box = document.getElementById('cfgJq');
+    const svg = document.getElementById('cfgJqLines');
+    if (!box || !svg || !cfg.data.roles) return;
+
+    const base  = box.getBoundingClientRect();
+    const chain = cfgRl.jq && cfgRlById(cfgRl.jq) ? cfgJqChain(cfgRl.jq) : null;
+    const n     = (v) => v.toFixed(1);
+    let out     = '';
+
+    svg.setAttribute('viewBox', `0 0 ${n(base.width)} ${n(base.height)}`);
+
+    cfg.data.roles.roles.forEach((r) => {
+        if (!r.parent) return;
+
+        const a = box.querySelector(`[data-jq-card="${r.parent}"]`);
+        const b = box.querySelector(`[data-jq-card="${r.id}"]`);
+        if (!a || !b) return;
+
+        const ra  = a.getBoundingClientRect();
+        const rb  = b.getBoundingClientRect();
+        const x1  = ra.left + ra.width / 2 - base.left;
+        const y1  = ra.bottom - base.top;
+        const x2  = rb.left + rb.width / 2 - base.left;
+        const y2  = rb.top - base.top - 4;
+        const mid = (y1 + y2) / 2;
+        const cls = !chain ? '' : (chain.has(r.id) && chain.has(r.parent) ? 'is-on' : 'is-dim');
+
+        out += `<path class="${cls}" d="M${n(x1)} ${n(y1)} C${n(x1)} ${n(mid)} ${n(x2)} ${n(mid)} ${n(x2)} ${n(y2)}"/>`
+            +  `<circle class="${cls}" cx="${n(x2)}" cy="${n(y2)}" r="3"/>`;
+    });
+
+    svg.innerHTML = out;
+}
+
+// -- Acciones críticas --
+
+/*  Las operaciones delicadas que piden un segundo visto bueno: un nivel
+    mínimo y, si se marca, la contraseña de seguridad de la empresa. Un rol
+    la hace si su nivel es menor o igual al mínimo. Las de Huubie no se
+    borran ni se renombran: se decide quién las hace, si piden contraseña y
+    si están encendidas. Apagada, una acción ya no pide visto bueno: la
+    decide solo el permiso normal del rol. */
+async function cfgAc() {
+    if (!cfgLvAll()) return cfgRnMissing();
+    if (!cfgRl.crit) cfgRnPaint('<div class="pg-skel"></div>');
+
+    if (await cfgAcLoad()) cfgAcPaint();
+}
+
+// Pide las acciones. false: falló o ya se cambió de sub-pestaña.
+async function cfgAcLoad() {
+    const pane = cfgRl.pane;
+    const res  = await Page.post(CFG_API, { opc: 'criticalActions' });
+
+    if (!cfgRnIs(pane)) return false;
+
+    if (res.status !== 200) {
+        cfgRnPaint(`<div class="pg-card"><div class="pg-empty"><i data-lucide="cloud-off"></i>${Page.esc(res.message || 'No se pudieron cargar las acciones críticas.')}</div></div>`);
+        return false;
+    }
+
+    cfgRl.crit = res.data;
+    return true;
+}
+
+// Los roles que alcanzan el nivel mínimo, de más autoridad a menos.
+function cfgAcWho(minId) {
+    const min = cfgLvOf(minId);
+    if (!min) return [];
+
+    return cfg.data.roles.roles
+        .filter((r) => cfgRlPower(r) !== null && cfgRlPower(r) <= min.power)
+        .sort((a, b) => cfgRlPower(a) - cfgRlPower(b) || a.name.localeCompare(b.name));
+}
+
+// «Dueño, Supervisor y Cajero» (o «Nadie»).
+function cfgAcNames(list) {
+    const names = list.map((r) => r.name);
+    if (!names.length) return 'Nadie';
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}` : names[0];
+}
+
+function cfgAcPaint() {
+    const c = cfgRl.crit;
+    const k = c.key;
+
+    const rows = c.actions.map((a) => {
+        const who  = cfgAcWho(a.min);
+        const more = who.length > 3 ? `<span class="pg-chip is-mini is-off" title="${Page.esc(cfgAcNames(who.slice(3)))}">+${who.length - 3}</span>` : '';
+        const text = [a.text, a.module ? a.module.name : 'General'].filter(Boolean).join(' · ');
+
+        return `
+            <tr class="${a.active ? '' : 'is-off'}">
+                <td>
+                    <div class="pg-row">
+                        <span class="pg-ico"><i data-lucide="${Page.esc(a.module ? a.module.icon : 'zap')}"></i></span>
+                        <div class="pg-row-text">
+                            <p class="pg-strong">${Page.esc(a.name)}${a.system ? ' <span class="pg-chip is-mini is-off">De Huubie</span>' : ''}</p>
+                            <p class="pg-dim pg-small">${Page.esc(text)}</p>
+                        </div>
+                    </div>
+                </td>
+                <td data-label="Nivel mínimo">${cfgLvChip(cfgLvOf(a.min))}</td>
+                <td data-label="Contraseña">${a.password ? '<span class="pg-ac-pass is-on"><i data-lucide="key-round"></i>La pide</span>' : '<span class="pg-ac-pass">No la pide</span>'}</td>
+                <td data-label="Quién puede"><div class="pg-chips">${who.slice(0, 3).map((r) => `<span class="pg-chip is-mini is-off">${Page.esc(r.name)}</span>`).join('')}${more || (who.length ? '' : '<span class="pg-dim pg-small">Nadie</span>')}</div></td>
+                <td class="pg-td-actions">
+                    <button type="button" class="pg-btn is-ghost is-round" data-ac-edit="${a.id}" title="Editar" aria-label="Editar ${Page.esc(a.name)}"><i data-lucide="pencil"></i></button>
+                    ${a.system ? '' : `<button type="button" class="pg-btn is-ghost is-round" data-ac-del="${a.id}" title="Eliminar" aria-label="Eliminar ${Page.esc(a.name)}"><i data-lucide="trash-2"></i></button>`}
+                    ${cfgSwitch(a.active, `data-ac-toggle="${a.id}"`, a.active ? 'Apagar: ya no pide visto bueno' : 'Encender: pide visto bueno')}
+                </td>
+            </tr>`;
+    }).join('');
+
+    const box = cfgRnPaint(`
+        <div class="pg-col">
+            <div class="pg-card pg-ac-key ${k.set ? '' : 'is-warn'}">
+                <span class="pg-ico"><i data-lucide="key-round"></i></span>
+                <div class="pg-row-text">
+                    <p class="pg-strong">Contraseña de seguridad</p>
+                    <p class="pg-dim pg-small">${k.set ? `Puesta el ${Page.esc(Page.date(k.day))}. La escribe quien autoriza una acción que la pide.` : 'Todavía no la pones: las acciones que la piden no se podrán completar.'}</p>
+                </div>
+                <button type="button" class="pg-btn ${k.set ? 'is-ghost' : 'is-primary'}" data-ac-key><i data-lucide="key-round"></i>${k.set ? 'Cambiarla' : 'Ponerla'}</button>
+            </div>
+            <div class="pg-card">
+                <div class="pg-card-head pg-toolbar">
+                    <div>
+                        <p class="pg-card-title">Acciones críticas</p>
+                        <p class="pg-dim pg-small">Lo delicado pide un segundo visto bueno: un nivel mínimo y, si la marcas, la contraseña de seguridad.</p>
+                    </div>
+                    <div class="pg-toolbar-side">
+                        <button type="button" class="pg-btn is-primary" data-ac-new><i data-lucide="plus"></i>Nueva acción</button>
+                    </div>
+                </div>
+                ${rows ? `
+                <div class="pg-table-wrap">
+                    <table class="pg-table">
+                        <thead><tr><th>Acción</th><th>Nivel mínimo</th><th>Contraseña</th><th>Quién puede</th><th></th></tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>` : '<div class="pg-empty"><i data-lucide="zap"></i>Todavía no hay acciones críticas.</div>'}
+                <p class="pg-rn-note"><i data-lucide="info"></i><span>Un rol la hace si su nivel es menor o igual al mínimo: el N2 alcanza lo que pide N3. Apagada, la acción ya no pide visto bueno y la decide solo el permiso normal del rol.</span></p>
+            </div>
+        </div>`);
+
+    box.firstElementChild.addEventListener('click', async (e) => {
+        let el;
+
+        if (e.target.closest('[data-ac-key]')) return cfgAcKeyForm(null);
+        if (e.target.closest('[data-ac-new]')) return cfgAcForm(null);
+        if ((el = e.target.closest('[data-ac-edit]'))) return cfgAcForm(c.actions.find((a) => a.id === Number(el.dataset.acEdit)));
+
+        if ((el = e.target.closest('[data-ac-toggle]'))) {
+            const a = c.actions.find((x) => x.id === Number(el.dataset.acToggle));
+            if (a.active && !await cfgAsk(`¿Apagar «${a.name}»?`, 'Ya no pedirá segundo visto bueno: la podrá hacer quien tenga el permiso normal en su rol.', 'Sí, apagar')) return;
+
+            const res = await Page.post(CFG_API, { opc: 'toggleCritical', id: a.id, active: a.active ? 0 : 1 });
+
+            cfgToast(res.message || 'No se pudo cambiar el estado.', res.status === 200);
+            if (res.status === 200) cfgAc();
+            return;
+        }
+
+        if ((el = e.target.closest('[data-ac-del]'))) {
+            const a = c.actions.find((x) => x.id === Number(el.dataset.acDel));
+            if (!await cfgAsk(`¿Eliminar «${a.name}»?`, 'Deja de pedir segundo visto bueno y sale de la lista.', 'Sí, eliminar')) return;
+
+            const res = await Page.post(CFG_API, { opc: 'deleteCritical', id: a.id });
+
+            cfgToast(res.message || 'No se pudo eliminar la acción.', res.status === 200);
+            if (res.status === 200) cfgAc();
+        }
+    });
+}
+
+// Nueva o editar. De una de Huubie solo se elige el nivel mínimo y si pide contraseña.
+function cfgAcForm(a) {
+    const c      = cfgRl.crit;
+    const system = !!(a && a.system);
+    const min    = a ? a.min : (cfgLvAll().find((l) => l.system) || {}).id;
+    const levels = cfgLvAll().filter((l) => l.active || l.id === min);
+
+    cfgModal({
+        title:  a ? (system ? a.name : 'Editar acción crítica') : 'Nueva acción crítica',
+        sub:    system ? 'Acción de Huubie: aquí decides quién la hace y si pide contraseña.' : 'Una operación delicada de tu empresa que pide segundo visto bueno.',
+        submit: a ? 'Guardar' : 'Crear acción',
+        wide:   true,
+        body: `
+            <div class="pg-form">
+                ${system ? `<div class="pg-field is-wide"><p class="pg-dim pg-small">${Page.esc(a.text)}</p></div>` : `
+                    ${cfgField('name', 'Nombre de la acción', a ? a.name : '', 'maxlength="100" required placeholder="Ej. Regalar un producto"', 'is-wide')}
+                    ${cfgField('description', 'Qué protege (opcional)', a ? a.text : '', 'maxlength="160" placeholder="Una frase que explique qué cuida"', 'is-wide')}
+                    <div class="pg-field">
+                        <label class="pg-label" for="cfgAcModule">Módulo</label>
+                        <select class="pg-input" id="cfgAcModule" name="module_id">
+                            <option value="0">General</option>
+                            ${c.modules.map((m) => `<option value="${m.id}" ${a && a.module && a.module.id === m.id ? 'selected' : ''}>${Page.esc(m.name)}</option>`).join('')}
+                        </select>
+                    </div>`}
+                <div class="pg-field ${system ? 'is-wide' : ''}">
+                    <label class="pg-label" for="cfgAcMin">Nivel mínimo</label>
+                    <select class="pg-input" id="cfgAcMin" name="min_level_id">
+                        ${levels.map((l) => `<option value="${l.id}" ${l.id === min ? 'selected' : ''}>N${l.power} · ${Page.esc(l.name)}${l.active ? '' : ' (apagado)'}</option>`).join('')}
+                    </select>
+                </div>
+                <p class="pg-field is-wide pg-dim pg-small" id="cfgAcWho"></p>
+                <div class="pg-field is-wide">
+                    <label class="pg-rl-opt">
+                        <input type="checkbox" name="needs_password" value="1" ${!a || a.password ? 'checked' : ''}>
+                        <span><b>Pide la contraseña de seguridad</b><small>Además del nivel, hay que escribirla para completar la acción.</small></span>
+                    </label>
+                </div>
+            </div>`,
+        onOpen: (form) => {
+            const sel = form.querySelector('#cfgAcMin');
+            const who = form.querySelector('#cfgAcWho');
+            const say = () => { who.textContent = `La pueden hacer: ${cfgAcNames(cfgAcWho(Number(sel.value)))}.`; };
+
+            sel.addEventListener('change', say);
+            say();
+        },
+        onSubmit: async (data) => {
+            const res = await Page.post(CFG_API, { opc: 'saveCritical', id: a ? a.id : 0, ...data });
+
+            if (res.status === 200) {
+                cfgToast(res.message, true);
+                cfgAc();
+            }
+
+            return res;
+        }
+    });
+}
+
+// La contraseña de seguridad de la empresa. after: qué repintar al guardarla.
+function cfgAcKeyForm(after) {
+    const set = cfgRl.crit && cfgRl.crit.key.set;
+
+    cfgModal({
+        title:  set ? 'Cambiar la contraseña de seguridad' : 'Poner la contraseña de seguridad',
+        sub:    'Es de toda la empresa. Compártela solo con quien autoriza.',
+        submit: 'Guardar',
+        body: `
+            <div class="pg-form is-one">
+                ${cfgPassField('key', set ? 'Nueva contraseña de seguridad' : 'Contraseña de seguridad', 'maxlength="72" autocomplete="new-password" required placeholder="Mínimo 6 caracteres"')}
+                ${cfgPassField('key_confirmation', 'Repítela', 'maxlength="72" autocomplete="new-password" required placeholder="Escríbela otra vez"')}
+                ${cfgPassField('current', 'Tu contraseña, la de tu cuenta', 'maxlength="72" autocomplete="current-password" required placeholder="Para confirmar que eres tú"', 'pg-form-sep')}
+            </div>`,
+        onOpen: cfgEyes,
+        onSubmit: async (data) => {
+            if (data.key !== data.key_confirmation) return { status: 422, message: 'Las contraseñas no coinciden.', field: 'key_confirmation' };
+
+            const res = await Page.post(CFG_API, { opc: 'saveSecurityKey', ...data });
+
+            if (res.status === 200) {
+                cfgToast(res.message, true);
+                if (cfgRl.crit && res.key) cfgRl.crit.key = res.key;
+                (after || cfgAcPaint)();
+            }
+
+            return res;
+        }
+    });
+}
+
+// -- Simulador --
+
+/*  Un rol contra una acción crítica: si pasaría, si le pediría la contraseña
+    y qué nivel necesita. Lo resuelve el servidor (simulateCritical) con la
+    misma cuenta que hará al ejecutarla; aquí no se ejecuta nada. */
+async function cfgSim() {
+    if (!cfgLvAll()) return cfgRnMissing();
+
+    if (!cfgRl.crit) {
+        cfgRnPaint('<div class="pg-skel"></div>');
+        if (!(await cfgAcLoad())) return;
+    }
+
+    const pw    = (r) => (cfgRlPower(r) === null ? 99 : cfgRlPower(r));
+    const roles = cfg.data.roles.roles.slice().sort((a, b) => pw(a) - pw(b) || a.name.localeCompare(b.name));
+    const acts  = cfgRl.crit.actions;
+
+    if (!roles.length || !acts.length) {
+        return cfgRnPaint('<div class="pg-card"><div class="pg-empty"><i data-lucide="flask-conical"></i>Para probar hace falta al menos un rol y una acción crítica.</div></div>');
+    }
+
+    if (!roles.some((r) => r.id === cfgRl.sim.role)) {
+        const first = roles.find((r) => !r.system && cfgRlPower(r) !== null) || roles[0];
+        cfgRl.sim.role = first.id;
+    }
+    if (!acts.some((a) => a.id === cfgRl.sim.action)) cfgRl.sim.action = acts[0].id;
+
+    const box = cfgRnPaint(`
+        <div class="pg-sim">
+            <div class="pg-card">
+                <div class="pg-card-head">
+                    <div>
+                        <p class="pg-card-title"><span class="pg-ico"><i data-lucide="flask-conical"></i></span>Simulador de acceso</p>
+                        <p class="pg-dim pg-small pg-sim-help">Elige un rol y una acción crítica. No ejecuta nada: dice si pasaría y qué le pediría.</p>
+                    </div>
+                </div>
+                <div class="pg-form is-one">
+                    <div class="pg-field">
+                        <label class="pg-label" for="cfgSimRole">Rol</label>
+                        <select class="pg-input" id="cfgSimRole">
+                            ${roles.map((r) => {
+                                const lv = cfgLvOf(r.level);
+                                return `<option value="${r.id}" ${r.id === cfgRl.sim.role ? 'selected' : ''}>${Page.esc(r.name)} · ${lv ? `N${lv.power} ${Page.esc(lv.name)}` : 'sin nivel'}</option>`;
+                            }).join('')}
+                        </select>
+                    </div>
+                    <div class="pg-field">
+                        <label class="pg-label" for="cfgSimAction">Acción crítica</label>
+                        <select class="pg-input" id="cfgSimAction">
+                            ${acts.map((a) => `<option value="${a.id}" ${a.id === cfgRl.sim.action ? 'selected' : ''}>${Page.esc(a.name)}${a.active ? '' : ' (apagada)'}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <section class="pg-sim-out" id="cfgSimOut" aria-live="polite"><div class="pg-skel"></div></section>
+        </div>`);
+
+    const root = box.firstElementChild;
+
+    root.addEventListener('change', (e) => {
+        if (e.target.id === 'cfgSimRole')   cfgRl.sim.role   = Number(e.target.value);
+        if (e.target.id === 'cfgSimAction') cfgRl.sim.action = Number(e.target.value);
+        cfgSimRun();
+    });
+
+    root.addEventListener('click', (e) => {
+        if (e.target.closest('[data-sim-key]')) return cfgAcKeyForm(cfgSimRun);
+
+        const open = e.target.closest('[data-sim-open]');
+        if (open) {
+            cfgRl.sel  = Number(open.dataset.simOpen);
+            cfgRl.view = 'editor';
+            cfgRnGo('permisos');
+        }
+    });
+
+    cfgSimRun();
+}
+
+async function cfgSimRun() {
+    const ask = { role: cfgRl.sim.role, action: cfgRl.sim.action };
+    const res = await Page.post(CFG_API, { opc: 'simulateCritical', role_id: ask.role, action_id: ask.action });
+
+    // Mientras llegaba se cambió de rol, de acción o de sub-pestaña: se tira.
+    const out = document.getElementById('cfgSimOut');
+    if (!out || !cfgRnIs('simulador') || cfgRl.sim.role !== ask.role || cfgRl.sim.action !== ask.action) return;
+
+    if (res.status !== 200) {
+        out.className = 'pg-sim-out is-no';
+        out.innerHTML = `<p class="pg-sim-say">${Page.esc(res.message || 'No se pudo probar. Inténtalo de nuevo.')}</p>`;
+        return;
+    }
+
+    const s    = res.data;
+    const r    = s.role;
+    const a    = s.action;
+    const lv   = cfgLvOf(r.level);
+    const need = `N${a.min_power} ${a.min_name}`;
+    const has  = r.power === null ? 'no tiene nivel' : `es N${r.power}${lv ? ' ' + lv.name : ''}`;
+    const fits = r.power !== null && r.power <= a.min_power;
+
+    const VIEW = {
+        ok:      ['is-ok',   'circle-check', 'Puede hacerla',                   'Su nivel alcanza y la acción no pide contraseña.'],
+        key:     ['is-key',  'key-round',    'Puede, con la contraseña',        'Su nivel alcanza. Al hacerla le pedirá la contraseña de seguridad.'],
+        nokey:   ['is-warn', 'key-round',    'Puede, pero falta la contraseña', 'Su nivel alcanza y la acción pide la contraseña de seguridad, que tu empresa todavía no pone.'],
+        denied:  ['is-no',   'circle-x',     'No le alcanza el nivel',          `La acción pide ${need} o más autoridad.`],
+        nolevel: ['is-no',   'circle-x',     'Su rol no tiene nivel',           'Sin nivel no hace acciones críticas. Pónselo en Permisos › Editar rol.'],
+        off:     ['is-off',  'circle-minus', 'No pide visto bueno',             'Está apagada: la decide solo el permiso normal del rol.']
+    }[s.state];
+
+    const ICON  = { pass: 'circle-check', fail: 'circle-x', skip: 'circle-minus', key: 'key-round' };
+    const steps = [
+        { st: a.active ? 'pass' : 'skip', t: `<b>Acción encendida.</b> ${a.active ? 'Pide segundo visto bueno.' : 'Apagada: no se revisa nada más.'}` },
+        { st: !a.active ? 'skip' : (fits ? 'pass' : 'fail'), t: `<b>Nivel.</b> El rol ${Page.esc(has)}; la acción pide ${Page.esc(need)} o menos.` },
+        { st: !a.active || !fits ? 'skip' : (!a.password ? 'pass' : (s.key.set ? 'key' : 'fail')), t: `<b>Contraseña.</b> ${a.password ? (s.key.set ? 'La pide: se escribe la contraseña de seguridad.' : 'La pide, y tu empresa todavía no la pone.') : 'No la pide.'}` }
+    ];
+
+    out.className = `pg-sim-out ${VIEW[0]}`;
+    out.innerHTML = `
+        <div class="pg-sim-head">
+            <span class="pg-sim-ico"><i data-lucide="${VIEW[1]}"></i></span>
+            <div><b>${VIEW[2]}</b><small>${Page.esc(r.name)} → ${Page.esc(a.name)}</small></div>
+        </div>
+        <p class="pg-sim-say">${Page.esc(VIEW[3])}</p>
+        <div class="pg-sim-steps">${steps.map((x) => `<p class="pg-sim-step is-${x.st}"><i data-lucide="${ICON[x.st]}"></i><span>${x.t}</span></p>`).join('')}</div>
+        ${s.state === 'nokey' ? '<div><button type="button" class="pg-btn is-primary pg-rl-sm" data-sim-key><i data-lucide="key-round"></i>Poner la contraseña</button></div>' : ''}
+        ${s.state === 'nolevel' ? `<div><button type="button" class="pg-btn is-ghost pg-rl-sm" data-sim-open="${r.id}"><i data-lucide="pencil"></i>Abrir el rol</button></div>` : ''}`;
 
     Page.icons();
 }

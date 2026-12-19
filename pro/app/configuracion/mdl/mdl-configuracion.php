@@ -235,4 +235,229 @@ class configMdl extends core {
         $r = $this->_Read("SELECT id FROM {$this->bd}coupon_redemptions WHERE coupon_id = ? AND company_id = ? LIMIT 1", $array);
         return !empty($r);
     }
+
+    // ============================================== Niveles y jerarquía
+
+    /*  La migracion 2026-12-19_roles-niveles-acciones-criticas. Mientras no se
+        corra, Roles trabaja como antes y las pestañas nuevas lo avisan. */
+    function hasRoleLevels() {
+        $r = $this->_Read("SHOW COLUMNS FROM {$this->bd}roles LIKE 'level_id'");
+        return is_array($r) && !empty($r);
+    }
+
+    /*  Los niveles que ve la empresa: el Propietario (1, de Huubie) y los suyos.
+        El 0 (Root) no: el cliente no lo ve. roles: cuantos roles de ESTA
+        empresa estan en el nivel (el Dueño de Huubie cuenta en el 1). */
+    function listLevels($array) {
+        // [company_id, company_id]
+        $query = "
+            SELECT l.id, l.company_id, l.power, l.name, l.color, l.description, l.is_active,
+                   (SELECT COUNT(*) FROM {$this->bd}roles r
+                     WHERE r.level_id = l.id AND (r.company_id = ? OR r.is_system = 1)) AS roles
+            FROM {$this->bd}role_levels l
+            WHERE (l.company_id IS NULL AND l.power = 1) OR l.company_id = ?
+            ORDER BY l.power ASC, l.id ASC
+        ";
+        $r = $this->_Read($query, $array);
+        return is_array($r) ? $r : [];
+    }
+
+    // Uno de la empresa (los de Huubie no se editan aqui).
+    function getLevel($array) {
+        // [id, company_id]
+        $r = $this->_Read("SELECT id, power, name, color, description, is_active FROM {$this->bd}role_levels WHERE id = ? AND company_id = ? LIMIT 1", $array);
+        return is_array($r) && !empty($r) ? $r[0] : null;
+    }
+
+    // El Propietario: el nivel minimo de una accion critica que nadie ha tocado.
+    function getOwnerLevel() {
+        $r = $this->_Read("SELECT id, power, name, color FROM {$this->bd}role_levels WHERE company_id IS NULL AND power = 1 LIMIT 1", []);
+        return is_array($r) && !empty($r) ? $r[0] : null;
+    }
+
+    // Uno que la empresa puede dar o elegir: el Propietario o uno suyo.
+    function getUsableLevel($array) {
+        // [id, company_id]
+        $query = "
+            SELECT id, company_id, power, name, color, is_active
+            FROM {$this->bd}role_levels
+            WHERE id = ? AND ((company_id IS NULL AND power = 1) OR company_id = ?)
+            LIMIT 1
+        ";
+        $r = $this->_Read($query, $array);
+        return is_array($r) && !empty($r) ? $r[0] : null;
+    }
+
+    function levelPowerTaken($array) {
+        // [company_id, power, id que se excluye]
+        $r = $this->_Read("SELECT id FROM {$this->bd}role_levels WHERE company_id = ? AND power = ? AND id <> ? LIMIT 1", $array);
+        return is_array($r) && !empty($r);
+    }
+
+    function levelNameTaken($array) {
+        // [company_id, name, id que se excluye]
+        $r = $this->_Read("SELECT id FROM {$this->bd}role_levels WHERE company_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id <> ? LIMIT 1", $array);
+        return is_array($r) && !empty($r);
+    }
+
+    function countLevelRoles($array) {
+        // [level_id]
+        $r = $this->_Read("SELECT COUNT(*) AS total FROM {$this->bd}roles WHERE level_id = ?", $array);
+        return is_array($r) && !empty($r) ? (int) $r[0]['total'] : 0;
+    }
+
+    // Cuantas acciones criticas de la empresa piden este nivel como minimo.
+    function countLevelRules($array) {
+        // [level_id, company_id]
+        $r = $this->_Read("SELECT COUNT(*) AS total FROM {$this->bd}critical_action_rules WHERE min_level_id = ? AND company_id = ?", $array);
+        return is_array($r) && !empty($r) ? (int) $r[0]['total'] : 0;
+    }
+
+    function insertLevel($array) {
+        // [company_id, power, name, color, description]
+        return $this->_CUD("INSERT INTO {$this->bd}role_levels (company_id, power, name, color, description, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, NOW())", $array);
+    }
+
+    function updateLevel($array) {
+        // [power, name, color, description, id, company_id]
+        return $this->_CUD("UPDATE {$this->bd}role_levels SET power = ?, name = ?, color = ?, description = ? WHERE id = ? AND company_id = ?", $array);
+    }
+
+    function setLevelActive($array) {
+        // [is_active, id, company_id]
+        return $this->_CUD("UPDATE {$this->bd}role_levels SET is_active = ? WHERE id = ? AND company_id = ?", $array);
+    }
+
+    function deleteLevel($array) {
+        // [id, company_id]
+        return $this->_CUD("DELETE FROM {$this->bd}role_levels WHERE id = ? AND company_id = ?", $array);
+    }
+
+    // Nivel, superior y equivalente de cada rol, con el poder de su nivel.
+    function listRolePlaces($roleIds) {
+        $ids = array_values(array_filter(array_map('intval', (array) $roleIds)));
+        if (!$ids) return [];
+
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $query = "
+            SELECT r.id, r.level_id, r.parent_id, r.peer_id, l.power
+            FROM {$this->bd}roles r
+            LEFT JOIN {$this->bd}role_levels l ON l.id = r.level_id
+            WHERE r.id IN ({$marks})
+        ";
+        $r = $this->_Read($query, $ids);
+
+        $byId = [];
+        foreach (is_array($r) ? $r : [] as $row) $byId[(int) $row['id']] = $row;
+
+        return $byId;
+    }
+
+    // Los roles de la empresa que le reportan a este.
+    function listRoleChildren($array) {
+        // [parent_id, company_id]
+        $query = "
+            SELECT r.id, r.name, l.power
+            FROM {$this->bd}roles r
+            LEFT JOIN {$this->bd}role_levels l ON l.id = r.level_id
+            WHERE r.parent_id = ? AND r.company_id = ?
+        ";
+        $r = $this->_Read($query, $array);
+        return is_array($r) ? $r : [];
+    }
+
+    function updateRolePlace($array) {
+        // [level_id, parent_id, peer_id, id]
+        return $this->_CUD("UPDATE {$this->bd}roles SET level_id = ?, parent_id = ?, peer_id = ? WHERE id = ?", $array);
+    }
+
+    // Quien tenia a este rol de equivalente y ya no esta en su nivel, lo suelta.
+    function clearStalePeers($array) {
+        // [role_id, company_id, level_id]
+        return $this->_CUD("UPDATE {$this->bd}roles SET peer_id = NULL WHERE peer_id = ? AND company_id = ? AND NOT (level_id <=> ?)", $array);
+    }
+
+    // ================================================= Acciones críticas
+
+    /*  Las de Huubie y las de la empresa, con lo que la empresa decidio de
+        cada una (critical_action_rules). Sin regla: min_level_id NULL (el
+        Propietario) y lo que trae la accion. */
+    function listCriticalActions($array) {
+        // [company_id, company_id]
+        $query = "
+            SELECT a.id, a.company_id, a.code, a.name, a.description, a.module_id,
+                   m.name AS module_name, m.icon AS module_icon,
+                   ru.min_level_id,
+                   COALESCE(ru.needs_password, a.needs_password) AS needs_password,
+                   COALESCE(ru.is_active, a.is_active)           AS is_active
+            FROM {$this->bd}critical_actions a
+            LEFT JOIN {$this->bd}critical_action_rules ru ON ru.action_id = a.id AND ru.company_id = ?
+            LEFT JOIN {$this->bd}modules m ON m.id = a.module_id
+            WHERE a.company_id IS NULL OR a.company_id = ?
+            ORDER BY (a.company_id IS NULL) DESC, m.orden IS NULL, m.orden, a.name
+        ";
+        $r = $this->_Read($query, $array);
+        return is_array($r) ? $r : [];
+    }
+
+    function insertCriticalAction($array) {
+        // [company_id, name, description, module_id]
+        return $this->_CUD("INSERT INTO {$this->bd}critical_actions (company_id, code, name, description, module_id, needs_password, is_active, created_at) VALUES (?, NULL, ?, ?, ?, 1, 1, NOW())", $array);
+    }
+
+    function updateCriticalAction($array) {
+        // [name, description, module_id, id, company_id]
+        return $this->_CUD("UPDATE {$this->bd}critical_actions SET name = ?, description = ?, module_id = ? WHERE id = ? AND company_id = ?", $array);
+    }
+
+    function deleteCriticalAction($array) {
+        // [id, company_id]
+        return $this->_CUD("DELETE FROM {$this->bd}critical_actions WHERE id = ? AND company_id = ?", $array);
+    }
+
+    function criticalNameTaken($array) {
+        // [company_id, name, id que se excluye]: entre las de Huubie y las de la empresa.
+        $r = $this->_Read("SELECT id FROM {$this->bd}critical_actions WHERE (company_id IS NULL OR company_id = ?) AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id <> ? LIMIT 1", $array);
+        return is_array($r) && !empty($r);
+    }
+
+    function saveCriticalRule($array) {
+        // [company_id, action_id, min_level_id, needs_password, is_active, updated_by]
+        $query = "
+            INSERT INTO {$this->bd}critical_action_rules (company_id, action_id, min_level_id, needs_password, is_active, updated_at, updated_by)
+            VALUES (?, ?, ?, ?, ?, NOW(), ?)
+            ON DUPLICATE KEY UPDATE
+                min_level_id = VALUES(min_level_id), needs_password = VALUES(needs_password),
+                is_active = VALUES(is_active), updated_at = NOW(), updated_by = VALUES(updated_by)
+        ";
+        return $this->_CUD($query, $array);
+    }
+
+    function deleteCriticalRule($array) {
+        // [company_id, action_id]
+        return $this->_CUD("DELETE FROM {$this->bd}critical_action_rules WHERE company_id = ? AND action_id = ?", $array);
+    }
+
+    // Cuando se puso la contraseña de seguridad. null = la empresa no tiene.
+    function getSecurityKey($array) {
+        // [company_id]
+        $r = $this->_Read("SELECT DATE_FORMAT(updated_at, '%Y-%m-%d') AS day FROM {$this->bd}company_security WHERE company_id = ? LIMIT 1", $array);
+        return is_array($r) && !empty($r) ? $r[0] : null;
+    }
+
+    function saveSecurityKey($array) {
+        // [company_id, password_hash, updated_by]
+        $query = "
+            INSERT INTO {$this->bd}company_security (company_id, password_hash, updated_at, updated_by)
+            VALUES (?, ?, NOW(), ?)
+            ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), updated_at = NOW(), updated_by = VALUES(updated_by)
+        ";
+        return $this->_CUD($query, $array);
+    }
+
+    function getUserPasswordHash($array) {
+        // [user_id]
+        $r = $this->_Read("SELECT password FROM {$this->bd}users WHERE id = ? LIMIT 1", $array);
+        return is_array($r) && !empty($r) ? (string) $r[0]['password'] : '';
+    }
 }

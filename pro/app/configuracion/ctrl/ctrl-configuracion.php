@@ -35,13 +35,15 @@ class ctrl extends configMdl {
         'branches', 'saveBranch', 'toggleBranch',
         'users', 'saveUser', 'saveUserPhoto', 'toggleUser',
         'roles', 'getRole', 'saveRole', 'toggleRole', 'compareRoles',
+        'saveLevel', 'toggleLevel', 'deleteLevel',
+        'criticalActions', 'saveCritical', 'toggleCritical', 'deleteCritical', 'saveSecurityKey', 'simulateCritical',
         'billing', 'checkout', 'portal', 'plans', 'changePlan', 'applyCoupon', 'removeCoupon',
         'homeLayout', 'saveHomeLayout', 'resetHomeLayout',
     ];
 
     // Las que solo leen la sesion: se suelta antes para no formar en fila a la
     // barra y al rail.
-    const READ_ONLY = ['init', 'branches', 'users', 'roles', 'getRole', 'compareRoles', 'billing', 'checkout', 'portal', 'plans', 'changePlan', 'homeLayout', 'saveHomeLayout', 'resetHomeLayout'];
+    const READ_ONLY = ['init', 'branches', 'users', 'roles', 'getRole', 'compareRoles', 'criticalActions', 'simulateCritical', 'billing', 'checkout', 'portal', 'plans', 'changePlan', 'homeLayout', 'saveHomeLayout', 'resetHomeLayout'];
 
     /*  Las 6 acciones de siempre, por su code y en este orden: son las columnas
         fijas del editor de roles. Cualquier otro code es un permiso ESPECIAL y
@@ -73,6 +75,9 @@ class ctrl extends configMdl {
     ];
 
     const PASSWORD_MIN = 8;
+
+    // La contraseña de seguridad de la empresa (acciones criticas).
+    const KEY_MIN = 6;
 
     private $cid;
 
@@ -615,10 +620,15 @@ class ctrl extends configMdl {
             if ($c['type_code'] === 'show') $isShow[(int) $c['permission_id']] = true;
         }
 
+        // Con la migracion de niveles: el nivel, a quien reporta y su equivalente.
+        $levelsOn = $this->hasRoleLevels();
+        $places   = $levelsOn ? $this->listRolePlaces(array_column($list, 'id')) : [];
+
         $roles = [];
 
         foreach ($list as $r) {
-            $mine = $grants[(int) $r['id']] ?? [];
+            $mine  = $grants[(int) $r['id']] ?? [];
+            $place = $places[(int) $r['id']] ?? null;
 
             $roles[] = [
                 'id'       => (int) $r['id'],
@@ -629,10 +639,38 @@ class ctrl extends configMdl {
                 'users'    => (int) $r['users'],
                 'sections' => count(array_filter($mine, function ($pid) use ($isShow) { return isset($isShow[$pid]); })),
                 'perms'    => count(array_filter($mine, function ($pid) use ($isMine) { return isset($isMine[$pid]); })),
+                'level'    => $place && $place['level_id'] !== null ? (int) $place['level_id'] : 0,
+                'parent'   => $place && $place['parent_id'] !== null ? (int) $place['parent_id'] : 0,
+                'peer'     => $place && $place['peer_id'] !== null ? (int) $place['peer_id'] : 0,
             ];
         }
 
-        return ['status' => 200, 'data' => ['roles' => $roles, 'sections' => count($sections)]];
+        return ['status' => 200, 'data' => [
+            'roles'    => $roles,
+            'sections' => count($sections),
+            // null: falta la migracion; las pestañas de niveles lo avisan.
+            'levels'   => $levelsOn ? $this->levelRows() : null,
+        ]];
+    }
+
+    // Los niveles que ve la empresa, listos para la pagina. system: el Propietario.
+    private function levelRows() {
+        $out = [];
+
+        foreach ($this->listLevels([$this->cid, $this->cid]) as $l) {
+            $out[] = [
+                'id'     => (int) $l['id'],
+                'power'  => (int) $l['power'],
+                'name'   => (string) $l['name'],
+                'color'  => (string) $l['color'],
+                'text'   => trim((string) ($l['description'] ?? '')),
+                'active' => (int) $l['is_active'],
+                'system' => $l['company_id'] === null ? 1 : 0,
+                'roles'  => (int) $l['roles'],
+            ];
+        }
+
+        return $out;
     }
 
     // El rol con lo que deja hacer, por modulo y seccion. id = 0: un rol nuevo, sin nada marcado.
@@ -697,7 +735,15 @@ class ctrl extends configMdl {
             $sync = true;
         }
 
-        return $this->transaction(function () use ($id, $name, $wanted, $sync, $copy) {
+        // Nivel, superior y equivalente: solo si llegan (Guardar permisos no los manda).
+        $place = null;
+
+        if (isset($_POST['level_id']) && $this->hasRoleLevels()) {
+            $place = $this->postedPlace($id);
+            if (isset($place['status'])) return $place;
+        }
+
+        return $this->transaction(function () use ($id, $name, $wanted, $sync, $copy, $place) {
             if ($id === 0) {
                 // Sin code: los permisos especiales se resuelven por roles.code
                 // (root, dueno) y un rol de empresa no debe tener ninguno.
@@ -711,6 +757,11 @@ class ctrl extends configMdl {
             }
 
             if ($sync) $this->syncPermissions($id, $wanted);
+
+            if ($place) {
+                $this->updateRolePlace([$place['level'], $place['parent'], $place['peer'], $id]);
+                $this->clearStalePeers([$id, $this->cid, $place['level']]);
+            }
 
             $message = $copy ? 'Rol creado con los permisos de ' . $copy['name'] . '.' : 'Rol guardado.';
 
@@ -772,6 +823,361 @@ class ctrl extends configMdl {
         $ok = $this->qSetRoleActive([$active, $id]) === true;
 
         return ['status' => $ok ? 200 : 500, 'message' => $ok ? ($active ? 'Rol activado.' : 'Rol desactivado.') : 'No se pudo cambiar el estado.'];
+    }
+
+    /*  El lugar del rol en la jerarquia, como llego del formulario.
+          level_id   uno de la empresa (nivel 2 en adelante). 0 = sin nivel.
+          parent_id  reporta a: un rol que la empresa ve, con MAS autoridad
+                     (un numero de poder menor). Asi no puede haber ciclos.
+          peer_id    mismo poder que: un rol del mismo nivel.
+        Sin nivel no hay superior ni equivalente: no habria contra que medirlos.
+        Devuelve level/parent/peer (null = ninguno) o la respuesta de error. */
+    private function postedPlace($id) {
+        $levelId  = (int) ($_POST['level_id'] ?? 0);
+        $parentId = (int) ($_POST['parent_id'] ?? 0);
+        $peerId   = (int) ($_POST['peer_id'] ?? 0);
+
+        $before = $id > 0 ? ($this->listRolePlaces([$id])[$id] ?? null) : null;
+        $power  = null;
+
+        if ($levelId === 0) {
+            if ($parentId || $peerId) return $this->invalid('level_id', 'Ponle nivel al rol para elegir a quién reporta o su equivalente.');
+        } else {
+            $level = $this->getLevel([$levelId, $this->cid]);
+            if (!$level) return $this->invalid('level_id', 'Ese nivel no es de tu empresa.');
+
+            // Uno apagado no se da, pero quien ya lo tiene lo conserva.
+            if ((int) $level['is_active'] !== 1 && (!$before || (int) $before['level_id'] !== $levelId)) {
+                return $this->invalid('level_id', 'Ese nivel está apagado. Enciéndelo en Niveles de poder o elige otro.');
+            }
+
+            $power = (int) $level['power'];
+        }
+
+        $visible = [];
+        foreach ($this->companyRoles(false) as $r) $visible[(int) $r['id']] = $r;
+
+        $others = $this->listRolePlaces(array_keys($visible));
+
+        if ($parentId) {
+            if ($parentId === $id || !isset($visible[$parentId])) return $this->invalid('parent_id', 'Elige de la lista a quién le reporta.');
+
+            $up = $others[$parentId]['power'] ?? null;
+
+            if ($up === null) return $this->invalid('parent_id', '«' . $visible[$parentId]['name'] . '» no tiene nivel. Pónselo antes de que alguien le reporte.');
+            if ((int) $up >= $power) return $this->invalid('parent_id', 'Solo puede reportarle a un rol con más autoridad: un nivel con número menor que ' . $power . '.');
+        }
+
+        if ($peerId) {
+            if ($peerId === $id || !isset($visible[$peerId])) return $this->invalid('peer_id', 'Elige de la lista su equivalente.');
+            if ((int) ($others[$peerId]['level_id'] ?? 0) !== $levelId) return $this->invalid('peer_id', 'El equivalente tiene que estar en el mismo nivel.');
+        }
+
+        // Quien le reporta tiene que seguir quedando abajo.
+        if ($id > 0) {
+            foreach ($this->listRoleChildren([$id, $this->cid]) as $child) {
+                if ($power === null || $child['power'] === null || (int) $child['power'] <= $power) {
+                    return $this->invalid('level_id', '«' . $child['name'] . '» le reporta a este rol y quedaría a su altura o arriba. Cámbiale el superior primero.');
+                }
+            }
+        }
+
+        return ['level' => $levelId ?: null, 'parent' => $parentId ?: null, 'peer' => $peerId ?: null];
+    }
+
+    // ================================================== Niveles de poder
+
+    private function noLevels() {
+        return ['status' => 409, 'message' => 'Falta preparar la base para los niveles de poder (migración 2026-12-19). Avísale a soporte de Huubie.'];
+    }
+
+    /*  Crea o guarda un nivel de la empresa (2 en adelante: el 0 y el 1 son de
+        Huubie). Con roles adentro, el numero de poder no se mueve: cambiaria
+        quien manda sobre quien. Nombre, color y descripcion, siempre. */
+    function saveLevel() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id    = (int) ($_POST['id'] ?? 0);
+        $name  = $this->text('name', 60);
+        $text  = $this->text('description', 160);
+        $color = strtoupper(trim((string) ($_POST['color'] ?? '')));
+        $raw   = trim((string) ($_POST['power'] ?? ''));
+        $power = ctype_digit($raw) ? (int) $raw : -1;
+
+        $level = $id > 0 ? $this->getLevel([$id, $this->cid]) : null;
+        if ($id > 0 && !$level) return ['status' => 404, 'message' => 'Ese nivel no es de tu empresa.'];
+
+        if ($name === null) return $this->invalid('name', 'Ponle nombre al nivel.');
+        if (in_array(mb_strtolower($name), ['root', 'propietario'], true)) return $this->invalid('name', 'Ese nombre es de un nivel de Huubie. Elige otro.');
+        if ($this->levelNameTaken([$this->cid, $name, $id])) return $this->invalid('name', 'Ya tienes un nivel con ese nombre.');
+
+        if ($level && $power !== (int) $level['power']) {
+            $roles = $this->countLevelRoles([$id]);
+            if ($roles > 0) return $this->invalid('power', 'Tiene ' . $roles . ($roles === 1 ? ' rol' : ' roles') . ': el número de poder no se mueve. Pásalos a otro nivel primero.');
+        }
+
+        if ($power < 2 || $power > 99) return $this->invalid('power', 'El poder va del 2 al 99. El 1 es del Propietario.');
+        if ($this->levelPowerTaken([$this->cid, $power, $id])) return $this->invalid('power', 'Ya tienes un nivel con el poder ' . $power . '.');
+        if (!preg_match('/^#[0-9A-F]{6}$/', $color)) return $this->invalid('color', 'Elige un color.');
+
+        $ok = $level
+            ? $this->updateLevel([$power, $name, $color, $text, $id, $this->cid])
+            : $this->insertLevel([$this->cid, $power, $name, $color, $text]);
+
+        if ($ok !== true) return ['status' => 500, 'message' => 'No se pudo guardar el nivel.'];
+
+        return ['status' => 200, 'message' => $level ? 'Nivel guardado.' : 'Nivel ' . $name . ' creado.'];
+    }
+
+    // Uno con roles no se apaga: esos roles se quedarian en un nivel que no se da.
+    function toggleLevel() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id     = (int) ($_POST['id'] ?? 0);
+        $active = (int) ($_POST['active'] ?? 0) === 1 ? 1 : 0;
+
+        if (!$this->getLevel([$id, $this->cid])) return ['status' => 404, 'message' => 'Ese nivel no es de tu empresa.'];
+
+        if ($active === 0) {
+            $roles = $this->countLevelRoles([$id]);
+            if ($roles > 0) return ['status' => 400, 'message' => 'Tiene ' . $roles . ($roles === 1 ? ' rol' : ' roles') . '. Pásalos a otro nivel antes de apagarlo.'];
+        }
+
+        $ok = $this->setLevelActive([$active, $id, $this->cid]) === true;
+
+        return ['status' => $ok ? 200 : 500, 'message' => $ok ? ($active ? 'Nivel encendido.' : 'Nivel apagado.') : 'No se pudo cambiar el estado.'];
+    }
+
+    // Solo sin roles y sin acciones criticas que lo pidan como minimo.
+    function deleteLevel() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id    = (int) ($_POST['id'] ?? 0);
+        $level = $this->getLevel([$id, $this->cid]);
+
+        if (!$level) return ['status' => 404, 'message' => 'Ese nivel no es de tu empresa.'];
+
+        $roles = $this->countLevelRoles([$id]);
+        if ($roles > 0) return ['status' => 400, 'message' => 'Tiene ' . $roles . ($roles === 1 ? ' rol' : ' roles') . '. Pásalos a otro nivel antes de eliminarlo.'];
+
+        $rules = $this->countLevelRules([$id, $this->cid]);
+        if ($rules > 0) return ['status' => 400, 'message' => ($rules === 1 ? '1 acción crítica lo pide' : $rules . ' acciones críticas lo piden') . ' como nivel mínimo. Cámbialas primero.'];
+
+        $ok = $this->deleteLevel([$id, $this->cid]) === true;
+
+        return ['status' => $ok ? 200 : 500, 'message' => $ok ? 'Nivel ' . $level['name'] . ' eliminado.' : 'No se pudo eliminar el nivel.'];
+    }
+
+    // ================================================= Acciones críticas
+
+    /*  Las acciones que piden un segundo visto bueno, con lo que la empresa
+        decidio de cada una. Las de Huubie de un modulo que la empresa no
+        contrato no salen. key: si la empresa ya puso su contraseña de
+        seguridad y cuando. modules: para elegir el de una accion propia. */
+    function criticalActions() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        return ['status' => 200, 'data' => [
+            'actions' => $this->criticalRows(),
+            'modules' => array_map(function ($m) {
+                return ['id' => (int) $m['id'], 'name' => (string) $m['name'], 'icon' => (string) ($m['icon'] ?: 'layout-grid')];
+            }, Plan::modules()),
+            'key'     => $this->keyState(),
+        ]];
+    }
+
+    private function criticalRows() {
+        $mine  = array_map('intval', array_column(Plan::modules(), 'id'));
+        $owner = $this->getOwnerLevel();
+        $out   = [];
+
+        foreach ($this->listCriticalActions([$this->cid, $this->cid]) as $a) {
+            $system = $a['company_id'] === null;
+
+            if ($system && $a['module_id'] !== null && !in_array((int) $a['module_id'], $mine, true)) continue;
+
+            $out[] = [
+                'id'       => (int) $a['id'],
+                'name'     => (string) $a['name'],
+                'text'     => trim((string) ($a['description'] ?? '')),
+                'module'   => $a['module_id'] === null ? null : ['id' => (int) $a['module_id'], 'name' => (string) $a['module_name'], 'icon' => (string) ($a['module_icon'] ?: 'layout-grid')],
+                'system'   => $system ? 1 : 0,
+                'min'      => $a['min_level_id'] !== null ? (int) $a['min_level_id'] : ($owner ? (int) $owner['id'] : 0),
+                'password' => (int) $a['needs_password'] === 1 ? 1 : 0,
+                'active'   => (int) $a['is_active'] === 1 ? 1 : 0,
+            ];
+        }
+
+        return $out;
+    }
+
+    private function keyState() {
+        $key = $this->getSecurityKey([$this->cid]);
+        return ['set' => $key ? 1 : 0, 'day' => $key ? (string) $key['day'] : ''];
+    }
+
+    // Una que la empresa ve (de Huubie o suya), con su regla.
+    private function criticalAction($id) {
+        foreach ($this->criticalRows() as $a) {
+            if ($a['id'] === $id) return $a;
+        }
+        return null;
+    }
+
+    /*  Crea una accion propia o guarda una. De las de Huubie solo se decide el
+        nivel minimo y si pide contraseña: el nombre y lo que protege son los
+        de Huubie. */
+    function saveCritical() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id     = (int) ($_POST['id'] ?? 0);
+        $action = $id > 0 ? $this->criticalAction($id) : null;
+
+        if ($id > 0 && !$action) return ['status' => 404, 'message' => 'Esa acción no está disponible para tu empresa.'];
+
+        $system = $action && $action['system'];
+        $minId  = (int) ($_POST['min_level_id'] ?? 0);
+        $pass   = (int) ($_POST['needs_password'] ?? 0) === 1 ? 1 : 0;
+        $min    = $this->getUsableLevel([$minId, $this->cid]);
+
+        if (!$min) return $this->invalid('min_level_id', 'Elige el nivel mínimo.');
+        if ((int) $min['is_active'] !== 1 && (!$action || $action['min'] !== $minId)) return $this->invalid('min_level_id', 'Ese nivel está apagado. Elige otro.');
+
+        $name   = null;
+        $text   = null;
+        $module = null;
+
+        if (!$system) {
+            $name   = $this->text('name', 100);
+            $text   = $this->text('description', 160);
+            $module = (int) ($_POST['module_id'] ?? 0) ?: null;
+
+            if ($name === null) return $this->invalid('name', 'Ponle nombre a la acción.');
+            if ($this->criticalNameTaken([$this->cid, $name, $id])) return $this->invalid('name', 'Ya hay una acción crítica con ese nombre.');
+
+            if ($module !== null && !in_array($module, array_map('intval', array_column(Plan::modules(), 'id')), true)) {
+                return $this->invalid('module_id', 'Elige un módulo de tu plan.');
+            }
+        }
+
+        $user = (int) Session::user();
+
+        return $this->transaction(function () use ($id, $action, $system, $minId, $pass, $name, $text, $module, $user) {
+            if ($id === 0) {
+                $this->insertCriticalAction([$this->cid, $name, $text, $module]);
+
+                $id = $this->qLastInsertId();
+                if (!$id) throw new \Exception('No se pudo obtener el id de la acción creada');
+            } elseif (!$system) {
+                $this->updateCriticalAction([$name, $text, $module, $id, $this->cid]);
+            }
+
+            $active = $action ? $action['active'] : 1;
+            $this->saveCriticalRule([$this->cid, $id, $minId, $pass, $active, $user]);
+
+            return ['status' => 200, 'message' => $action ? 'Acción guardada.' : 'Acción crítica creada.', 'id' => (int) $id];
+        });
+    }
+
+    /*  Apagada, la accion ya no pide segundo visto bueno: la decide solo el
+        permiso normal del rol. Se conserva lo que estaba elegido. */
+    function toggleCritical() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id     = (int) ($_POST['id'] ?? 0);
+        $active = (int) ($_POST['active'] ?? 0) === 1 ? 1 : 0;
+        $action = $this->criticalAction($id);
+
+        if (!$action) return ['status' => 404, 'message' => 'Esa acción no está disponible para tu empresa.'];
+
+        $ok = $this->saveCriticalRule([$this->cid, $id, $action['min'], $action['password'], $active, (int) Session::user()]) === true;
+
+        return ['status' => $ok ? 200 : 500, 'message' => $ok ? ($active ? 'Ahora «' . $action['name'] . '» pide visto bueno.' : '«' . $action['name'] . '» ya no pide visto bueno.') : 'No se pudo cambiar el estado.'];
+    }
+
+    // Solo las propias: las de Huubie se apagan, no se borran.
+    function deleteCritical() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $id     = (int) ($_POST['id'] ?? 0);
+        $action = $this->criticalAction($id);
+
+        if (!$action || $action['system']) return ['status' => 404, 'message' => 'Esa acción no es de tu empresa.'];
+
+        return $this->transaction(function () use ($id, $action) {
+            $this->deleteCriticalRule([$this->cid, $id]);
+            $this->deleteCriticalAction([$id, $this->cid]);
+
+            return ['status' => 200, 'message' => 'Acción «' . $action['name'] . '» eliminada.'];
+        });
+    }
+
+    /*  La contraseña de seguridad de la empresa: la que piden las acciones
+        criticas. Para ponerla o cambiarla, el dueño confirma con la suya. */
+    function saveSecurityKey() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        // Sin trim: se compara tal cual se escribe, igual que al entrar.
+        $key     = (string) ($_POST['key'] ?? '');
+        $again   = (string) ($_POST['key_confirmation'] ?? '');
+        $current = (string) ($_POST['current'] ?? '');
+
+        if (mb_strlen($key) < self::KEY_MIN) return $this->invalid('key', 'Usa al menos ' . self::KEY_MIN . ' caracteres.');
+        if (mb_strlen($key) > 72)            return $this->invalid('key', 'Usa máximo 72 caracteres.');
+        if ($key !== $again)                 return $this->invalid('key_confirmation', 'Las contraseñas no coinciden.');
+
+        $hash = $this->getUserPasswordHash([(int) Session::user()]);
+
+        if ($current === '')                                return $this->invalid('current', 'Escribe tu contraseña para confirmar.');
+        if ($hash === '' || !password_verify($current, $hash)) return $this->invalid('current', 'Tu contraseña no es correcta.');
+
+        $ok = $this->saveSecurityKey([$this->cid, password_hash($key, PASSWORD_DEFAULT), (int) Session::user()]) === true;
+
+        return ['status' => $ok ? 200 : 500, 'message' => $ok ? 'Contraseña de seguridad guardada.' : 'No se pudo guardar la contraseña.', 'key' => $ok ? $this->keyState() : null];
+    }
+
+    /*  ¿Este rol puede hacer esta accion? La misma cuenta que hara el
+        servidor al ejecutarla: no ejecuta nada.
+          off      la accion esta apagada: basta el permiso normal del rol
+          nolevel  el rol no tiene nivel: no la hace
+          denied   su nivel no alcanza el minimo
+          nokey    alcanza, pide contraseña y la empresa aun no la pone
+          key      alcanza y pide la contraseña de seguridad
+          ok       alcanza y no pide contraseña */
+    function simulateCritical() {
+        if (!$this->hasRoleLevels()) return $this->noLevels();
+
+        $roleId = (int) ($_POST['role_id'] ?? 0);
+        $role   = null;
+
+        foreach ($this->companyRoles(false) as $r) {
+            if ((int) $r['id'] === $roleId) $role = $r;
+        }
+
+        $action = $this->criticalAction((int) ($_POST['action_id'] ?? 0));
+
+        if (!$role)   return $this->invalid('role_id', 'Elige un rol de la lista.');
+        if (!$action) return $this->invalid('action_id', 'Elige una acción de la lista.');
+
+        $place  = $this->listRolePlaces([$roleId])[$roleId] ?? null;
+        $power  = $place && $place['power'] !== null ? (int) $place['power'] : null;
+        $min    = $this->getUsableLevel([$action['min'], $this->cid]);
+        $minPow = $min ? (int) $min['power'] : 1;
+        $key    = $this->keyState();
+
+        if (!$action['active'])                     $state = 'off';
+        elseif ($power === null)                    $state = 'nolevel';
+        elseif ($power > $minPow)                   $state = 'denied';
+        elseif ($action['password'] && !$key['set']) $state = 'nokey';
+        elseif ($action['password'])                $state = 'key';
+        else                                        $state = 'ok';
+
+        return ['status' => 200, 'data' => [
+            'state'  => $state,
+            'role'   => ['id' => $roleId, 'name' => (string) $role['name'], 'power' => $power, 'level' => $place ? (int) $place['level_id'] : 0],
+            'action' => ['id' => $action['id'], 'name' => $action['name'], 'active' => $action['active'], 'password' => $action['password'], 'min' => $action['min'], 'min_power' => $minPow, 'min_name' => $min ? (string) $min['name'] : ''],
+            'key'    => $key,
+        ]];
     }
 
     // Un rol propio de la empresa (los del sistema no se editan aqui).
