@@ -60,3 +60,7 @@ impresion/node_modules/
 impresion/dist/
 # Su instalador para el enlace de descarga de pro (lo copia npm run instalador; en el servidor se sube a mano).
 pro/descargas/*.exe
+
+# Documentacion de trabajo (planes, propuestas, informes): se queda en la PC, no viaja al repo.
+# Aplica a cualquier carpeta llamada docs, en cualquier nivel.
+docs/

@@ -322,7 +322,7 @@ class OrderForm extends Templates {
         Lo primero, como alpha (requireOpenShift): el turno de hoy (edit_turn).
         Un pagado (como alpha › editOrderPaid) pide antes la contraseña de un
         Dueño o Supervisor (orderDetail.editPaid). Con ella (paid_pass) y ask = false se abre
-        aquí; sin entregar, porque el entregado solo cambia la entrega. */
+        aquí. El pagado y entregado ya no se edita (core::paidOpenBlock: can.edit_paid = false). */
     async editable(id, ask = true) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -335,7 +335,7 @@ class OrderForm extends Templates {
         }
 
         if (data.can && !data.can.edit && data.can.edit_paid) {
-            if (ask || !data.can.paid_pass || Number(data.order.delivery_status) === 1) {
+            if (ask || !data.can.paid_pass) {
                 orderDetail.editPaid(id);
                 return null;
             }

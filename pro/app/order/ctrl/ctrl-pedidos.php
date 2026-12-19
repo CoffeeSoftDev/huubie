@@ -289,8 +289,8 @@ class ctrl extends core {
 
         if (in_array('update', $actions, true) && $this->editBlock($o) === '' && $may('edit')) {
             $menu[] = ['icon' => 'icon-pencil', 'text' => 'Editar', 'onclick' => "orderForm.edit({$id})"];
-        } elseif (in_array('update', $actions, true) && $statusId === self::PAID && $this->deliveryBlock($o) === '' && $may('edit')) {
-            // Pagado (como alpha): primero la contraseña; sin entregar se agregan productos, entregado solo la entrega.
+        } elseif (in_array('update', $actions, true) && $this->paidOpenBlock($o) === '' && $may('edit')) {
+            // Pagado sin entregar (como alpha): primero la contraseña y luego se agregan productos. El entregado ya no se edita.
             $menu[] = ['icon' => 'icon-lock', 'text' => 'Editar', 'onclick' => "orderDetail.editPaid({$id})"];
         }
 
@@ -1144,8 +1144,8 @@ class ctrl extends core {
         autoriza un Dueño o Supervisor con SU contraseña, ANTES de abrir nada,
         para no descubrir una mal escrita después de capturar. Correcta, deja
         el pase de ese pedido con quién autorizó (core::grantPaidPass), que
-        revisan editOrder y editPaidOrder al guardar.
-        delivered: entregado = solo la ventana de la entrega. */
+        revisan editOrder y editPaidOrder al guardar. El entregado ya no se
+        edita (core::paidOpenBlock). */
     public function verifyPaidEdit() {
         $fail = $this->need('update', 'editar pedidos') ?: $this->needBranch();
         if ($fail) return $fail;
@@ -1161,7 +1161,7 @@ class ctrl extends core {
         if (!$order) return $this->fail(404, "El pedido P{$id} no existe en " . $this->scope()['branch'] . '.');
         if ((int) $order['sale_status_id'] !== self::PAID) return $this->fail(409, 'El pedido ya no está pagado: vuelve a abrirlo para editarlo.');
 
-        $block = $this->deliveryBlock($order);
+        $block = $this->paidOpenBlock($order);
         if ($block !== '') return $this->fail(409, $block);
 
         $user = $this->needBossKey('editar el pedido');
@@ -1169,7 +1169,7 @@ class ctrl extends core {
 
         $this->grantPaidPass($id, $user);
 
-        return $this->ok("Autorizó {$user['name']}.", ['id' => $id, 'delivered' => (int) $order['delivery_status'] === 1]);
+        return $this->ok("Autorizó {$user['name']}.", ['id' => $id]);
     }
 
     // «Pedido editado» por WhatsApp con lo que cambió de la entrega, como editOrder (solo si ya salió «Pedido nuevo»). Nunca tumba el guardado.

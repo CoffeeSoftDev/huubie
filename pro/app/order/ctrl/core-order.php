@@ -816,9 +816,19 @@ class core extends mdl {
         $status = (int) $o['sale_status_id'];
 
         if ($status === self::CANCELLED) return 'Un pedido cancelado no se edita.';
+        if ((int) $o['delivery_status'] === 1) return 'Un pedido entregado no se edita.';
         if ($status === self::PAID)      return 'Un pedido pagado no se edita.';
         if ($status !== self::QUOTE && $status !== self::PENDING) return 'Este pedido no se puede editar en su estado actual.';
-        if ((int) $o['delivery_status'] === 1) return 'Un pedido entregado no se edita.';
+
+        return '';
+    }
+
+    /*  '' = el «Editar» de un pagado se ofrece (con la contraseña de un Dueño
+        o Supervisor). El entregado ya no se edita: ni productos ni entrega
+        (19/12/2026, lista Pedidos TPV). */
+    protected function paidOpenBlock($o) {
+        if ((int) $o['sale_status_id'] !== self::PAID) return 'El pedido no está pagado.';
+        if ((int) $o['delivery_status'] === 1)         return 'Un pedido entregado no se edita.';
 
         return '';
     }
@@ -1673,8 +1683,8 @@ class core extends mdl {
 
         if ($delivery === '' && $isPaid && !$boss) $delivery = 'La entrega de un pedido pagado la edita Dueño o Supervisor.';
 
-        // «Editar» un pagado (como alpha): quien edita pedidos, con la contraseña de un Dueño o Supervisor. paid_pass = ya autorizó (paidPass).
-        $paidEdit = !$update ? 'Tu rol no puede editar pedidos.' : (!$isPaid ? 'El pedido no está pagado.' : $this->deliveryBlock($order));
+        // «Editar» un pagado sin entregar (como alpha): quien edita pedidos, con la contraseña de un Dueño o Supervisor. paid_pass = ya autorizó (paidPass).
+        $paidEdit = !$update ? 'Tu rol no puede editar pedidos.' : $this->paidOpenBlock($order);
 
         // Quitar el descuento es editarlo: «Editar descuento» (17/12/2026, el Dueño).
         $undiscount = in_array(self::EDIT_DISCOUNT, $actions, true) ? $this->undiscountBlock($order) : 'Solo el Dueño cambia o quita un descuento.';

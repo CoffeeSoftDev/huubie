@@ -555,7 +555,7 @@ class OrderDetail extends Templates {
             focus: false,   // el único campo es el comentario de la bitácora: abre sin el cursor ahí
             // El de otra sucursal dice de cuál es y si ahí se puede cambiar (reglas de alpha), también en el calendario.
             info: !data.can ? '' : data.foreign ? (data.can.foreign_reason || '') : !this.editable ? ''
-                : !data.can.edit ? (data.can.edit_paid ? this.paidEditInfo(data.order) : (data.can.edit_reason || ''))
+                : !data.can.edit ? (data.can.edit_paid ? this.paidEditInfo() : (data.can.edit_reason || ''))
                 : (data.can.lock_reason || data.can.money_reason || ''),
             body: `
                 <div id="orderDetailsContainer" class="flex flex-col lg:flex-row gap-[16px] p-[20px] max-h-[70vh] overflow-y-auto">
@@ -745,7 +745,7 @@ class OrderDetail extends Templates {
         if (can.delivery_state) main.push(btn('ord-deliver', 'package-check', 'Estado de entrega', `orderDetail.deliveryState(${id}, { state: ${Number(o.delivery_status) || 0}, fromDetail: true })`));
 
         if (this.editable && can.edit) side.push(btn('ord-act', 'pencil-line', 'Editar pedido', `orderDetail.editOrder(${id})`));
-        else if (this.editable && can.edit_paid) side.push(btn('ord-act', 'lock', 'Editar pedido', `orderDetail.editPaid(${id}, { fromDetail: true })`, this.paidEditInfo(o)));
+        else if (this.editable && can.edit_paid) side.push(btn('ord-act', 'lock', 'Editar pedido', `orderDetail.editPaid(${id}, { fromDetail: true })`, this.paidEditInfo()));
 
         // Como alpha (Eliminar descuento): el total vuelve al subtotal.
         if (!this.limited && can.remove_discount) side.push(btn('ord-act', 'percent', 'Quitar descuento', `orderDetail.removeDiscount(${id}, { fromDetail: true })`));
@@ -1585,20 +1585,19 @@ class OrderDetail extends Templates {
 
     // -- Editar un pagado --
 
-    // Lo que deja «Editar» en un pagado, como alpha: sin entregar se agregan productos; entregado, solo la entrega.
-    paidEditInfo(o) {
-        return Number(o && o.delivery_status) === 1
-            ? 'Pedido pagado y entregado: editarlo lo autoriza Dueño o Supervisor con su contraseña y solo cambia los datos de entrega.'
-            : 'Pedido pagado: editarlo lo autoriza Dueño o Supervisor con su contraseña. Puedes agregar productos; lo ya cobrado queda fijo.';
+    // Lo que deja «Editar» en un pagado sin entregar (el entregado ya no se edita: core::paidOpenBlock).
+    paidEditInfo() {
+        return 'Pedido pagado: editarlo lo autoriza Dueño o Supervisor con su contraseña. Puedes agregar productos; lo ya cobrado queda fijo.';
     }
 
-    /*  «Editar» un pedido pagado (alpha › editOrderPaid): primero el turno de
-        hoy y, siempre, la contraseña de un Dueño o Supervisor («Quién
-        autoriza», lsPaidAuthorizers), antes de abrir nada. Correcta, el ctrl
-        deja un pase para ese pedido (verifyPaidEdit) y se abre lo que alpha
-        deja editar: sin entregar, la captura (orderForm.edit, sin volver a
-        pedirla); entregado, la ventana de la entrega. La bitácora anota quién
-        autorizó al guardar. Si vino del detalle y se cancela, lo vuelve a abrir. */
+    /*  «Editar» un pedido pagado y SIN entregar (alpha › editOrderPaid):
+        primero el turno de hoy y, siempre, una contraseña antes de abrir nada.
+        El Cajero elige quién autoriza («Quién autoriza», lsPaidAuthorizers) y
+        escribe la de esa persona; si quien opera ya es Dueño o Supervisor,
+        escribe la suya, sin elegir. Correcta, el ctrl deja un pase para ese
+        pedido (verifyPaidEdit) y se abre la captura (orderForm.edit, sin volver
+        a pedirla). La bitácora anota quién autorizó al guardar. Si vino del
+        detalle y se cancela, lo vuelve a abrir. */
     async editPaid(id, opts = {}) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -1640,13 +1639,23 @@ class OrderDetail extends Templates {
             return;
         }
 
-        // Como «Autorizar descuento»: quien opera sale elegido si autoriza; con uno solo, ese.
-        const me    = people.find((p) => Number(p.id) === Number(auth.me));
-        const pick  = me ? me.id : (people.length === 1 ? people[0].id : '');
-        const given = Number(o.delivery_status) === 1;
-        const back  = () => (opts.fromDetail ? this.show(id) : null);
+        // Quien opera ya es Dueño o Supervisor: se autoriza él mismo, sin elegir. Elegir solo lo hace el Cajero.
+        const me   = people.find((p) => Number(p.id) === Number(auth.me));
+        const pick = people.length === 1 ? people[0].id : '';
+        const back = () => (opts.fromDetail ? this.show(id) : null);
 
         if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        const json = me
+            ? [
+                { id: 'pk_text', tipo: 'html', class: 'w-full', html: '<p class="text-[13px] text-gray-600 mb-0">Para editar este pedido pagado, confirma con tu contraseña.</p>' },
+                { id: 'pk_key', lbl: 'Tu contraseña', tipo: 'text', required: true, class: 'w-full', ph: '••••••••', help: 'La misma con la que entras a Huubie.' }
+            ]
+            : [
+                { id: 'pk_text', tipo: 'html', class: 'w-full', html: '<p class="text-[13px] text-gray-600 mb-0">Para editar este pedido, un Dueño o Supervisor lo autoriza con su contraseña.</p>' },
+                { id: 'pk_user', lbl: 'Quién autoriza', tipo: 'select', required: true, class: 'w-full', empty: '— Elige —', value: pick, data: people.map((p) => ({ id: p.id, valor: p.name })) },
+                { id: 'pk_key', lbl: 'Su contraseña', tipo: 'text', required: true, class: 'w-full', ph: '••••••••', help: 'La de quien autoriza.' }
+            ];
 
         this.csModal({
             id:         'modalOrderPaidKey',
@@ -1656,13 +1665,9 @@ class OrderDetail extends Templates {
             width:      'max-w-md',
             saveText:   'Continuar',
             cancelText: 'Cancelar',
-            info:       given ? 'Ya se entregó: solo cambia la entrega.' : 'Puedes agregar productos; lo cobrado queda fijo.',
-            json: [
-                { id: 'pk_text', tipo: 'html', class: 'w-full', html: '<p class="text-[13px] text-gray-600 mb-0">Para editar este pedido, un Dueño o Supervisor lo autoriza con su contraseña.</p>' },
-                { id: 'pk_user', lbl: 'Quién autoriza', tipo: 'select', required: true, class: 'w-full', empty: '— Elige —', value: pick, data: people.map((p) => ({ id: p.id, valor: p.name })) },
-                { id: 'pk_key', lbl: 'Su contraseña', tipo: 'text', required: true, class: 'w-full', ph: '••••••••', help: 'La de quien autoriza.' }
-            ],
-            onSave: (values, close) => this.checkPaidKey(id, values, close, opts, back)
+            info:       'Puedes agregar productos; lo cobrado queda fijo.',
+            json:       json,
+            onSave:     (values, close) => this.checkPaidKey(id, me ? Object.assign({}, values, { pk_user: me.id }) : values, close, opts, back)
         });
 
         orderPay.onDismiss('modalOrderPaidKey', back);
@@ -1677,10 +1682,49 @@ class OrderDetail extends Templates {
                 $('#modalOrderPaidKey .cs-modal-save').trigger('click');
             });
 
+        this.passEye('#pk_key');
+
+        if (me) return $('#pk_key').trigger('focus');
+
         this.authSelect(people);
 
         if (pick) $('#pk_key').trigger('focus');
         else this.focusAuth();
+    }
+
+    // -- Ojo de contraseña --
+
+    /*  El ojito para revisar lo escrito (como configuracion.js › cfgPassField).
+        Envuelve el campo: su ayuda (<p>) queda como hermana del envoltorio
+        (passHelp). mousedown sin foco: el cursor sigue en la contraseña. */
+    passEye(selector) {
+        const field = $(selector);
+
+        if (!field.length) return;
+
+        // title con .attr: en las props de $('<button>', {...}) jQuery lo toma como el popover $.fn.title.
+        const eye = $('<button>', { type: 'button', class: 'ord-pass-eye', tabindex: -1 })
+            .attr({ title: 'Ver contraseña', 'aria-label': 'Ver contraseña' })
+            .html('<i data-lucide="eye"></i>');
+
+        field.addClass('ord-pass-input').wrap('<div class="relative"></div>').after(eye);
+
+        eye.on('mousedown', (e) => e.preventDefault()).on('click', () => {
+            const show  = field.attr('type') === 'password';
+            const label = show ? 'Ocultar contraseña' : 'Ver contraseña';
+
+            field.attr('type', show ? 'text' : 'password');
+            eye.attr({ title: label, 'aria-label': label }).html(`<i data-lucide="${show ? 'eye-off' : 'eye'}"></i>`);
+
+            if (window.lucide) lucide.createIcons();
+        });
+
+        if (window.lucide) lucide.createIcons();
+    }
+
+    // La ayuda bajo un campo con ojito (passEye lo envolvió).
+    passHelp(field) {
+        return field.closest('.relative').next('p');
     }
 
     // El foco en «Quién autoriza»: con select2 lo recibe su caja, no el <select> escondido.
@@ -1743,7 +1787,7 @@ class OrderDetail extends Templates {
         const user  = String(values.pk_user || '');
         const key   = String(values.pk_key || '');
         const field = $('#pk_key');
-        const say   = (text) => field.next('p').removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
+        const say   = (text) => this.passHelp(field).removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
         const wrong = (text) => {
             say(text);
             field.val('').trigger('focus');
@@ -1782,8 +1826,6 @@ class OrderDetail extends Templates {
 
             return back();
         }
-
-        if (data.delivered) return this.editDelivery(id, Object.assign({}, opts, { paid: true }));
 
         orderForm.edit(id, false);
     }

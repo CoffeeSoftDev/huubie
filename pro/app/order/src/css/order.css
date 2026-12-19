@@ -684,6 +684,13 @@ body.dark-mode .ord-branch-turn.is-none { color: #A8A29E; background: rgba(255, 
 #modalOrderPaidKey .select2-selection__rendered { display: flex !important; align-items: center; height: 36px; }
 #modalOrderPaidKey .select2-results__option { padding: 6px 12px; }
 
+/* -- Ojo de contraseña (OrderDetail.passEye): el botón dentro del campo, a la derecha -- */
+#modalOrderPaidKey .ord-pass-input { padding-right: 40px; }
+.ord-pass-eye { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 9999px; background: transparent; color: #9CA3AF; cursor: pointer; transition: color .15s ease; }
+.ord-pass-eye:hover { color: #4B5563; }
+.ord-pass-eye svg { width: 17px; height: 17px; }
+body.dark-mode .ord-pass-eye:hover { color: #E5E7EB; }
+
 /* -- Captura: pestaña «Datos del pedido» (OrderForm.ticketForm) --
    Los campos sin encabezado (la pestaña ya dice qué es), el cliente con
    «Nuevo», la dirección y la nota del pedido, «Continuar con la captura» a todo
