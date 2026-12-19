@@ -271,7 +271,8 @@ a.cp-btn-icon--text {
     font-size: 1rem !important;
 }
 
-#headerCatalogo .cp-pagina-subtitulo {
+#headerCatalogo .cp-pagina-subtitulo,
+#headerPromociones .cp-pagina-subtitulo {
     font-size: 1rem;
 }
 
@@ -1565,6 +1566,34 @@ body.dark-mode .cp-rej-caro {
    el elegido en blanco); días en círculos; etiquetas de lo elegido; «Así
    queda» al pie. button.X y no .X: el preflight de Tailwind CDN pisa
    [type=button]. */
+
+/* La X de cerrar del formulario: el modal es ancho y la × de csModal (text-xl)
+   quedaba chica para atinarle. Caja de 40px con fondo al pasar el cursor; la X
+   se dibuja con dos trazos (la × de Lexend sale diminuta aunque se agrande la letra). */
+#modalPromotion button.cs-modal-x {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    font-size: 0;
+    border-radius: 10px;
+    transition: background-color .15s ease, color .15s ease;
+}
+#modalPromotion button.cs-modal-x::before,
+#modalPromotion button.cs-modal-x::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 20px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+}
+#modalPromotion button.cs-modal-x::before { transform: translate(-50%, -50%) rotate(45deg); }
+#modalPromotion button.cs-modal-x::after  { transform: translate(-50%, -50%) rotate(-45deg); }
+#modalPromotion button.cs-modal-x:hover { background: #F1F5F9; color: #334155; }
+
 .cp-promo-seg {
     display: inline-flex;
     flex-wrap: wrap;
@@ -1623,14 +1652,17 @@ body.dark-mode .cp-rej-caro {
 .cp-promo-hint { margin: 6px 0 0; font-size: 12px; color: #9CA3AF; }
 .cp-promo-hint:empty { display: none; }
 
-.cp-promo-when { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+/* Días a todo lo ancho y Horario debajo: en dos columnas los días quedaban apretados. */
+.cp-promo-when { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .cp-promo-days { display: flex; gap: 6px; }
 
 button.cp-promo-day {
-    width: 34px;
+    flex: 1 1 0;
+    min-width: 0;
     height: 34px;
+    padding: 0 4px;
     border: 1px solid #D1D5DB;
-    border-radius: 50%;
+    border-radius: 8px;
     background: #FFFFFF;
     font-size: 13px;
     font-weight: 600;
@@ -1677,7 +1709,7 @@ button.cp-promo-day.is-active {
 .daterangepicker .ranges li.active { background-color: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
 
 @media (max-width: 640px) {
-    .cp-promo-when { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cp-promo-when { grid-template-columns: minmax(0, 1fr); }
 }
 
 body.dark-mode .cp-promo-seg { background: var(--dk-bg, #111928); border-color: var(--dk-line, #374151); }
@@ -2176,3 +2208,75 @@ body.dark-mode .select2-results__option--highlighted .cp-promo-s2-opt small { co
 body.dark-mode button.cp-promo-navbtn { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text, #F3F4F6); }
 body.dark-mode .cp-promo-card-ico,
 body.dark-mode #modalPromotion .cp-choice-ico { background: var(--dk-line, #374151); color: var(--dk-text-soft, #D1D5DB); }
+
+/* Promociones: root sin empresa elegida (App.pickCompany). */
+.cp-promo-empresa { align-items: center; padding: 16px 18px; }
+.cp-promo-empresa-btn {
+    flex: none;
+    padding: 8px 16px;
+    border-radius: 8px;
+    background: rgb(var(--brand-600, 80 48 165));
+    color: #fff !important;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none !important;
+    white-space: nowrap;
+}
+.cp-promo-empresa-btn:hover { filter: brightness(1.08); }
+
+/* Promociones › A qué aplica: la empresa no tiene productos o categorías que elegir. */
+.cp-promo-pick-vacio { margin-top: 8px; }
+
+/* Promociones › Cuándo: un solo día (Desde = Hasta) en lugar de los botones de días. */
+.cp-promo-oneday-text {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid #E5E7EB;
+    border-radius: 10px;
+    background: #F9FAFB;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #111827;
+}
+.cp-promo-oneday-text svg { flex: none; width: 16px; height: 16px; color: rgb(var(--brand-600, 80 48 165)); }
+body.dark-mode .cp-promo-oneday-text { background: var(--dk-bg, #111928); border-color: var(--dk-line, #374151); color: var(--dk-text, #F9FAFB); }
+
+/* Promociones › Reglas: bloques Cupón y Límites (layoutRules). */
+.cp-promo-group { margin-top: 16px; }
+.cp-promo-group + .cp-promo-group { padding-top: 16px; border-top: 1px solid #F1F5F9; }
+.cp-promo-group-head { margin-bottom: 10px; }
+.cp-promo-group-head h5 { margin: 0; font-size: 1rem; font-weight: 700; color: #111827; }
+.cp-promo-group-head p { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: #9CA3AF; }
+.cp-promo-group .text-gray-400 { line-height: 1.45; }
+
+/* Cada límite es un renglón: nombre y explicación a la izquierda, el campo a la derecha. */
+.cp-promo-rows { border: 1px solid #E5E7EB; border-radius: 12px; overflow: hidden; }
+.cp-promo-rows > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 160px;
+    grid-template-areas: "lbl inp" "help inp";
+    column-gap: 16px;
+    align-items: center;
+    padding: 12px 14px;
+}
+.cp-promo-rows > div + div { border-top: 1px solid #F1F5F9; }
+.cp-promo-rows > div > label { grid-area: lbl; margin: 0 !important; color: #374151; }
+.cp-promo-rows > div > p { grid-area: help; margin: 2px 0 0 !important; line-height: 1.4; }
+.cp-promo-rows > div > input,
+.cp-promo-rows > div > .relative { grid-area: inp; }
+
+@media (max-width: 520px) {
+    .cp-promo-rows > div { grid-template-columns: minmax(0, 1fr); grid-template-areas: "lbl" "help" "inp"; row-gap: 6px; }
+}
+
+body.dark-mode .cp-promo-group + .cp-promo-group { border-top-color: var(--dk-line, #374151); }
+body.dark-mode .cp-promo-group-head h5,
+body.dark-mode .cp-promo-rows > div > label { color: var(--dk-text, #F9FAFB); }
+body.dark-mode .cp-promo-rows { border-color: var(--dk-line, #374151); }
+body.dark-mode .cp-promo-rows > div + div { border-top-color: var(--dk-line, #374151); }
+/* El título del bloque ya dice «Cupón»: la etiqueta del campo queda solo para lectores de pantalla. */
+.cp-promo-coupon > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.cp-promo-rows > div { padding: 10px 14px; }

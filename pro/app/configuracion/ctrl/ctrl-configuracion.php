@@ -35,7 +35,7 @@ class ctrl extends configMdl {
         'branches', 'saveBranch', 'toggleBranch',
         'users', 'saveUser', 'saveUserPhoto', 'toggleUser',
         'roles', 'getRole', 'saveRole', 'toggleRole', 'compareRoles',
-        'billing', 'checkout', 'portal', 'plans', 'changePlan',
+        'billing', 'checkout', 'portal', 'plans', 'changePlan', 'applyCoupon', 'removeCoupon',
         'homeLayout', 'saveHomeLayout', 'resetHomeLayout',
     ];
 
@@ -930,6 +930,22 @@ class ctrl extends configMdl {
         $modules = [];
         foreach (Plan::modules() as $m) $modules[] = ['name' => $m['name'], 'icon' => $m['icon'] ?: 'layout-grid'];
 
+        $coupon = null;
+        if ($sub) {
+            $coupons = new Coupon();
+            $c = $coupons->pending((new Billing(4))->currentSubscriptionId($this->cid));
+
+            if ($c) {
+                $coupon = [
+                    'code'  => (string) $c['code'],
+                    'label' => $coupons->label($c),
+                    'off'   => $price !== null ? $coupons->discount($c, (float) $price) : null,
+                    // El que puso Huubie (developer) ya esta canjeado: el dueño no lo quita.
+                    'fixed' => (int) $c['redeemed'] === 1 ? 1 : 0,
+                ];
+            }
+        }
+
         $payments = [];
         foreach ($this->listPayments([$this->cid]) as $p) {
             $payments[] = [
@@ -962,6 +978,7 @@ class ctrl extends configMdl {
                 'limits'     => $this->limits(),
                 'payments'   => $payments,
                 'can_pay'    => $this->canPay($state) ? 1 : 0,
+                'coupon'     => $coupon,
                 // La forma de pago se administra en el portal de Stripe: hace
                 // falta que la empresa ya sea su cliente (pago al menos una vez).
                 'can_portal' => Stripe::ready() && $c && !empty($c['stripe_customer_id']) ? 1 : 0,
@@ -988,6 +1005,53 @@ class ctrl extends configMdl {
         );
 
         return $error ? ['status' => 502, 'message' => $error] : ['status' => 200, 'url' => $url];
+    }
+
+    /*  CUPON: el dueño escribe un codigo antes de "Pagar ahora". Solo cuando
+        hay un cobro por hacer (canPay). Se valida y queda pendiente en su
+        suscripcion; el canje se cuenta hasta que el pago se confirma
+        (Billing::activate). Un cupon se usa una vez por empresa. */
+    function applyCoupon() {
+        if (!$this->canPay(Plan::state())) {
+            return ['status' => 403, 'message' => 'Puedes usar un cupón cuando tengas un pago pendiente.'];
+        }
+
+        $subId   = (new Billing(4))->currentSubscriptionId($this->cid);
+        $coupons = new Coupon();
+        $current = $coupons->pending($subId);
+
+        if ($current && (int) $current['redeemed'] === 1) {
+            return ['status' => 409, 'message' => 'Tu suscripción ya tiene el cupón ' . $current['code'] . '.'];
+        }
+
+        $c = $coupons->byCode($_POST['code']);
+        $error = $coupons->error($c);
+        if ($error) return ['status' => 400, 'message' => $error];
+
+        if ($this->existsCompanyCoupon([(int) $c['id'], $this->cid])) {
+            return ['status' => 409, 'message' => 'Tu empresa ya usó ese cupón.'];
+        }
+
+        if ($coupons->assign($subId, (int) $c['id']) !== true) {
+            return ['status' => 500, 'message' => 'No se pudo aplicar el cupón. Inténtalo de nuevo.'];
+        }
+
+        return ['status' => 200, 'message' => 'Cupón aplicado: ' . $coupons->label($c) . ' de descuento en tu próximo pago.'];
+    }
+
+    function removeCoupon() {
+        $subId   = (new Billing(4))->currentSubscriptionId($this->cid);
+        $coupons = new Coupon();
+        $current = $coupons->pending($subId);
+
+        if (!$current) return ['status' => 200, 'message' => 'Sin cupón.'];
+        if ((int) $current['redeemed'] === 1) {
+            return ['status' => 403, 'message' => 'Ese cupón te lo asignó Huubie. Escríbenos si quieres quitarlo.'];
+        }
+
+        $ok = $coupons->assign($subId, null);
+
+        return ['status' => $ok === true ? 200 : 500, 'message' => $ok === true ? 'Cupón quitado.' : 'No se pudo quitar el cupón.'];
     }
 
     /*  "Forma de pago": el portal de cliente de Stripe, donde cambia su

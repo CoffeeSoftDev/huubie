@@ -28,8 +28,7 @@ class ctrl extends core {
                 'bundles'        => $this->qCountBundles($company, $branch),
                 'paymentMethods' => $this->qCountPaymentMethods($company),
                 'bankAccounts'   => $this->qCountBankAccounts($company, $branch),
-                'discounts'      => $this->qCountDiscounts($company),
-                'promotions'     => $this->qCountPromotions($company)
+                'discounts'      => $this->qCountDiscounts($company)
             ],
             'statusFilter' => $filter
         ];

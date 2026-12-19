@@ -26,6 +26,7 @@
 require_once __DIR__ . '/../database/_CRUD.php';
 require_once __DIR__ . '/../helpers/_Message.php';
 require_once __DIR__ . '/_Stripe.php';
+require_once __DIR__ . '/_Coupon.php';
 
 class Billing extends CRUD {
     const IVA = 16;
@@ -60,7 +61,7 @@ class Billing extends CRUD {
     function subscription($id) {
         $sql = $this->_Read("
             SELECT
-                s.id, s.status, s.company_id, s.stripe_subscription_id,
+                s.id, s.status, s.company_id, s.stripe_subscription_id, s.coupon_id,
                 c.name AS company, c.status AS company_status, c.stripe_customer_id,
                 p.name AS plan, p.price, p.currency, p.billing_cycle, p.modules_mode,
                 (SELECT SUM(sm.price) FROM subscription_module sm WHERE sm.subscription_id = s.id) AS modules_price,
@@ -134,6 +135,9 @@ class Billing extends CRUD {
 
         $meta = ['subscription_id' => $sub['id'], 'company_id' => $sub['company_id']];
 
+        list($discount, $error) = $this->couponDiscount($sub, $amount, $currency);
+        if ($error) return [null, $error];
+
         $params = [
             'mode'                => $interval ? 'subscription' : 'payment',
             'success_url'         => $success,
@@ -146,6 +150,8 @@ class Billing extends CRUD {
 
         // La metadata va tambien en lo que nace del pago: las renovaciones
         // llegan por la suscripcion, sin pasar por esta sesion.
+        if ($discount) $params['discounts'] = [['coupon' => $discount]];
+
         if ($interval) $params['subscription_data'] = ['metadata' => $meta];
         else           $params['payment_intent_data'] = ['metadata' => $meta];
 
@@ -155,6 +161,45 @@ class Billing extends CRUD {
         list($session, $error) = Stripe::request('POST', 'checkout/sessions', $params);
 
         return $error ? [null, $error] : [$session['url'], null];
+    }
+
+    /*  El cupon pendiente de la suscripcion (ver _Coupon.php) como cupon de
+        Stripe de una sola vez: solo el primer cobro sale con descuento.
+        Devuelve [id del cupon de Stripe o null, error].
+
+        El que puso el dueño se revisa otra vez aqui (pudo vencer o agotarse
+        desde que lo escribio): si ya no vale, se le quita y se le dice. El
+        que puso el developer ya esta canjeado y se respeta. Un cupon que se
+        come todo el cobro no se puede pagar en linea. */
+    private function couponDiscount($sub, $amount, $currency) {
+        if (empty($sub['coupon_id'])) return [null, null];
+
+        $coupons = new Coupon();
+        $c = $coupons->pending($sub['id']);
+        if (!$c) return [null, null];
+
+        $error = (int) $c['redeemed'] === 1 ? null : $coupons->error($c);
+        if ($error) {
+            $coupons->assign($sub['id'], null);
+            return [null, "Quitamos tu cupón {$c['code']}: {$error} Vuelve a intentar el pago."];
+        }
+
+        if ($coupons->discount($c, $amount) >= $amount) {
+            return [null, "Tu cupón {$c['code']} cubre todo el cobro. Escríbenos para activar tu plan."];
+        }
+
+        $params = ['duration' => 'once', 'name' => 'Cupón ' . $c['code'], 'max_redemptions' => 1];
+
+        if ($c['discount_type'] === 'percent') {
+            $params['percent_off'] = (float) $c['discount_value'];
+        } else {
+            $params['amount_off'] = (int) round((float) $c['discount_value'] * 100);
+            $params['currency']   = $currency;
+        }
+
+        list($coupon, $error) = Stripe::request('POST', 'coupons', $params);
+
+        return $error ? [null, $error] : [$coupon['id'], null];
     }
 
     /*  Cambia lo que cobra una suscripcion de Stripe a partir de su SIGUIENTE
@@ -292,6 +337,13 @@ class Billing extends CRUD {
                     (amount, currency, status, gateway, stripe_id, paid_at, invoice_url, created_at, subscription_id, company_id)
                 VALUES (?, ?, 'paid', 'stripe', ?, NOW(), ?, NOW(), ?, ?)
             ", [$pay['amount'], $pay['currency'], $pay['payment_id'], $pay['invoice_url'], $sub['id'], $sub['company_id']]);
+        }
+
+        // El cupon ya se aplico en este cobro: se cuenta su canje y deja de estar pendiente.
+        if (!empty($sub['coupon_id'])) {
+            $coupons = new Coupon();
+            $coupons->redeem($sub['coupon_id'], $sub['id'], $sub['company_id']);
+            $coupons->assign($sub['id'], null);
         }
 
         if ($this->claim('welcome:' . $sub['id'], 'welcome')) $this->welcome($sub);

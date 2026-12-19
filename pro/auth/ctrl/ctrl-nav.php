@@ -234,9 +234,18 @@ class ctrl extends mdl {
             $byModule[(int) $section['module_id']][] = $section;
         }
 
-        $menu = [];
+        $menu    = [];
+        $modules = Permission::modules();
 
-        foreach (Permission::modules() as $module) {
+        /*  El modulo de la pagina que no se vende (Developer, Plan::FREE) no
+            viene en Permission::modules(): root sin empresa no tiene plan. Si
+            tiene secciones que se le ven (sections() ya paso por permiso y
+            Plan::allows), va primero, para no dejar su pagina sin menu. */
+        if ($hereMod && !empty($byModule[$hereMod]) && !in_array($hereMod, array_map('intval', array_column($modules, 'id')), true)) {
+            array_unshift($modules, $here + ['free' => 1]);
+        }
+
+        foreach ($modules as $module) {
             $id     = (int) $module['id'];
             $loose  = [];
             $bySub  = [];
@@ -272,7 +281,7 @@ class ctrl extends mdl {
                 'icon'    => $module['icon'] ?: 'layout-grid',
                 'route'   => Permission::entry($module),
                 // Empresa sin pago al corriente: el modulo se ve y no abre.
-                'locked'  => $state['ok'] ? 0 : 1,
+                'locked'  => $state['ok'] || !empty($module['free']) ? 0 : 1,
                 'current' => $id === $hereMod ? 1 : 0,
                 'sub'     => $id === $hereMod ? $hereSub : 0,
                 'groups'  => $groups,

@@ -10,7 +10,7 @@ require_once __DIR__ . '/../../inventarios/mdl/trait-ficha-inventario.php';
     cada archivo. Por eso aqui todo es protected y las operaciones (ls*, get*,
     add*, edit*, status*) se escriben publicas en cada ctrl.
 
-    Ojo: dispatch valida la seccion 'catalogo', no cada accion. Quien entra a la
+    Ojo: dispatch valida la seccion ('catalogo'; Promociones, 'pos-promociones'), no cada accion. Quien entra a la
     seccion puede hacer todas las operaciones.
 
     FichaInventario: la sección Inventario de la ficha del producto (área,

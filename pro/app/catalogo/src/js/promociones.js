@@ -1,5 +1,87 @@
-// -- Pestaña Promociones --
-// Las globales (promotions, dataInit) y los ayudantes (notify, warnBox, confirmSend, afterSave, saveFrom, esc, money) viven en catalogo.js.
+let api = 'ctrl/ctrl-promociones.php';
+let app, promotions;
+let dataInit = {};
+
+// Promociones es una sección propia de POS › Administración (promociones.php).
+// Los ayudantes (notify, warnBox, confirmSend, afterSave, saveFrom, esc, money) van al final del archivo.
+
+// -- Arranque --
+
+$(async () => {
+    dataInit = (await useFetch({ url: api, data: { opc: 'init' } })) || {};
+
+    promotions = new Promotions(api, 'root');
+
+    app = new App(api, 'root');
+    app.render();
+});
+
+// -- Pagina --
+
+class App extends Templates {
+
+    constructor(link, div_modulo) {
+        super(link, div_modulo);
+        this.PROJECT_NAME = 'Promociones';
+    }
+
+    // Las promociones son de la empresa, pero el encabezado enseña la sucursal: se repinta.
+    onBranchChange() {
+        location.reload();
+    }
+
+    render() {
+        // El estilo de .cp-pagina-titulo/-subtitulo lo inyecta cs-tabs.js al pintar pestañas;
+        // esta página no tiene pestañas, así que se pide aquí.
+        csTabsCSS();
+
+        this.layout();
+        this.header();
+
+        // root sin empresa elegida: no hay catálogo que mostrar, se le pide entrar a una.
+        if (dataInit.pickCompany) return this.pickCompany();
+
+        promotions.render();
+
+        if (dataInit.status != 200) notify(dataInit);
+    }
+
+    pickCompany() {
+        $('#container-promotions').html(`
+            <div class="cp-promo-note cp-promo-empresa">
+                <i data-lucide="building-2"></i>
+                <div class="flex flex-1 flex-col gap-[10px] sm:flex-row sm:items-center sm:justify-between">
+                    <span><b>Elige una empresa</b> para ver y crear sus promociones: cada empresa tiene su propio catálogo de productos.</span>
+                    <a href="../empresas/" class="cp-promo-empresa-btn">Ir a Empresas</a>
+                </div>
+            </div>
+        `);
+
+        if (window.lucide) lucide.createIcons();
+    }
+
+    layout() {
+        $('#root').html(`
+            <div class="cp-pagina flex flex-1 flex-col gap-[16px]">
+                <div id="headerPromociones"></div>
+                <div id="container-promotions" class="flex flex-1 flex-col"></div>
+            </div>
+        `);
+    }
+
+    header() {
+        const scope  = dataInit.scope || {};
+        const branch = scope.branch ? `<span class="cp-pagina-sucursal">${esc(scope.branch)}</span>` : '';
+        const where  = [scope.company ? esc(scope.company) : '', branch].filter(Boolean).join(' · ');
+
+        $('#headerPromociones').html(`
+            <h1 class="cp-pagina-titulo">Promociones</h1>
+            <p class="cp-pagina-subtitulo">${where || 'Reglas que Vender aplica solas: 2x1, descuentos, precios especiales y cupones'}</p>
+        `);
+    }
+}
+
+// -- Promociones --
 
 /*  Reglas que Vender aplica solas (propuesta-promociones.html, fase P1).
 
@@ -12,7 +94,6 @@
     Productos y categorías se eligen por nombre: el servidor guarda todos los
     ids de la empresa con ese nombre. */
 class Promotions extends Templates {
-
     constructor(link, div_modulo) {
         super(link, div_modulo);
         this.PROJECT_NAME = 'Promotions';
@@ -98,10 +179,14 @@ class Promotions extends Templates {
     // -- Catálogos fijos del formulario --
 
     steps() {
+        const when = this.editing
+            ? 'Ajusta los días, el horario, la vigencia o las sucursales donde aplica.'
+            : 'Elige los días, el horario, la vigencia y las sucursales donde aplica.';
+
         return [
             { id: 'type',   title: 'Tipo',           head: '¿Qué promoción es?',        text: 'Ponle un nombre que la cajera reconozca y elige cómo baja el precio.' },
             { id: 'target', title: 'A qué aplica',   head: '¿A qué productos se aplica?', text: 'Se guarda por nombre: entra el de todas las sucursales y el propio de cada una.' },
-            { id: 'when',   title: 'Cuándo y dónde', head: '¿Cuándo y dónde vale?',      text: 'Lo que dejes como está no limita: todos los días, todo el día, sin fecha de fin y en todas las sucursales.' },
+            { id: 'when',   title: 'Cuándo y dónde', head: '¿Cuándo y dónde vale?',      text: when },
             { id: 'rules',  title: 'Reglas',         head: 'Reglas extra (opcional)',    text: 'Si no llenas nada, la promoción se aplica sola y sin límites.' }
         ];
     }
@@ -149,7 +234,8 @@ class Promotions extends Templates {
             scope:       kind === 'order' ? 'product' : (row.scope || 'product'),
             products:    extra.products || [],
             categories:  extra.categories || [],
-            days:        String(row.weekdays || '1,2,3,4,5,6,7').split(',').map(Number).filter((d) => d >= 1 && d <= 7),
+            // Una de un solo día guardó solo ese día: si luego se abre a un rango, que arranque con todos.
+            days:        String((row.start_date && row.start_date === row.end_date ? '' : row.weekdays) || '1,2,3,4,5,6,7').split(',').map(Number).filter((d) => d >= 1 && d <= 7),
             allDay:      !(row.start_time && row.end_time),
             from:        row.start_time || '07:00',
             to:          row.end_time || '11:00',
@@ -192,10 +278,10 @@ class Promotions extends Templates {
             { id: 'promoWhere', tipo: 'html', class: 'w-full', html: this.whereHtml() },
 
             // Paso 4 · Reglas
-            { id: 'code', lbl: 'Cupón (clave)', tipo: 'text', icon: 'key-round', maxlength: 20, ph: 'Vacío: se aplica sola', class: half, help: 'Con clave, solo vale si la cajera la escribe en Vender.', value: data.code },
-            { id: 'max_discount', lbl: 'Tope por venta', tipo: 'number', icon: 'dollar-sign', min: 0, step: '0.01', ph: 'Sin tope', class: half, help: 'Lo más que puede bajar en una venta.', value: blank(data.max_discount) },
-            { id: 'max_uses', lbl: 'Ventas máximas', tipo: 'number', min: 1, step: 1, ph: 'Sin límite', class: half, help: 'Al llegar, deja de aplicarse.', value: blank(data.max_uses) },
-            { id: 'max_per_customer', lbl: 'Veces por cliente', tipo: 'number', min: 1, step: 1, ph: 'Sin límite', class: half, help: 'Pide elegir al cliente en Vender.', value: blank(data.max_per_customer) },
+            { id: 'code', lbl: 'Cupón (clave)', tipo: 'text', icon: 'key-round', maxlength: 20, ph: 'Ej. BUENFIN · vacío: se aplica sola', class: half, value: data.code },
+            { id: 'max_discount', lbl: 'Tope por venta', tipo: 'number', icon: 'dollar-sign', min: 0, step: '0.01', ph: 'Sin tope', class: half, help: 'Lo más que la promoción puede descontar en una venta.', value: blank(data.max_discount) },
+            { id: 'max_uses', lbl: 'Ventas máximas', tipo: 'number', min: 1, step: 1, ph: 'Sin límite', class: half, help: 'Al llegar a ese número de ventas, deja de aplicarse.', value: blank(data.max_uses) },
+            { id: 'max_per_customer', lbl: 'Veces por cliente', tipo: 'number', min: 1, step: 1, ph: 'Sin límite', class: half, help: 'Obliga a elegir al cliente en el ticket de Vender.', value: blank(data.max_per_customer) },
             { id: 'stacks_card', lbl: 'Se acumula con la tarjeta de lealtad', tipo: 'switch', class: 'w-full cp-switch cp-choice promo-f promo-f-stack', value: Number(data.stacks_card) === 1 ? 1 : 0 }
         ];
     }
@@ -242,6 +328,10 @@ class Promotions extends Templates {
                     <label class="block text-xs font-semibold text-gray-500 mb-1.5" for="promoPickSelect" id="promoPickLabel">Productos</label>
                     <select id="promoPickSelect" multiple></select>
                     <p class="cp-promo-hint" id="promoPickHint"></p>
+                    <div class="cp-promo-note cp-promo-pick-vacio" id="promoPickEmpty" style="display:none">
+                        <i data-lucide="package-x"></i>
+                        <span id="promoPickEmptyText"></span>
+                    </div>
                 </div>
             </div>
             <div class="cp-promo-note" id="promoTargetOrder">
@@ -251,11 +341,16 @@ class Promotions extends Templates {
     }
 
     whenHtml() {
-        const days = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+        const days = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
         const full = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 
+        // Con un solo día (Desde = Hasta) la fecha ya dice qué día es: en lugar de los botones va #promoOneDay.
         return `<div class="cp-promo-when">
-                <div>
+                <div id="promoOneDay" class="cp-promo-oneday" style="display:none">
+                    <label class="block text-xs font-semibold text-gray-500 mb-1.5">Día</label>
+                    <p class="cp-promo-oneday-text"><i data-lucide="calendar-check"></i><span id="promoOneDayText"></span></p>
+                </div>
+                <div id="promoDaysBox">
                     <label class="block text-xs font-semibold text-gray-500 mb-1.5">Días <span class="text-red-500">*</span></label>
                     <div class="cp-promo-days">
                         ${days.map((d, k) => `<button type="button" class="cp-promo-day" data-day="${k + 1}" aria-label="${full[k]}">${d}</button>`).join('')}
@@ -265,6 +360,7 @@ class Promotions extends Templates {
                         <button type="button" data-days="1,2,3,4,5">Lun a vie</button>
                         <button type="button" data-days="6,7">Fin de semana</button>
                     </div>
+                    <p class="cp-promo-hint" id="promoDaysHint"></p>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-gray-500 mb-1.5">Horario</label>
@@ -333,9 +429,33 @@ class Promotions extends Templates {
 
         body.append(bar, grid);
 
+        this.layoutRules();
         this.layoutChoice();
 
         if (window.lucide) lucide.createIcons({ root: modal[0] });
+    }
+
+    /*  Paso Reglas en dos bloques: el cupón solo, y los límites como renglones
+        (nombre y explicación a la izquierda, el campo angosto a la derecha).
+        Solo mueve nodos, como layoutSteps(). */
+    layoutRules() {
+        const panel = $('#modalPromotion [data-panel="rules"]');
+        const field = (id) => panel.find(`#${id}`).closest('.cp-promo-panel > div');
+
+        const group = (title, text) => $(`<div class="w-full px-2 cp-promo-group">
+                <div class="cp-promo-group-head"><h5>${esc(title)}</h5><p>${esc(text)}</p></div>
+            </div>`);
+
+        const coupon = group('Cupón', 'Una clave para todos tus clientes, por ejemplo BUENFIN. Solo se aplica si la cajera la escribe en Vender.')
+            .append(field('code').removeClass('sm:w-1/2 px-2 mt-[12px]').addClass('cp-promo-coupon'));
+
+        const limits = $('<div class="cp-promo-rows"></div>')
+            .append(['max_discount', 'max_uses', 'max_per_customer'].map((id) => field(id).removeClass('w-full sm:w-1/2 px-2 mt-[12px]')));
+
+        panel.find('.cp-promo-panel-head').after(
+            coupon,
+            group('Límites', 'Vacíos, no hay límite.').append(limits)
+        );
     }
 
     // «Se acumula con la tarjeta» como tarjeta con ícono y explicación (el mismo checkbox de csModal).
@@ -444,6 +564,7 @@ class Promotions extends Templates {
 
         modal.on('input change', '#name, #buy_qty, #pay_qty, #percent, #amount, #min_amount, #start_date, #end_date, #max_discount, #max_uses, #max_per_customer, #code, #stacks_card', () => {
             this.paintKindHelp();
+            this.paintDays();
             this.paintAside();
         });
 
@@ -493,6 +614,8 @@ class Promotions extends Templates {
             $(btn).toggleClass('is-active', on).attr('aria-pressed', String(on));
         });
 
+        this.paintDays();
+
         $('#promoAllDay').prop('checked', d.allDay);
         $('#promoHours').toggle(!d.allDay);
         $('#promoFrom').val(d.from);
@@ -515,7 +638,7 @@ class Promotions extends Templates {
         const off = Number(n) && Number(m) && Number(n) > Number(m) ? Number(n) - Number(m) : null;
 
         const text = {
-            nxm:     `Por cada ${n} piezas se ${Number(m) === 1 ? 'cobra' : 'cobran'} ${m}: ${off === 1 ? 'sale gratis la más barata' : `salen gratis las ${off || 'N − M'} más baratas`}. Se pueden juntar productos distintos de la misma promoción.`,
+            nxm:     `Por cada ${n} piezas se ${Number(m) === 1 ? 'cobra' : 'cobran'} ${m}: ${off === 1 ? 'sale gratis la más barata' : `salen gratis las ${off || 'N − M'} más baratas`}. `,
             percent: `Cada pieza que entra baja ${pct}.`,
             price:   `Cada pieza se cobra a ${this.num('amount') ? money(this.num('amount')) : '$0.00'}. Si el precio del catálogo ya es menor, no cambia.`,
             nth:     `Por cada ${n} piezas, una baja ${pct}: siempre la más barata.`,
@@ -559,6 +682,12 @@ class Promotions extends Templates {
         select.html(names.map((n) => `<option value="${esc(n)}"${chosen.includes(n) ? ' selected' : ''}>${esc(n)}</option>`).join(''));
         $('#promoPickLabel').text(isCat ? 'Categorías' : 'Productos');
 
+        // Sin nada que elegir el select2 sale en blanco: se dice por qué.
+        $('#promoPickEmpty').toggle(!list.length);
+        $('#promoPickEmptyText').html(isCat
+            ? '<b>Esta empresa no tiene categorías.</b> Dalas de alta en Catálogo › Categorías, o elige <b>Toda la tienda</b>.'
+            : '<b>Esta empresa no tiene productos dados de alta.</b> Agrégalos en Catálogo › Productos, o elige <b>Toda la tienda</b>.');
+
         if (!$.fn.select2) return;
 
         select.select2({
@@ -593,7 +722,7 @@ class Promotions extends Templates {
 
         const n = d.products.length;
 
-        hint.text(n ? `${n} ${n === 1 ? 'producto elegido' : 'productos elegidos'}. La × de cada uno lo quita.` : '');
+        hint.text(n ? `${n} ${n === 1 ? 'producto elegido' : 'productos elegidos'}. El descuento aplica sobre el producto de menor valor.` : '');
     }
 
     // Los productos del catálogo que están en alguna de esas categorías.
@@ -676,7 +805,12 @@ class Promotions extends Templates {
         const from = this.val('start_date');
         const to   = this.val('end_date');
 
-        if (!d.days.length) out.when = 'Elige al menos un día';
+        // Un solo día: los botones de días no cuentan (se guarda el día de la fecha).
+        const one   = this.oneDay();
+        const range = one ? null : this.daysInRange();
+
+        if (!one && !d.days.length) out.when = 'Elige al menos un día';
+        else if (range && !d.days.some((n) => range.includes(n))) out.when = 'Ninguno de los días marcados cae entre «Desde» y «Hasta»';
         else if (!d.allDay && (!d.from || !d.to)) out.when = 'Escribe la hora de inicio y la de fin';
         else if (!d.allDay && d.from === d.to) out.when = 'La hora de inicio y la de fin son iguales';
         else if (from && to && to < from) out.when = '«Hasta» es antes de «Desde»';
@@ -732,6 +866,10 @@ class Promotions extends Templates {
         const from  = this.val('start_date');
         const to    = this.val('end_date');
         const hours = d.allDay ? 'todo el día' : `de ${this.hm(d.from)} a ${this.hm(d.to)}`;
+        const one   = this.oneDay();
+
+        if (one) return `${this.dayText(one, false)}, ${hours}`;
+
         const dates = from && to ? `del ${this.dmy(from)} al ${this.dmy(to)}` : (from ? `desde el ${this.dmy(from)}` : (to ? `hasta el ${this.dmy(to)}` : 'sin fecha de fin'));
 
         return `${this.daysText(d.days)}, ${hours}, ${dates}`;
@@ -900,6 +1038,75 @@ class Promotions extends Templates {
         return text.charAt(0).toUpperCase() + text.slice(1);
     }
 
+    // -- Fechas y días --
+
+    // La fecha cuando Desde = Hasta (promoción de un solo día); '' si no.
+    oneDay() {
+        const from = this.val('start_date');
+
+        return from && from === this.val('end_date') ? from : '';
+    }
+
+    // 'YYYY-MM-DD' a Date local (new Date(iso) la tomaría en UTC y podría caer un día antes).
+    isoDate(iso) {
+        const [y, m, d] = String(iso).split('-').map(Number);
+
+        return y && m && d ? new Date(y, m - 1, d) : null;
+    }
+
+    // Día de la semana como en weekdays: 1 = lunes … 7 = domingo.
+    weekday(iso) {
+        const date = this.isoDate(iso);
+
+        return date ? ((date.getDay() + 6) % 7) + 1 : 0;
+    }
+
+    /*  Los días de la semana que caen entre Desde y Hasta, solo si el rango dura
+        menos de una semana (de ahí en adelante caen todos); null si no aplica. */
+    daysInRange() {
+        const from = this.isoDate(this.val('start_date'));
+        const to   = this.isoDate(this.val('end_date'));
+
+        if (!from || !to || to < from) return null;
+
+        const span = Math.round((to - from) / 86400000) + 1;
+
+        if (span >= 7) return null;
+
+        const first = ((from.getDay() + 6) % 7) + 1;
+
+        return Array.from({ length: span }, (_, k) => ((first - 1 + k) % 7) + 1);
+    }
+
+    // «Jueves 3 de diciembre» (long) o «Jue 3 dic».
+    dayText(iso, long = true) {
+        const date = this.isoDate(iso);
+
+        if (!date) return iso;
+
+        const days   = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+        const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+        const day    = days[date.getDay()];
+        const text   = long
+            ? `${day} ${date.getDate()} de ${months[date.getMonth()]}`
+            : `${day} ${date.getDate()} ${months[date.getMonth()].slice(0, 3)}`;
+
+        return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+
+    /*  Un solo día: se esconden los botones de días y se dice qué día es.
+        Rango corto: debajo de los botones, qué días caen en él. */
+    paintDays() {
+        const one   = this.oneDay();
+        const range = one ? null : this.daysInRange();
+        const names = ['', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+
+        $('#promoOneDay').toggle(!!one);
+        $('#promoDaysBox').toggle(!one);
+        $('#promoOneDayText').text(one ? `Solo el ${this.dayText(one).toLowerCase()}` : '');
+        $('#promoDaysHint').text(range ? `Entre esas fechas caen: ${range.map((n) => names[n]).join(', ')}.` : '');
+    }
+
     dmy(iso) {
         const [y, m, d] = String(iso).split('-');
 
@@ -913,6 +1120,7 @@ class Promotions extends Templates {
 
         this.draft     = this.newDraft(row, extra);
         this.pickScope = null;
+        this.editing   = Boolean(row.id);
 
         this.csModal({
             id: 'modalPromotion',
@@ -970,7 +1178,8 @@ class Promotions extends Templates {
             order_mode:   d.orderMode,
             products:     JSON.stringify(d.scope === 'product' ? d.products : []),
             categories:   JSON.stringify(d.scope === 'category' ? d.categories : []),
-            weekdays:     d.days.join(','),
+            // Un solo día: el de la fecha, para que nunca choque con los botones (que no se ven).
+            weekdays:     this.oneDay() ? String(this.weekday(this.oneDay())) : d.days.join(','),
             start_time:   d.allDay ? '' : d.from,
             end_time:     d.allDay ? '' : d.to,
             all_branches: d.allBranches ? 1 : 0,
@@ -1136,5 +1345,59 @@ class Promotions extends Templates {
                 { id: 'kpiPromoSold',   label: 'Cobrado',            value: money(t.sold),                                                           icon: 'wallet',       tone: 'info' }
             ]
         });
+    }
+}
+
+// -- Ayudantes de la página --
+// Los avisos y las preguntas van con el alertBox del framework, no con SweetAlert.
+
+function notify(r) {
+    if (r && r.status == 200) app.alertBox({ type: 'success', title: esc(r.message), timer: 1400 });
+    else app.alertBox({ type: 'error', title: esc((r && r.message) || 'Ocurrió un error') });
+}
+
+// Aviso con un solo botón: 'warning' (falta algo) o 'message' (informativo).
+function warnBox(text, type = 'warning') {
+    app.alertBox({ type, title: esc(text) });
+}
+
+/*  Pregunta antes de mandar `data` al ctrl de la pestaña; si confirma, done(response)
+    recibe la respuesta tal cual. danger: true pinta la advertencia roja (desactivar). */
+function confirmSend(tab, { title, text, data, done, danger = false }) {
+    tab.alertBox({
+        type: danger ? 'cancel' : 'confirm',
+        title: esc(title),
+        detailHtml: esc(text),
+        okLabel: 'Sí, continuar',
+        onOk: async () => done(await useFetch({ url: tab._link, data }))
+    });
+}
+
+function afterSave(response, reload) {
+    notify(response);
+
+    if (response && response.status == 200 && typeof reload === 'function') reload();
+}
+
+function esc(t) {
+    return (t == null ? '' : String(t)).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function money(n) {
+    return '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// csModal no bloquea su boton: esto evita el doble guardado por doble clic.
+async function saveFrom(modalId, request) {
+    const btn = $(`#${modalId} .cs-modal-save`);
+
+    if (btn.prop('disabled')) return;
+
+    btn.prop('disabled', true);
+
+    try {
+        return await request();
+    } finally {
+        btn.prop('disabled', false);
     }
 }

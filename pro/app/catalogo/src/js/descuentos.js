@@ -52,8 +52,8 @@ class Discounts extends Templates {
             data.push({
                 opc: 'button',
                 id: 'btnNewDiscount',
-                class: 'col-12 col-lg-2',
-                text: 'Nuevo descuento',
+                class: 'col-12 col-lg-3',
+                text: 'Nuevo motivo de descuento',
                 onClick: () => this.add()
             });
         }
@@ -111,7 +111,7 @@ class Discounts extends Templates {
     add() {
         this.csModal({
             id: 'modalDiscount',
-            title: 'Nuevo descuento',
+            title: 'Nuevo motivo de descuento',
             subtitle: 'Motivo de descuento para todas las sucursales de la empresa',
             lucideIcon: 'badge-percent',
             json: this.jsonForm(),
@@ -126,7 +126,7 @@ class Discounts extends Templates {
 
         this.csModal({
             id: 'modalDiscount',
-            title: 'Editar descuento',
+            title: 'Editar motivo de descuento',
             subtitle: 'El cambio vale para todas las sucursales de la empresa',
             lucideIcon: 'badge-percent',
             json: this.jsonForm(response.data),

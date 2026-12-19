@@ -1606,6 +1606,7 @@ async function cfgPagos() {
                         ${plan.name ? `<button type="button" class="pg-btn ${d.can_pay ? 'is-ghost' : 'is-primary'}" id="btnCfgPlan"><i data-lucide="repeat-2"></i>Cambiar plan</button>` : ''}
                         ${d.can_portal ? '<button type="button" class="pg-btn is-ghost" id="btnCfgPortal"><i data-lucide="wallet"></i>Forma de pago</button>' : ''}
                     </div>
+                    ${cfgCouponBox(d, plan)}
                     ${d.can_portal ? '' : '<p class="pg-dim pg-small" style="margin-top:12px !important">Tu forma de pago se guarda con tu primer pago en línea; después podrás cambiarla desde aquí.</p>'}
                     <p class="pg-msg is-err" id="pagosMsg" role="alert" hidden style="margin-top:10px !important"></p>
                 </div>
@@ -1652,6 +1653,74 @@ async function cfgPagos() {
 
     const change = document.getElementById('btnCfgPlan');
     if (change) change.addEventListener('click', cfgPlanForm);
+
+    cfgCouponEvents();
+}
+
+/*  Cupón de Huubie: con un pago pendiente, el dueño escribe un código y su
+    próximo pago (solo ese) sale con descuento. El que puso Huubie se enseña
+    sin «Quitar». */
+function cfgCouponBox(d, plan) {
+    const c = d.coupon;
+
+    if (c) {
+        const total = c.off !== null && plan.price !== null
+            ? ` · tu próximo pago: <span class="pg-strong">${Page.esc(Page.money(plan.price - c.off, plan.currency))}</span> + IVA`
+            : '';
+
+        return `
+            <div class="pg-row" style="margin-top:14px">
+                <div class="pg-row-text">
+                    <p class="pg-strong"><i data-lucide="ticket-percent"></i> Cupón ${Page.esc(c.code)}</p>
+                    <p class="pg-dim pg-small">${Page.esc(c.label)} de descuento en tu próximo pago${total}</p>
+                </div>
+                ${c.fixed ? '' : '<button type="button" class="pg-btn is-ghost" id="btnCfgCouponOff">Quitar</button>'}
+            </div>`;
+    }
+
+    if (!d.can_pay) return '';
+
+    return `
+        <div class="pg-field" style="margin-top:14px">
+            <label class="pg-label" for="cfgCoupon">¿Tienes un cupón?</label>
+            <div style="display:flex;gap:8px">
+                <input class="pg-input" id="cfgCoupon" autocomplete="off" placeholder="Escribe tu código" style="flex:1">
+                <button type="button" class="pg-btn is-ghost" id="btnCfgCoupon">Aplicar</button>
+            </div>
+        </div>`;
+}
+
+function cfgCouponEvents() {
+    const send = async (btn, data) => {
+        btn.disabled = true;
+
+        const res = await Page.post(CFG_API, data);
+
+        btn.disabled = false;
+        cfgToast(res.message || 'No se pudo. Inténtalo de nuevo.', res.status === 200);
+
+        if (res.status === 200) {
+            delete cfg.data.pagos;
+            cfgPagos();
+        }
+    };
+
+    const apply = document.getElementById('btnCfgCoupon');
+    const input = document.getElementById('cfgCoupon');
+    const off   = document.getElementById('btnCfgCouponOff');
+
+    if (apply) {
+        const go = () => {
+            const code = input.value.trim();
+            if (!code) { input.focus(); return; }
+            send(apply, { opc: 'applyCoupon', code: code });
+        };
+
+        apply.addEventListener('click', go);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    }
+
+    if (off) off.addEventListener('click', () => send(off, { opc: 'removeCoupon' }));
 }
 
 // -- Cambiar de plan --

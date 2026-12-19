@@ -4,7 +4,8 @@ if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-catalogo.php';
 
-/*  Pestaña Promociones (fase P1 de propuesta-promociones.html): reglas que
+/*  Promociones, sección propia de POS › Administración (pos-promociones;
+    antes pestaña de Catálogo). Fase P1 de propuesta-promociones.html: reglas que
     Vender aplica solas. Son de la empresa; las sucursales donde valen van en
     all_branches / promotion_branch.
 
@@ -23,6 +24,29 @@ require_once __DIR__ . '/core-catalogo.php';
 class ctrl extends core {
 
     const KINDS = ['percent', 'price', 'nxm', 'nth', 'order'];
+
+    /*  root sin empresa elegida (company_id 0 en sesión): core la cambiaría por
+        la primera empresa, que puede no tener productos ni promociones, y la
+        página saldría vacía sin decir por qué. Aquí se le pide entrar a una
+        empresa desde Empresas (pickCompany lo lee promociones.js). */
+    protected function needCompany() {
+        if (!empty($_SESSION['is_root']) && (int) ($_SESSION['company_id'] ?? 0) === 0) {
+            return ['status' => 409, 'pickCompany' => true, 'message' => 'Elige una empresa para ver sus promociones.', 'row' => []];
+        }
+
+        return parent::needCompany();
+    }
+
+    // -- Arranque de la página: empresa y sucursal para el encabezado --
+
+    public function init() {
+        $scope = $this->scope();
+        $fail  = $this->needCompany();
+
+        if ($fail) return array_merge($fail, ['scope' => !empty($fail['pickCompany']) ? [] : $scope]);
+
+        return ['status' => 200, 'scope' => $scope];
+    }
 
     // -- Lista --
 
@@ -88,6 +112,9 @@ class ctrl extends core {
     }
 
     public function getPromotion() {
+        $fail = $this->needCompany();
+        if ($fail) return $fail;
+
         $data = $this->qGetPromotion($this->postId(), $this->companyId());
 
         if (!$data) return $this->fail(404, 'La promoción no existe.');
@@ -654,4 +681,4 @@ class ctrl extends core {
     }
 }
 
-Permission::dispatch(new ctrl(), 'catalogo');
+Permission::dispatch(new ctrl(), 'pos-promociones');

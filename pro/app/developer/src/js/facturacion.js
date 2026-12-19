@@ -2700,7 +2700,7 @@ class Subscriptions extends Templates {
 
     // companyId: el detalle de una empresa abre el modal con ella elegida.
     // onSaved: cómo se refresca quien lo abrió (esta tabla o ese detalle).
-    addSubscription(companyId = null, onSaved = () => this.lsSubscriptions()) {
+    async addSubscription(companyId = null, onSaved = () => this.lsSubscriptions()) {
         if (!(dataInit.companies || []).length) {
             alert({ icon: 'info', text: 'Primero registra al menos una empresa activa', btn1: true });
             return;
@@ -2710,6 +2710,8 @@ class Subscriptions extends Templates {
             return;
         }
 
+        const coupons = await this.couponOptions(0);
+
         this.createModalForm({
             id: 'formSubscriptionAdd',
             data: { opc: 'addSubscription' },
@@ -2717,7 +2719,7 @@ class Subscriptions extends Templates {
             coffeesoft: true,
             bootbox: { title: 'Nueva Suscripción' },
             autofill: companyId ? { company_id: String(companyId) } : false,
-            json: this.jsonSubscription(),
+            json: this.jsonSubscription(coupons),
             success: (r) => afterSave(r, onSaved)
         });
         this.wireModulesField('formSubscriptionAdd', []);
@@ -2737,6 +2739,8 @@ class Subscriptions extends Templates {
             ? `Editar Suscripción · <span class="text-blue-600 font-bold">${esc(company)}</span>`
             : 'Editar Suscripción';
 
+        const coupons = await this.couponOptions(request.data ? request.data.coupon_id : 0);
+
         this.createModalForm({
             id: 'formSubscriptionEdit',
             data: { opc: 'editSubscription', id: id },
@@ -2744,7 +2748,7 @@ class Subscriptions extends Templates {
             coffeesoft: true,
             bootbox: { title: title },
             autofill: request.data,
-            json: this.jsonSubscription(),
+            json: this.jsonSubscription(coupons),
             success: (r) => afterSave(r, onSaved)
         });
         this.wireModulesField('formSubscriptionEdit', request.data ? request.data.modules : []);
@@ -2772,7 +2776,13 @@ class Subscriptions extends Templates {
         });
     }
 
-    jsonSubscription() {
+    // Cupones que se pueden asignar (y el que ya tiene, current).
+    async couponOptions(current) {
+        const r = await useFetch({ url: this._link, data: { opc: 'getCouponOptions', current: current || 0 } });
+        return r && r.status === 200 ? r.data : [];
+    }
+
+    jsonSubscription(coupons = []) {
         return [
             {
                 opc: 'select',
@@ -2811,6 +2821,15 @@ class Subscriptions extends Templates {
                 lbl: 'Referencia externa',
                 class: 'col-12 col-md-6 mb-3',
                 required: false
+            },
+            // Descuento de una sola vez en el siguiente cobro de Stripe; el canje se cuenta al guardar.
+            {
+                opc: 'select',
+                id: 'coupon_id',
+                lbl: 'Cupón (solo el primer cobro)',
+                class: 'col-12 mb-3',
+                selected: 'Sin cupón',
+                data: coupons
             },
             {
                 opc: 'input',
@@ -3241,11 +3260,11 @@ class Coupons extends Templates {
                 <div class="flex items-start justify-between gap-1.5">
                     <div class="min-w-0">
                         <p class="text-[9px] font-semibold text-blue-600 uppercase tracking-wide">Cupón</p>
-                        <h3 class="text-sm font-bold text-gray-800 leading-tight font-mono truncate">${c.code || ''}</h3>
+                        <h3 class="text-sm font-bold text-gray-800 leading-tight font-mono truncate">${esc(c.code)}</h3>
                     </div>
                     <label class="relative inline-flex items-center cursor-pointer flex-shrink-0 mt-0.5" title="${isActive ? 'Desactivar' : 'Activar'}">
                         <input type="checkbox" class="sr-only peer" ${toggleChecked}
-                            onchange="coupons.toggleCoupon(${c.id}, ${toggleNext})">
+                            onclick="event.preventDefault(); coupons.toggleCoupon(${c.id}, ${toggleNext})">
                         <div class="w-8 h-4 bg-gray-200 peer-focus:outline-none rounded-full peer
                             peer-checked:bg-blue-600
                             after:content-[''] after:absolute after:top-0.5 after:left-0.5
@@ -3261,7 +3280,7 @@ class Coupons extends Templates {
                 </div>
 
                 <div class="flex flex-col gap-1 flex-1">
-                    ${c.description ? `<p class="text-[11px] text-gray-600 leading-snug">${c.description}</p>` : ''}
+                    ${c.description ? `<p class="text-[11px] text-gray-600 leading-snug">${esc(c.description)}</p>` : ''}
                     <div class="flex items-center gap-1.5 text-[11px] text-gray-600">
                         <span class="text-blue-600 font-bold leading-none">✓</span>
                         <span>${used} / ${max} usos</span>
@@ -3362,6 +3381,7 @@ class Coupons extends Templates {
                 id: 'max_redemptions',
                 lbl: 'Máx. canjes',
                 type: 'number',
+                placeholder: 'Vacío: ilimitado',
                 class: 'col-12 col-md-6 mb-3'
             },
             {

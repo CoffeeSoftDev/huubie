@@ -36,8 +36,11 @@
         return is_file($file) ? 'src/js/' . $name . '.js?v=' . filemtime($file) : '';
     };
 
-    // foto-producto: el campo y la vista previa de la foto (los usa también el Catálogo de insumos).
-    $tabs = ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'cuentas-bancarias', 'descuentos', 'promociones', $script];
+    /*  La pagina puede traer su propia lista en $tabs (promociones.php no
+        trae ninguna: todo va en promociones.js).
+        foto-producto: el campo y la vista previa de la foto (los usa también el Catálogo de insumos). */
+    $tabs = isset($tabs) ? $tabs : ['foto-producto', 'productos', 'categorias', 'subcategorias', 'grupos-modificadores', 'modificadores', 'paquetes', 'metodos-pago', 'cuentas-bancarias', 'descuentos'];
+    $tabs = array_merge($tabs, [$script]);
 
     foreach ($tabs as $name):
         $src = $local($name);

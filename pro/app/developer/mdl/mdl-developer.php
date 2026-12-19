@@ -326,6 +326,7 @@ class mdl extends CRUD {
                 DATE_FORMAT(s.next_billing_date, '%d/%m/%Y')  AS next_billing,
                 c.name AS company_name,
                 p.name AS plan_name, p.price AS plan_price, p.currency, p.modules_mode,
+                co.code AS coupon_code,
                 (
                     SELECT GROUP_CONCAT(m.name ORDER BY m.orden, m.name SEPARATOR ', ')
                     FROM {$this->bd}subscription_module sm
@@ -340,6 +341,7 @@ class mdl extends CRUD {
             FROM {$this->bd}subscriptions s
             LEFT JOIN {$this->bd}companies c ON c.id = s.company_id
             LEFT JOIN {$this->bd}plans p     ON p.id = s.plan_id
+            LEFT JOIN {$this->bd}coupons co  ON co.id = s.coupon_id
             WHERE s.status = ?
             ORDER BY s.id DESC
         ";
@@ -373,7 +375,7 @@ class mdl extends CRUD {
         // El JOIN con companies es solo para el titulo del modal de edicion:
         // la suscripcion no tiene nombre propio, se identifica por su empresa.
         $query = "
-            SELECT s.id, s.company_id, s.plan_id, s.status,
+            SELECT s.id, s.company_id, s.plan_id, s.status, s.coupon_id,
                    s.starts_at, s.ends_at, s.next_billing_date, s.external_reference,
                    c.name AS company_name
             FROM {$this->bd}subscriptions s
@@ -573,6 +575,32 @@ class mdl extends CRUD {
     function qCodeExistsExcept($array) {
         // [code, id]
         $query = "SELECT id FROM {$this->bd}coupons WHERE LOWER(code) = LOWER(?) AND id <> ?";
+        $r = $this->_Read($query, $array);
+        return is_array($r) && count($r) > 0;
+    }
+
+    // Para el select Cupón de una suscripción: los activos y el que ya tiene.
+    function lsCouponOptions($array) {
+        // [coupon_id actual]
+        $query = "
+            SELECT id, code, discount_type, discount_value, max_redemptions,
+                   times_redeemed, valid_from, valid_to, is_active
+            FROM {$this->bd}coupons
+            WHERE is_active = 1 OR id = ?
+            ORDER BY code
+        ";
+        $r = $this->_Read($query, $array);
+        return is_array($r) ? $r : [];
+    }
+
+    // ¿La empresa ya canjeó el cupón en OTRA suscripción?
+    function existsCouponRedemption($array) {
+        // [coupon_id, company_id, subscription_id]
+        $query = "
+            SELECT id FROM {$this->bd}coupon_redemptions
+            WHERE coupon_id = ? AND company_id = ? AND (subscription_id IS NULL OR subscription_id <> ?)
+            LIMIT 1
+        ";
         $r = $this->_Read($query, $array);
         return is_array($r) && count($r) > 0;
     }

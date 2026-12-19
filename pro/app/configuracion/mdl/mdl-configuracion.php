@@ -228,4 +228,11 @@ class configMdl extends core {
         $r = $this->_Read("SELECT SUM(price) AS total FROM {$this->bd}subscription_module WHERE subscription_id = ?", $array);
         return empty($r) || $r[0]['total'] === null ? null : (float) $r[0]['total'];
     }
+
+    // ¿La empresa ya canjeo este cupon de Huubie (en cualquiera de sus suscripciones)?
+    function existsCompanyCoupon($array) {
+        // [coupon_id, company_id]
+        $r = $this->_Read("SELECT id FROM {$this->bd}coupon_redemptions WHERE coupon_id = ? AND company_id = ? LIMIT 1", $array);
+        return !empty($r);
+    }
 }

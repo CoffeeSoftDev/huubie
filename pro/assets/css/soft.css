@@ -52,6 +52,11 @@ body:not(.dark-mode) main > #main__content:not(.cp-pagina-pro) > form {
 /* Cuando no caben todas, la barra scrollea: su barra de scroll, delgada. */
 .cs-tabs::-webkit-scrollbar { height: 9px; }
 .cs-tabs::-webkit-scrollbar-thumb:horizontal { border-width: 3px; }
+/* Pulgar del scroll de las pestañas en gris claro (19/12/2026). cs-tabs.js
+   pone scrollbar-width:thin, y con eso Chrome 121+ ignora ::-webkit-scrollbar:
+   el color va en scrollbar-color, que leen Chrome y Firefox. */
+body:not(.dark-mode) .cs-tabs { scrollbar-color: #F5F5F5 transparent; }
+body:not(.dark-mode) .cs-tabs::-webkit-scrollbar-thumb { background: #F5F5F5; background-clip: padding-box; }
 .cs-tabs-panels > div { border-radius: var(--radius-card, 20px); padding: 22px; }
 
 body:not(.dark-mode) .cs-tabs,

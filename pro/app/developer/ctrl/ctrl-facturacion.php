@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../../core/security/_Session.php';
 if (empty($_POST['opc'])) exit(0);
 
 require_once __DIR__ . '/core-developer.php';
+require_once __DIR__ . '/../../../core/billing/_Coupon.php';
 
 // Seccion Facturacion: empresas, planes, suscripciones, pagos, cupones y canjes.
 class ctrl extends core {
@@ -650,12 +651,16 @@ class ctrl extends core {
                 $plan .= '<p class="text-[11px] text-gray-400 mb-0">' . htmlspecialchars($s['module_names'] ?: 'Sin módulos elegidos') . '</p>';
             }
             $price = $custom ? $s['modules_price'] : $s['plan_price'];
+            $priceText = $price !== null ? '$' . number_format((float) $price, 2) . ' ' . ($s['currency'] ?: 'MXN') : '—';
+            if ($s['coupon_code']) {
+                $priceText .= '<p class="text-[11px] text-blue-600 mb-0">Cupón ' . htmlspecialchars($s['coupon_code']) . ' en el próximo cobro</p>';
+            }
 
             $row[] = [
                 'id'        => $s['id'],
                 'Empresa'   => htmlspecialchars($s['company_name'] ?? '—'),
                 'Plan'      => $plan,
-                'Precio'    => $price !== null ? '$' . number_format((float) $price, 2) . ' ' . ($s['currency'] ?: 'MXN') : '—',
+                'Precio'    => $priceText,
                 'Inicio'    => $s['starts'] ?: '-',
                 'Fin'       => $s['ends'] ?: '-',
                 'Próx. cobro' => $s['next_billing'] ?: '-',
@@ -673,6 +678,7 @@ class ctrl extends core {
             // El front espera strings para autorrellenar selects.
             $data['company_id'] = (string) $data['company_id'];
             $data['plan_id']    = (string) $data['plan_id'];
+            $data['coupon_id']  = $data['coupon_id'] !== null ? (string) $data['coupon_id'] : '0';
             // Los inputs type=date esperan 'YYYY-MM-DD' (recortar la parte de hora).
             $data['starts_at']         = $data['starts_at']         ? substr($data['starts_at'], 0, 10)         : '';
             $data['ends_at']           = $data['ends_at']           ? substr($data['ends_at'], 0, 10)           : '';
@@ -707,7 +713,12 @@ class ctrl extends core {
         $modules = $this->subscriptionModulesInput($plan);
         if (isset($modules['error'])) return ['status' => 400, 'message' => $modules['error']];
 
-        return $this->saveInTransaction(function () use ($companyId, $planId, $status, $modules, $plan) {
+        $couponId = (int) $_POST['coupon_id'];
+        $couponError = $this->subscriptionCouponError($couponId, 0, $companyId);
+        if ($couponError) return ['status' => 400, 'message' => $couponError];
+
+        $newId = 0;
+        $result = $this->saveInTransaction(function () use ($companyId, $planId, $status, $modules, $plan, &$newId) {
             $ok = $this->qInsertSubscription([
                 $companyId,
                 $planId,
@@ -722,9 +733,13 @@ class ctrl extends core {
             $id = $this->qLastInsertId();
             if (!$id) throw new \Exception('No se pudo obtener el id de la suscripción creada');
             $this->syncSubscriptionModules($id, $modules['prices']);
+            $newId = (int) $id;
 
             return ['status' => 200, 'message' => 'Suscripción creada correctamente'];
         }, 'No se pudo crear la suscripción');
+
+        if ($result['status'] === 200) $this->syncSubscriptionCoupon($newId, $companyId, 0, $couponId);
+        return $result;
     }
 
     function editSubscription() {
@@ -756,7 +771,12 @@ class ctrl extends core {
         $modules = $this->subscriptionModulesInput($plan, $kept);
         if (isset($modules['error'])) return ['status' => 400, 'message' => $modules['error']];
 
-        return $this->saveInTransaction(function () use ($id, $companyId, $planId, $status, $modules, $plan) {
+        $before   = (int) $current['coupon_id'];
+        $couponId = (int) $_POST['coupon_id'];
+        $couponError = $couponId !== $before ? $this->subscriptionCouponError($couponId, $id, $companyId) : null;
+        if ($couponError) return ['status' => 400, 'message' => $couponError];
+
+        $result = $this->saveInTransaction(function () use ($id, $companyId, $planId, $status, $modules, $plan) {
             $ok = $this->qUpdateSubscription([
                 $companyId,
                 $planId,
@@ -772,6 +792,58 @@ class ctrl extends core {
 
             return ['status' => 200, 'message' => 'Suscripción actualizada correctamente'];
         }, 'No se pudo actualizar la suscripción');
+
+        if ($result['status'] === 200) $this->syncSubscriptionCoupon($id, $companyId, $before, $couponId);
+        return $result;
+    }
+
+    /*  CUPON DE LA SUSCRIPCION (core/billing/_Coupon.php). El que elige el
+        developer queda pendiente para el siguiente cobro de Stripe y su canje
+        se cuenta al guardar. 0 = sin cupon. Un cupon se usa una vez por empresa. */
+    private function subscriptionCouponError($couponId, $subscriptionId, $companyId) {
+        if ($couponId <= 0) return null;
+
+        $coupons = new Coupon();
+        $error   = $coupons->error($coupons->byId($couponId));
+        if ($error) return 'Cupón: ' . $error;
+
+        if ($this->existsCouponRedemption([$couponId, $companyId, $subscriptionId])) {
+            return 'Esa empresa ya usó ese cupón.';
+        }
+
+        return null;
+    }
+
+    /*  Despues de guardar (fuera de la transaccion: _Coupon usa su propia
+        conexion). Quitar o cambiar el cupon deshace el canje del anterior:
+        aun no se cobraba, o ya no estaria pendiente. */
+    private function syncSubscriptionCoupon($subscriptionId, $companyId, $before, $after) {
+        if (!$subscriptionId || $before === $after) return;
+
+        $coupons = new Coupon();
+        if ($before > 0) $coupons->unredeem($before, $subscriptionId);
+
+        $coupons->assign($subscriptionId, $after > 0 ? $after : null);
+        if ($after > 0) $coupons->redeem($after, $subscriptionId, $companyId);
+    }
+
+    // Opciones del select Cupón de la suscripción: los vigentes con canjes
+    // disponibles, mas el que ya tenga (aunque ya no lo este).
+    function getCouponOptions() {
+        $current = (int) $_POST['current'];
+        $coupons = new Coupon();
+        $options = [];
+
+        foreach ($this->lsCouponOptions([$current]) as $c) {
+            if ((int) $c['id'] !== $current && $coupons->error($c)) continue;
+
+            $options[] = [
+                'id'    => (string) $c['id'],
+                'valor' => $c['code'] . ' · ' . $coupons->label($c) . ((int) $c['id'] === $current && $coupons->error($c) ? ' (ya no vigente)' : ''),
+            ];
+        }
+
+        return ['status' => 200, 'data' => $options];
     }
 
     /*  El fin de vigencia que se guarda. Una PRUEBA siempre lleva fecha de
@@ -997,51 +1069,17 @@ class ctrl extends core {
     /* ===== Cupones (coupons) ===== */
 
     function lsCoupons() {
-        $active = isset($_POST['active']) ? (int) $_POST['active'] : 1;
-        $ls = $this->qCoupons([$active]);
+        $active = (int) $_POST['active'];
 
-        $row = [];
-        foreach ($ls as $c) {
-            $a = [];
-            $a[] = [
-                'class'   => $this->actionBtnClass('neutral'),
-                'html'    => '<i class="icon-pencil"></i>',
-                'onclick' => 'coupons.editCoupon(' . $c['id'] . ')'
-            ];
-            if ($c['is_active'] == 1) {
-                $a[] = [
-                    'class'   => $this->actionBtnClass('danger', true),
-                    'html'    => '<i class="icon-toggle-on"></i>',
-                    'onclick' => 'coupons.toggleCoupon(' . $c['id'] . ', 0)'
-                ];
-            } else {
-                $a[] = [
-                    'class'   => $this->actionBtnClass('neutral', true),
-                    'html'    => '<i class="icon-toggle-off"></i>',
-                    'onclick' => 'coupons.toggleCoupon(' . $c['id'] . ', 1)'
-                ];
-            }
-
-            $row[] = [
-                'id'         => $c['id'],
-                'Código'     => htmlspecialchars($c['code'] ?? ''),
-                'Descripción'=> $c['description'] ? htmlspecialchars($c['description']) : '-',
-                'Descuento'  => renderDiscount($c['discount_type'], $c['discount_value']),
-                'Usos'       => ($c['times_redeemed'] ?? 0) . ' / ' . ($c['max_redemptions'] ?? '∞'),
-                'Vigencia'   => ($c['valid_from'] ?: '—') . ' → ' . ($c['valid_to'] ?: '—'),
-                'Estado'     => renderActive($c['is_active']),
-                'a'          => $a
-            ];
-        }
-
-        return ['status' => 200, 'row' => $row, 'ls' => $ls];
+        return ['status' => 200, 'ls' => $this->qCoupons([$active])];
     }
 
     function getCoupon() {
         $data = $this->qCoupon([(int) $_POST['id']]);
         if ($data) {
-            $data['valid_from'] = $data['valid_from'] ? substr($data['valid_from'], 0, 10) : '';
-            $data['valid_to']   = $data['valid_to']   ? substr($data['valid_to'], 0, 10)   : '';
+            $data['valid_from']      = $data['valid_from'] ? substr($data['valid_from'], 0, 10) : '';
+            $data['valid_to']        = $data['valid_to']   ? substr($data['valid_to'], 0, 10)   : '';
+            $data['discount_value']  = $data['discount_value'] !== null ? (float) $data['discount_value'] : '';
         }
         return [
             'status'  => $data ? 200 : 404,
@@ -1051,25 +1089,10 @@ class ctrl extends core {
     }
 
     function addCoupon() {
-        $code = trim($_POST['code'] ?? '');
-        if ($code === '') {
-            return ['status' => 400, 'message' => 'El código del cupón es obligatorio'];
-        }
-        if ($this->qCodeExists([$code])) {
-            return ['status' => 409, 'message' => 'Ya existe un cupón con ese código'];
-        }
-        $type = in_array($_POST['discount_type'] ?? '', $this->discountTypes, true)
-            ? $_POST['discount_type'] : 'percent';
+        $input = $this->couponInput(0);
+        if (isset($input['error'])) return ['status' => $input['code'], 'message' => $input['error']];
 
-        $ok = $this->qInsertCoupon([
-            $code,
-            trim($_POST['description'] ?? '') ?: null,
-            $type,
-            (int) ($_POST['discount_value'] ?? 0),
-            $this->intOrNull($_POST['max_redemptions'] ?? '') ?? 1,
-            $this->dateOrNull($_POST['valid_from'] ?? ''),
-            $this->dateOrNull($_POST['valid_to'] ?? '')
-        ]);
+        $ok = $this->qInsertCoupon($input['values']);
 
         return [
             'status'  => $ok ? 200 : 500,
@@ -1078,35 +1101,57 @@ class ctrl extends core {
     }
 
     function editCoupon() {
-        $id   = (int) $_POST['id'];
-        $code = trim($_POST['code'] ?? '');
-        if ($code === '') {
-            return ['status' => 400, 'message' => 'El código del cupón es obligatorio'];
-        }
-        if (!$this->qCoupon([$id])) {
+        $id      = (int) $_POST['id'];
+        $current = $this->qCoupon([$id]);
+        if (!$current) {
             return ['status' => 404, 'message' => 'Cupón no encontrado'];
         }
-        if ($this->qCodeExistsExcept([$code, $id])) {
-            return ['status' => 409, 'message' => 'Ya existe otro cupón con ese código'];
-        }
-        $type = in_array($_POST['discount_type'] ?? '', $this->discountTypes, true)
-            ? $_POST['discount_type'] : 'percent';
 
-        $ok = $this->qUpdateCoupon([
-            $code,
-            trim($_POST['description'] ?? '') ?: null,
-            $type,
-            (int) ($_POST['discount_value'] ?? 0),
-            $this->intOrNull($_POST['max_redemptions'] ?? '') ?? 1,
-            $this->dateOrNull($_POST['valid_from'] ?? ''),
-            $this->dateOrNull($_POST['valid_to'] ?? ''),
-            $id
-        ]);
+        $input = $this->couponInput($id, (int) $current['times_redeemed']);
+        if (isset($input['error'])) return ['status' => $input['code'], 'message' => $input['error']];
+
+        $values   = $input['values'];
+        $values[] = $id;
+        $ok = $this->qUpdateCoupon($values);
 
         return [
             'status'  => $ok ? 200 : 500,
             'message' => $ok ? 'Cupón actualizado correctamente' : 'No se pudo actualizar el cupón'
         ];
+    }
+
+    /*  Lo capturado en el formulario del cupón, ya validado, en el orden de
+        qInsertCoupon / qUpdateCoupon. Máx. canjes vacío = ilimitado (NULL);
+        al editar no puede quedar por debajo de los canjes que ya lleva. */
+    private function couponInput($id, $redeemed = 0) {
+        $code  = trim($_POST['code']);
+        $type  = $_POST['discount_type'];
+        $raw   = trim($_POST['discount_value']);
+        $value = round((float) $raw, 2);
+        $max   = $this->intOrNull($_POST['max_redemptions']);
+        $from  = $this->dateOrNull($_POST['valid_from']);
+        $to    = $this->dateOrNull($_POST['valid_to']);
+
+        $fail = function ($message, $code = 400) {
+            return ['error' => $message, 'code' => $code];
+        };
+
+        if ($code === '') return $fail('El código del cupón es obligatorio');
+        if ($id ? $this->qCodeExistsExcept([$code, $id]) : $this->qCodeExists([$code])) {
+            return $fail($id ? 'Ya existe otro cupón con ese código' : 'Ya existe un cupón con ese código', 409);
+        }
+        if (!in_array($type, $this->discountTypes, true)) return $fail('Elige el tipo de descuento');
+        if ($raw === '' || !is_numeric($raw) || $value <= 0) return $fail('El valor del descuento debe ser mayor a 0');
+        if ($type === 'percent' && $value > 100) return $fail('Un descuento en porcentaje no puede pasar de 100%');
+        if ($max !== null && $max < 1) return $fail('Máx. canjes debe ser 1 o más; déjalo vacío para que sea ilimitado');
+        if ($max !== null && $max < $redeemed) {
+            return $fail('Este cupón ya se canjeó ' . $redeemed . ' ' . ($redeemed === 1 ? 'vez' : 'veces') . ': Máx. canjes no puede ser menor');
+        }
+        if ($from !== null && $to !== null && $to < $from) return $fail('La fecha "Válido hasta" no puede ser anterior a "Válido desde"');
+
+        $description = trim($_POST['description']);
+
+        return ['values' => [$code, $description !== '' ? $description : null, $type, $value, $max, $from, $to]];
     }
 
     function toggleCoupon() {

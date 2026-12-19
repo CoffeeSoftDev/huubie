@@ -126,8 +126,59 @@ Templates.prototype.csTabs = function (options) {
         caja.scrollLeft = Math.max(0, act.offsetLeft - (caja.clientWidth - act.offsetWidth) / 2);
     };
 
-    $(`#${opts.parent}`).html($('<div>', { id: opts.id, class: 'cs-tabs' }).append(bar));
+    const caja = $('<div>', { id: opts.id, class: 'cs-tabs' }).append(bar);
+
+    $(`#${opts.parent}`).html(caja);
     $(`#${opts.parent}`).append(panels);
+
+    /*  Deslizar la barra con el mouse cuando no caben todas: arrastrando
+        (como en el touch) o con la rueda, que la mueve a los lados. Un
+        arrastre de más de 5px no cuenta como clic en la pestaña. */
+    const el = caja[0];
+    const desborda = () => el.scrollWidth > el.clientWidth;
+    let arrastre = null;
+    let arrastro = false;
+
+    el.addEventListener('wheel', (e) => {
+        if (!desborda() || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        const antes = el.scrollLeft;
+        el.scrollLeft += e.deltaY;
+        if (el.scrollLeft !== antes) e.preventDefault();
+    }, { passive: false });
+
+    el.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'mouse' || e.button !== 0 || !desborda()) return;
+        arrastre = { x: e.clientX, left: el.scrollLeft, id: e.pointerId };
+        arrastro = false;
+    });
+
+    el.addEventListener('pointermove', (e) => {
+        if (!arrastre) return;
+        const dx = e.clientX - arrastre.x;
+        if (!arrastro && Math.abs(dx) < 5) return;
+        if (!arrastro) {
+            arrastro = true;
+            el.setPointerCapture(arrastre.id);
+            el.style.cursor = 'grabbing';
+            el.style.userSelect = 'none';
+        }
+        el.scrollLeft = arrastre.left - dx;
+    });
+
+    const soltar = () => {
+        arrastre = null;
+        el.style.cursor = '';
+        el.style.userSelect = '';
+    };
+    el.addEventListener('pointerup', soltar);
+    el.addEventListener('pointercancel', soltar);
+
+    el.addEventListener('click', (e) => {
+        if (!arrastro) return;
+        arrastro = false;
+        e.stopPropagation();
+        e.preventDefault();
+    }, true);
 
     bar.on('click', '.cs-tab', (e) => {
         const id = $(e.currentTarget).data('tab');
