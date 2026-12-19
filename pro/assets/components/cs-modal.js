@@ -52,6 +52,7 @@
       - cancelText: texto de Cancelar.
       - info:       texto al pie, a la izquierda de los botones.
       - zIndex:     número, para páginas cuya cabecera pelea el z-[120].
+      - focus:      false abre sin el cursor en el primer campo.
     Devuelve { close, body }: body es el selector del contenedor libre.
 */
 
@@ -156,6 +157,7 @@ Templates.prototype.csModal = function (options) {
         info: "",
         width: "max-w-2xl",
         zIndex: null,
+        focus: true,
         body: "",
         json: [],
         onSave: () => {}
@@ -419,7 +421,7 @@ Templates.prototype.csModal = function (options) {
     if (window.lucide) lucide.createIcons();
 
     // Foco al primer campo escribible (ni la muestra de color ni un select2).
-    modal.find('input:not(.cs-color-pick):not(.cs-modal-switch), select:not(.cs-modal-s2), textarea').not(':disabled').first().focus();
+    if (opts.focus !== false) modal.find('input:not(.cs-color-pick):not(.cs-modal-switch), select:not(.cs-modal-s2), textarea').not(':disabled').first().focus();
 
     return { close: close, body: `${opts.id} .cs-modal-body` };
 };

@@ -1207,7 +1207,7 @@ class EntradasView extends Templates {
         const productosHtml = (e.productos || []).map((p) => {
             const subtotal = Number(p.cant || 0) * Number(p.costo || 0);
             const qty      = editQty
-                ? `<input type="number" class="entrada-real-qty w-16 text-center text-xs bg-white border border-gray-300 rounded px-1 py-0.5 text-gray-800" data-detail-id="${p.detailId}" value="${p.cant}" min="0" step="${p.decimals ? '0.01' : '1'}">`
+                ? `<input type="text" inputmode="decimal" autocomplete="off" data-qty class="entrada-real-qty w-16 text-center text-xs bg-white border border-gray-300 rounded px-1 py-0.5 text-gray-800" data-detail-id="${p.detailId}" value="${p.cant}">`
                 : `<span class="font-semibold ${isPending ? 'text-amber-500' : 'text-gray-800'}">${invQty(p.cant)}</span>`;
             const lote     = p.lote || p.caduca
                 ? `<p class="text-[10px] text-gray-400 leading-tight mt-0.5">${p.lote ? 'Lote ' + esc(p.lote) : ''}${p.lote && p.caduca ? ' · ' : ''}${p.caduca ? 'Caduca ' + esc(moment(p.caduca).format('DD/MM/YYYY')) : ''}</p>`

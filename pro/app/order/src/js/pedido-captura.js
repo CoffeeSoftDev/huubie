@@ -33,6 +33,7 @@ class OrderForm extends Templates {
         this.dataReady    = false;  // Pedidos: «Datos del pedido» ya capturados (toList); abre la lista y el catálogo
         this.twoTabs      = false;  // Pedidos: el ticket va en pestañas Datos | Lista (ticket); Ventas no
         this.lockOld      = false;  // la cajera en un pendiente de corte cerrado: lo de días anteriores queda fijo (como alpha)
+        this.paidEdit     = false;  // un pagado sin entregar (alpha › paidOpen): cliente y lo cobrado fijos, se agregan productos
 
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') this.s2Open = !!document.querySelector('.select2-container--open');
@@ -57,6 +58,7 @@ class OrderForm extends Templates {
         this.order     = null;
         this.lines     = [];
         this.lockOld   = false;
+        this.paidEdit  = false;
         this.dataReady = false;
         this.open();
         this.applyDraft();
@@ -110,7 +112,8 @@ class OrderForm extends Templates {
     /*  Igual que elegirla en la barra: la sesión cambia (ctrl-nav › switchBranch),
         pero sin recargar la página: se pide el init y las opciones de la otra
         sucursal, la pantalla de atrás se rehace (orders.repaint) y la captura se
-        vuelve a montar con cliente, entrega y nota. Un aviso chico dice el cambio.
+        vuelve a montar con cliente, entrega y nota. Mientras, la tapa el mismo
+        «Cambiando de sucursal» de la barra (navbar.branchLoader).
         Los productos no viajan: cada sucursal tiene su catálogo y sus precios.
         Si la otra sucursal no deja capturar (sin turno), queda la lista y lo
         traído se guarda para el siguiente «Nuevo pedido». */
@@ -139,9 +142,14 @@ class OrderForm extends Templates {
 
         select.prop('disabled', true);
 
+        const started = Date.now();
+
+        navbar.branchLoader(name);
+
         const res = await navbar.post({ opc: 'switchBranch', id: id });
 
         if (!res || res.status !== 200) {
+            this.branchLoaderHide();
             back();
             alert({ icon: 'error', title: 'No se cambió la sucursal', text: (res && res.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
             return;
@@ -159,6 +167,7 @@ class OrderForm extends Templates {
         orders.repaint(init);
 
         if (!ready) {
+            this.branchLoaderHide();
             this.close();
             this.warnFail(this.failed, 'No se pudo abrir la captura', () => this.add());
             return;
@@ -171,7 +180,7 @@ class OrderForm extends Templates {
 
         // La sucursal se elige en «Datos del pedido»: ahí se queda.
         this.ticketBox.section(true);
-        this.branchToast(name);
+        this.branchLoaderHide(started);
     }
 
     // La barra marca la sucursal nueva sin recargar (su selectBranch sí recarga).
@@ -184,9 +193,15 @@ class OrderForm extends Templates {
         navbar.icons();
     }
 
-    // El aviso negro de Configuración (ordToast, pedido-detalle.js): dice el cambio y se va solo.
-    branchToast(name) {
-        ordToast(`Cambiaste a <b>${esc(name)}</b>`);
+    /*  Quita el «Cambiando de sucursal». Sin recarga el cambio tarda poco:
+        started = cuándo salió, para que dure lo mismo que «Aplicando tema»
+        (750 ms) y no parpadee. Sin started (falló), se va de una vez. */
+    branchLoaderHide(started) {
+        if (!window.InventoryPalette) return;
+
+        const wait = started ? Math.max(0, 750 - (Date.now() - started)) : 0;
+
+        setTimeout(() => InventoryPalette.loader.hide(), wait);
     }
 
     draftValues() {
@@ -305,7 +320,9 @@ class OrderForm extends Templates {
         un corte, el aviso. ask = false sin el aviso: pedido.php lo abre ya
         avisado desde la lista (y al recargar no se repite). null = no se edita.
         Lo primero, como alpha (requireOpenShift): el turno de hoy (edit_turn).
-        Un pagado (como alpha) no abre la captura: abre editPaid, con contraseña. */
+        Un pagado (como alpha › editOrderPaid) pide antes la contraseña de un
+        Dueño o Supervisor (orderDetail.editPaid). Con ella (paid_pass) y ask = false se abre
+        aquí; sin entregar, porque el entregado solo cambia la entrega. */
     async editable(id, ask = true) {
         $('ul.ct3-dropdown-menu').addClass('hidden');
 
@@ -318,8 +335,12 @@ class OrderForm extends Templates {
         }
 
         if (data.can && !data.can.edit && data.can.edit_paid) {
-            orderDetail.editPaid(id);
-            return null;
+            if (ask || !data.can.paid_pass || Number(data.order.delivery_status) === 1) {
+                orderDetail.editPaid(id);
+                return null;
+            }
+
+            return data;
         }
 
         // El porqué va con quién sí puede resaltado (ordWhoCan).
@@ -361,6 +382,7 @@ class OrderForm extends Templates {
 
         this.order     = data.order;
         this.lockOld   = !!data.can.lock_old;
+        this.paidEdit  = !data.can.edit && !!data.can.paid_pass;
         this.lines     = (data.lines || []).map((line) => this.fromSaved(line));
         this.dataReady = true;
         this.open();
@@ -401,7 +423,7 @@ class OrderForm extends Templates {
         });
     }
 
-    // fixed: agregada antes de hoy en un pendiente de corte cerrado (lockOld); no se cambia ni se quita.
+    // fixed: agregada antes de hoy en un pendiente de corte cerrado (lockOld), o ya cobrada en un pagado (paidEdit); no se cambia ni se quita.
     fromSaved(line) {
         const base = {
             id:         Number(line.id),
@@ -410,7 +432,7 @@ class OrderForm extends Templates {
             quantity:   Number(line.quantity) || 1,
             details:    line.details || '',
             dedication: line.dedication || '',
-            fixed:      this.lockOld && String(line.created_at || '').slice(0, 10) < String(this.opts.today || '')
+            fixed:      this.paidEdit || (this.lockOld && String(line.created_at || '').slice(0, 10) < String(this.opts.today || ''))
         };
 
         if (Number(line.is_custom) === 1) {
@@ -627,9 +649,6 @@ class OrderForm extends Templates {
 
         // Ventas arma su propio ticket y no lo usa.
         this.twoTabs = true;
-
-        // En la lista: los productos (posTicketLines rehace su contenedor) y debajo la nota del pedido.
-        $('#posOrderTkLines').html('<div id="posOrderTkList"></div><div id="posOrderTkNote" class="ord-tk-note"></div>');
     }
 
     // -- Pasos del ticket --
@@ -684,7 +703,7 @@ class OrderForm extends Templates {
     }
 
     /*  La pestaña «Datos del pedido»: los campos sin encabezado (la pestaña ya
-        dice qué es) y «Continuar con la captura». La nota va en «Lista del pedido». */
+        dice qué es), la nota del pedido y «Continuar con la captura». */
     ticketForm() {
         const o        = this.order;
         const branches = this.branchOptions();
@@ -706,17 +725,9 @@ class OrderForm extends Templates {
                 { opc: 'input', id: 'of_delivery_date', lbl: 'Fecha de entrega', type: 'date', class: 'col-6', value: o ? String(o.delivery_date || '').slice(0, 10) : this.opts.today },
                 { opc: 'input', id: 'of_delivery_time', lbl: 'Hora', type: 'time', class: 'col-6', value: o ? String(o.delivery_time || '').slice(0, 5) : '' },
                 { opc: 'select', id: 'of_delivery_method', lbl: 'Entrega', class: 'col-12', data: [{ id: '0', valor: 'Recoge en sucursal' }, { id: '1', valor: 'Envío a domicilio' }], value: o ? String(Number(o.delivery_method) === 1 ? 1 : 0) : '0' },
-                { opc: 'input', id: 'of_location', lbl: 'Dirección de envío', class: 'col-12', required: false, placeholder: 'Calle, número, colonia y referencias', value: o ? o.location || '' : '' },
+                { opc: 'textarea', id: 'of_location', lbl: 'Dirección de envío', class: 'col-12', rows: 3, required: false, placeholder: 'Calle, número, colonia y referencias', value: o ? o.location || '' : '' },
+                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 3, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' },
                 { opc: 'button', id: 'btnOfNext', class: 'col-12', text: 'Continuar con la captura', color_btn: 'primary', onClick: () => this.toList() }
-            ]
-        });
-
-        this.coffeeForm({
-            parent: 'posOrderTkNote',
-            id:     'formOrderNote',
-            class:  'grid grid-cols-12',
-            json: [
-                { opc: 'textarea', id: 'of_note', lbl: 'Nota del pedido', class: 'col-12', rows: 3, required: false, placeholder: 'Indicaciones para producción o entrega', value: o ? o.note || '' : '' }
             ]
         });
 
@@ -738,6 +749,12 @@ class OrderForm extends Templates {
         });
 
         this.enterAddsCustomer();
+
+        // Pagado (como alpha › lockPaidOrderForm): el cliente ya quedó ligado a lo cobrado. Fecha, hora, entrega y nota siguen abiertas.
+        if (this.paidEdit) {
+            $('#of_customer_id').prop('disabled', true);
+            $('#btnOfCustomer').prop('disabled', true).attr('title', 'El cliente de un pedido pagado no cambia');
+        }
 
         $('#of_location').attr('maxlength', 255);
         $('#of_note').attr('maxlength', 2000);
@@ -842,7 +859,7 @@ class OrderForm extends Templates {
     renderLines() {
         // Como Ventas: estilo sale-lines, la cantidad se escribe y el «−» no se vuelve bote (en 1 queda apagado).
         this.posTicketLines({
-            parent:     'posOrderTkList',
+            parent:     'posOrderTkLines',
             id:         'posOrderLines',
             class:      'sale-lines',
             typing:     true,
@@ -853,16 +870,16 @@ class OrderForm extends Templates {
             onDelete: (index) => this.removeLine(index)
         });
 
-        /*  Lo de días anteriores (lockOld): −/+, editar y quitar se VEN apagados
-            pero no se apagan de verdad. Con disabled el clic no llegaba y no
-            pasaba nada; así llega a setQuantity/editLine/removeLine y avisa (fixedWarn). */
+        /*  Lo de días anteriores (lockOld) o lo ya cobrado (paidEdit): −/+, editar
+            y quitar se VEN apagados pero no se apagan de verdad. Con disabled el
+            clic no llegaba y no pasaba nada; así llega a setQuantity/editLine/removeLine y avisa (fixedWarn). */
         this.lines.forEach((line, i) => {
             if (!line.fixed) return;
 
             $(`#posOrderLines .pos-tkl-item[data-index="${i}"]`)
                 .find('button.pos-tkl-step, button.pos-tkl-act')
                 .addClass('is-locked')
-                .attr({ 'aria-disabled': 'true', title: 'De un día anterior: queda fijo' });
+                .attr({ 'aria-disabled': 'true', title: this.fixedNote() });
         });
 
         this.flash = -1;
@@ -886,7 +903,7 @@ class OrderForm extends Templates {
 
         if (line.dedication) sub.push({ tone: 'dedication', text: `«${line.dedication}»` });
         if (line.details) sub.push({ tone: 'note', text: line.details });
-        if (line.fixed) sub.push({ tone: 'note', icon: 'lock', text: 'De un día anterior: queda fijo' });
+        if (line.fixed) sub.push({ tone: 'note', icon: 'lock', text: this.fixedNote() });
 
         // La foto del producto del catálogo, como en Ventas; sin foto, el ícono de su categoría.
         const photo = line.type === 'product' ? this.photos[line.product_id] : null;
@@ -1015,9 +1032,18 @@ class OrderForm extends Templates {
         this.renderLines();
     }
 
-    // Como alpha: lo agregado en días anteriores no se toca desde la captura de la cajera.
+    // Como alpha: lo agregado en días anteriores no se toca desde la captura de la cajera; en un pagado, lo ya cobrado.
     fixedWarn() {
+        if (this.paidEdit) {
+            alert({ icon: 'info', title: 'Producto ya pagado', text: 'Lo que ya tenía el pedido no se quita ni cambia. Puedes agregar productos: la diferencia queda por cobrar.', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
         alert({ icon: 'info', title: 'Producto de un día anterior', text: 'Queda fijo: cambiarlo o quitarlo lo autoriza Dueño o Supervisor.', btn1: true, btn1Text: 'Entendido' });
+    }
+
+    fixedNote() {
+        return this.paidEdit ? 'Ya pagado: queda fijo' : 'De un día anterior: queda fijo';
     }
 
     putLine(index, line) {

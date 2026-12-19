@@ -90,7 +90,7 @@ class Logos extends Templates {
         const row = $('<div>', { class: 'flex items-center justify-between gap-3 p-3 rounded-xl ring-1 ring-inset ring-gray-200' }).append(
             $('<div>', { class: 'min-w-0' }).append(
                 $('<p>', { class: 'text-[13px] font-semibold text-gray-800 mb-0', text: on ? 'Se muestra en la aplicación' : 'Oculto' }),
-                $('<p>', { class: 'text-xs text-gray-500 mb-0', text: on ? 'La barra y el inicio de sesión enseñan el logo de Huubie.' : 'La barra enseña solo el nombre de la empresa y el inicio de sesión va sin logo.' })
+                $('<p>', { class: 'text-xs text-gray-500 mb-0', text: on ? 'La barra, el inicio y el cierre de sesión enseñan el logo de Huubie.' : 'La barra enseña solo el nombre de la empresa; el inicio y el cierre de sesión van sin logo.' })
             ),
             sw
         );
@@ -120,7 +120,7 @@ class Logos extends Templates {
 
         const block = $('<div>', { class: 'flex flex-col gap-2' }).append(
             $('<div>', { class: 'grid grid-cols-1 md:grid-cols-2 gap-2' }).append(
-                option(0, 'En todos los apartados', 'Toda la aplicación, el Inicio y el inicio de sesión incluidos.'),
+                option(0, 'En todos los apartados', 'Toda la aplicación, el Inicio y el inicio y cierre de sesión incluidos.'),
                 option(1, 'Solo en estos apartados', 'En los demás va sin logo.')
             )
         );
@@ -148,7 +148,7 @@ class Logos extends Templates {
 
         // El Inicio y el login no son apartados del menú: van aparte.
         wrap.append(group('General', [
-            box('Inicio de sesión', !!this.draft.on_login, 'index.php y recuperar.php', (on) => {
+            box('Inicio de sesión', !!this.draft.on_login, 'index.php, recuperar.php y la despedida al cerrar sesión (logout.php)', (on) => {
                 this.draft.on_login = on ? 1 : 0;
                 this.renderPanel();
             }),

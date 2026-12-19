@@ -381,7 +381,7 @@ class ctrl extends core {
             'Tipo'    => $isOrder ? 'Pedido' : 'Venta',
             'Folio'   => $this->saleFolio($isOrder ? self::ORDER_TYPE : self::SALE_TYPE, $d['folio'], $d['id']),
             'Fecha'   => date('d/m/Y g:i A', strtotime($item['at'])),
-            'Cliente' => trim((string) $d['customer']) !== '' ? trim($d['customer']) : 'Público en general',
+            'Cliente' => trim((string) $d['customer']) !== '' ? trim($d['customer']) : '-',
             'Atendió' => $seller !== '' ? $seller : 'Sin registro',
             'Turno'   => (string) ($isOrder ? $d['turns'] : $d['turn_folio']),
             'Métodos' => trim((string) $d['methods']),
@@ -530,9 +530,9 @@ class ctrl extends core {
         return $html;
     }
 
-    // El nombre sin avatar ni negritas (lista del usuario, 30/11/2026); el teléfono debajo.
+    // El nombre sin avatar ni negritas (lista del usuario, 30/11/2026); el teléfono debajo. Público en general: «-» (18/12/2026).
     private function cellCustomer($name, $phone) {
-        if (trim((string) $name) === '') return '<span class="text-gray-500">Público en general</span>';
+        if (trim((string) $name) === '') return $this->cellZero();
 
         $html = '<div class="text-gray-800"><span class="ord-cliente">' . h($name) . '</span></div>';
 

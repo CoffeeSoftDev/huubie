@@ -248,7 +248,7 @@ class TraspasoForm {
                     </div>
                 </td>
                 <td class="px-2 py-2 align-middle w-24">
-                    <input type="number" min="1" max="${stock}" value="${cant}" class="${cls.qtyInp}" data-field="cantidad" data-idx="${i}">
+                    <input type="text" inputmode="decimal" autocomplete="off" value="${cant}" class="${cls.qtyInp}" data-qty data-field="cantidad" data-idx="${i}">
                 </td>
                 <td class="px-2 py-2 align-middle w-28">
                     <div class="relative" title="Costo del producto (no editable)">
@@ -407,7 +407,7 @@ class TraspasoForm {
         const totalUds   = this.lote.reduce((s, p) => s + Number(p.cantidad || 0), 0);
         const totalCosto = this.lote.reduce((s, p) => s + Number(p.cantidad || 0) * Number(p.costo || 0), 0);
         $(`#${o.id}_qtyItems`).text(totalItems);
-        $(`#${o.id}_qtyUnits`).text(totalUds);
+        $(`#${o.id}_qtyUnits`).text(this.round2(totalUds));
         $(`#${o.id}_qtyCost`).text(this.fmtMoney(totalCosto));
         $(`#${o.id}_cntProductos`).text(totalItems);
     }
@@ -534,6 +534,11 @@ class TraspasoForm {
         return Number(stock || 0);
     }
 
+    // Las cantidades llevan decimales (2.5 kg): 0.1 + 0.2 no debe verse 0.30000000000000004.
+    round2(n) {
+        return Math.round((Number(n) || 0) * 100) / 100;
+    }
+
     renderLote() {
         const o      = this.opts;
         const $lista   = $(`#${o.id}_listaProductos`);
@@ -574,7 +579,6 @@ class TraspasoForm {
 
         const stock      = this.stockOrigen(prod, this.currentOrigen());
         const max        = this.maxQty(stock);
-        const maxAttr    = isFinite(max) ? `max="${max}"` : '';
         const stockColor = stock === 0 ? 'text-red-500' : stock < 5 ? 'text-orange-500' : 'text-green-600';
         const html = `
             <div id="${popId}" class="absolute top-full left-0 mt-2 z-[60] w-[260px] bg-white border border-gray-200 rounded-xl shadow-2xl shadow-black/20">
@@ -594,7 +598,7 @@ class TraspasoForm {
                     <button id="${popId}_minus" type="button" class="w-8 h-8 flex-shrink-0 rounded-lg bg-white border border-gray-300 flex items-center justify-center text-gray-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 transition-all">
                         <i data-lucide="minus" class="w-3.5 h-3.5"></i>
                     </button>
-                    <input id="${popId}_qty" type="number" min="1" ${maxAttr} value="1" inputmode="numeric"
+                    <input id="${popId}_qty" type="text" inputmode="decimal" autocomplete="off" value="1" data-qty
                         class="no-spin flex-1 min-w-0 bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-center text-base font-bold text-gray-800 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 transition-all">
                     <button id="${popId}_plus" type="button" class="w-8 h-8 flex-shrink-0 rounded-lg bg-white border border-gray-300 flex items-center justify-center text-gray-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 transition-all">
                         <i data-lucide="plus" class="w-3.5 h-3.5"></i>
@@ -611,7 +615,8 @@ class TraspasoForm {
         const $qty = $(`#${popId}_qty`);
         $qty.trigger('focus').trigger('select');
 
-        const cap   = (n) => Math.max(1, isFinite(max) ? Math.min(max || 1, n) : n);
+        // Vacío o 0 = 1; nunca más que el stock del origen.
+        const cap   = (n) => Math.min(isFinite(max) ? max || 1 : Infinity, n > 0 ? this.round2(n) : 1);
         const close = () => { $(document).off('mousedown.qtyPopTras'); $pop.remove(); };
         const backToSearch = () => {
             close();
@@ -620,13 +625,16 @@ class TraspasoForm {
             $(`#${o.id}_buscarProducto`).trigger('focus');
         };
         const confirmar = () => {
-            const qty = cap(parseInt($qty.val(), 10) || 1);
+            const qty = cap(Number($qty.val()));
             close();
             this.resetSearchState();
             this.addOrIncrement(prod, qty);
             $(`#${o.id}_buscarProducto`).trigger('focus');
         };
-        const step = (d) => $qty.val(cap((parseInt($qty.val(), 10) || 1) + d)).trigger('select');
+        const step = (d) => {
+            const now = cap(Number($qty.val()));
+            $qty.val(now + d > 0 ? cap(now + d) : now).trigger('select');
+        };
 
         $(`#${popId}_minus`).on('click', () => step(-1));
         $(`#${popId}_plus`).on('click',  () => step(1));
@@ -644,11 +652,11 @@ class TraspasoForm {
         const stock = this.stockOrigen(prod, this.currentOrigen());
         if (!this.allowZero && stock <= 0) return -1;
         const max = this.maxQty(stock);
-        qty = Math.max(1, Number(qty) || 1);
+        qty = Number(qty) > 0 ? Number(qty) : 1;
         const existing = this.lote.find(x => String(x.id) === String(prod.id));
         let idx;
         if (existing) {
-            existing.cantidad = Math.min(max, Number(existing.cantidad || 0) + qty);
+            existing.cantidad = Math.min(max, this.round2(Number(existing.cantidad || 0) + qty));
             existing.stock    = stock;
             idx = this.lote.indexOf(existing);
         } else {
@@ -753,10 +761,7 @@ class TraspasoForm {
         const idx   = Number($el.data('idx'));
         const field = $el.data('field');
         if (isNaN(idx) || !this.lote[idx] || field !== 'cantidad') return;
-        const item = this.lote[idx];
-        let val = parseInt(String($el.val()).trim(), 10);
-        if (isNaN(val) || val < 0) val = 0;
-        item.cantidad = val;
+        this.lote[idx].cantidad = Number($el.val()) || 0;
         this.updateSubtotal(idx);
         this.updateTotals();
     }
@@ -766,8 +771,7 @@ class TraspasoForm {
         const field = $el.data('field');
         if (isNaN(idx) || !this.lote[idx] || field !== 'cantidad') return;
         const item = this.lote[idx];
-        let val = parseInt($el.val(), 10);
-        if (isNaN(val) || val < 1) val = 1;
+        let val = Number($el.val()) || 1;
         if (!this.allowZero && item.stock && val > item.stock) val = item.stock;
         item.cantidad = val;
         this.refreshRow(idx);
@@ -883,8 +887,8 @@ class TraspasoForm {
             nota:      nota
         };
 
-        const totalUds = productos.reduce((s, p) => s + Number(p.cant || 0), 0);
-        const arrow    = '<span class="text-blue-600 px-1">&rarr;</span>';
+        const totalUds = this.round2(productos.reduce((s, p) => s + Number(p.cant || 0), 0));
+        const arrow   = '<span class="text-blue-600 px-1">&rarr;</span>';
         const detailHtml =
             `<span class="font-semibold text-gray-700">${this.esc(sucOrigen.valor)}</span>${arrow}` +
             `<span class="font-semibold text-gray-700">${this.esc(sucDestino.valor)}</span><br>` +
@@ -962,7 +966,7 @@ class TraspasoForm {
             const p = (this.opts.json || []).find(x => String(x.id) === String(item.id));
             const stock = this.stockOrigen(p, origenId);
             item.stock = stock;
-            if (!this.allowZero && item.cantidad > stock) item.cantidad = Math.max(1, stock);
+            if (!this.allowZero && item.cantidad > stock) item.cantidad = stock > 0 ? stock : 1;
         });
         this.renderLote();
     }

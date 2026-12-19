@@ -145,15 +145,18 @@ class OrderTurn extends Templates {
         const title = (data && data.title) || 'Sin turno abierto';
         const old   = /otro d[ií]a/i.test(title);
         const day   = !!(data && data.day);
+        const text  = (data && data.message) || '';
 
         const answer = await alert({
-            icon:     'warning',
-            title:    title,
-            text:     (data && data.message) || '',
-            btn1:     true,
-            btn1Text: day ? 'Ver cierre del día' : old ? 'Ver turno' : 'Abrir turno',
-            btn2:     true,
-            btn2Text: 'Ahora no'
+            icon:       'warning',
+            title:      title,
+            text:       text,
+            html:       day ? this.dayHtml(text) : '',
+            htmlInline: true,   // en Ventas (SaleNotice) el html va en el renglón del texto, no en un bloque aparte
+            btn1:       true,
+            btn1Text:   day ? 'Ver cierre del día' : old ? 'Ver turno' : 'Abrir turno',
+            btn2:       true,
+            btn2Text:   'Ahora no'
         });
 
         if (!answer || !answer.isConfirmed) return;
@@ -163,6 +166,19 @@ class OrderTurn extends Templates {
         if (day) return orderClosure.open(this.blockedDay(), { afterClose: next });
 
         this.open(0, { afterOpen: next });
+    }
+
+    /*  El aviso de día pendiente (core-order › dayBlock) con el día y la sucursal
+        en negritas y con el color del tema (order.css › .ord-head-branch).
+        '' si la frase es otra: sale el texto tal cual. */
+    dayHtml(text) {
+        const part = /^(Falta cerrar el día )(.+?)( en )(.+?)(\. Ciérralo[\s\S]*)$/.exec(String(text));
+
+        if (!part) return '';
+
+        const mark = (s) => `<b class="ord-head-branch">${esc(s)}</b>`;
+
+        return esc(part[1]) + mark(part[2]) + esc(part[3]) + mark(part[4]) + esc(part[5]);
     }
 
     // El día que hay que atender: el pendiente más viejo o, si no, hoy.
@@ -554,6 +570,7 @@ class OrderTurn extends Templates {
             width:      'max-w-4xl',
             saveText:   false,
             cancelText: 'Volver',
+            focus:      false,   // con el cursor en Fecha, volver a la ventana (Alt+Tab, un aviso) abría el calendario encima
             body:       this.deskBody(data)
         });
 

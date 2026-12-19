@@ -334,6 +334,7 @@ class OrderClosure extends Templates {
             width:      'max-w-[620px]',
             saveText:   false,
             cancelText: 'Volver',
+            focus:      false,   // como en Cierre de turno: el calendario solo se abre al tocar Fecha
             body:       this.deskBody(data)
         });
 

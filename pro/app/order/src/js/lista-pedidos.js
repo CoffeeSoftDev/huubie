@@ -1,6 +1,6 @@
 /*  Pedidos › lista (lista-pedidos.php): lista, calendario y tablero en la
-    misma pantalla. Los botones de la derecha del encabezado (Calendario |
-    Pedidos | Tablero) cambian de vista sin salir de la página; la vista se
+    misma pantalla. Los botones de la derecha del encabezado (Pedidos |
+    Calendario | Tablero) cambian de vista sin salir de la página; la vista se
     recuerda y ?vista=calendario o ?vista=tablero abre directo en ella.
     El calendario es OrderCalendar (components/order-calendar.js) con su ctrl;
     el tablero es OrderBoard (components/order-board.js) con ctrl-pedidos.
@@ -153,7 +153,7 @@ class Orders extends Templates {
 
     filterBar() {
         const saved = this.savedRange();
-        const col   = 'col-12 col-sm-6 col-lg-3 col-xl-2';   // los tres filtros y el botón miden lo mismo
+        const col   = 'col-12 col-sm-6 col-lg-3 col-xl-2';   // los tres filtros miden lo mismo
 
         // El periodo filtra siempre por fecha de captura (el ctrl la toma por defecto).
         const data = [
@@ -184,12 +184,6 @@ class Orders extends Templates {
                 onchange: 'orders.lsOrders()'
             }
         ];
-
-        // «Nuevo pedido» va al final de la barra, junto a los filtros. Solo con create.
-        // Por el prefijo de la barra su id queda como ord_btnNewOrder.
-        if (this.can('create')) {
-            data.push({ opc: 'button', id: 'btnNewOrder', class: col, text: 'Nuevo pedido', icon: 'icon-plus', color_btn: 'primary', onClick: () => orderForm.add() });
-        }
 
         // Simbología de la tabla, en el hueco derecho de la barra, a la altura de los campos (order.css › .ord-fb-legends).
         // lsOrders enciende cada leyenda solo si alguna fila la trae: el punto verde del folio y el pastel morado del cliente.
@@ -292,9 +286,23 @@ class Orders extends Templates {
                         class: 'flex items-end justify-between gap-[12px] flex-wrap',
                         children: [
                             { type: 'div', id: `headerText${this.PROJECT_NAME}`, class: 'min-w-0' },
-                            { type: 'div', id: `views${this.PROJECT_NAME}`, class: 'ord-views' }
+                            { type: 'div', id: `headerSide${this.PROJECT_NAME}`, class: 'ord-head-right' }
                         ]
                     }
+                ]
+            }
+        });
+
+        // createLayout solo arma un nivel de children: el lado derecho va aparte.
+        this.createLayout({
+            parent: `headerSide${this.PROJECT_NAME}`,
+            design: false,
+            data: {
+                id:    `headerSideBody${this.PROJECT_NAME}`,
+                class: 'ord-head-side',
+                container: [
+                    { type: 'div', id: `headerActions${this.PROJECT_NAME}`, class: 'ord-head-actions' },
+                    { type: 'div', id: `views${this.PROJECT_NAME}`, class: 'ord-views' }
                 ]
             }
         });
@@ -314,10 +322,26 @@ class Orders extends Templates {
 
         if (dataInit.status != 200 || !this.can('show')) return;
 
+        this.newButton();
         this.viewButtons();
         this.paintTurn();
 
         orderTurn.paintStrip(true);
+    }
+
+    // «Nuevo pedido», a la izquierda de Pedidos | Calendario | Tablero: se ve en las tres vistas. Solo con create.
+    newButton() {
+        if (!this.can('create')) return;
+
+        this.coffeeForm({
+            parent:       `headerActions${this.PROJECT_NAME}`,
+            id:           'formHeaderOrders',
+            class:        'flex',
+            showRequired: false,
+            json: [
+                { opc: 'button', id: 'btnNewOrder', class: 'col-auto', text: 'Nuevo pedido', icon: 'icon-plus', color_btn: 'primary', onClick: () => orderForm.add() }
+            ]
+        });
     }
 
     // Empresa · sucursal. La sucursal va en negritas y con el color de la marca (order.css › .ord-head-branch).
@@ -332,9 +356,8 @@ class Orders extends Templates {
         ].filter(Boolean).join(' · ');
     }
 
-    // El encabezado ya no lleva botones: «Nuevo pedido» vive en la barra de filtros
-    // y el turno en la franja de caja (caja-strip.js). Se queda vacío porque
-    // orderTurn.sync() lo llama en todas las pantallas.
+    // El turno vive en la franja de caja (caja-strip.js), no en el encabezado. Se
+    // queda vacío porque orderTurn.sync() lo llama en todas las pantallas.
     paintTurn() {}
 
     blocked(message) {
@@ -359,7 +382,7 @@ class Orders extends Templates {
         });
     }
 
-    // -- Vistas: Calendario | Pedidos | Tablero --
+    // -- Vistas: Pedidos | Calendario | Tablero --
 
     // El calendario sale a quien lo ve en esta sucursal (pos-calendario 'show').
     canCalendar() {
@@ -368,7 +391,7 @@ class Orders extends Templates {
 
     // Las vistas que el rol puede abrir, en el orden de los botones. Lista y tablero salen con ver Pedidos.
     views() {
-        return this.canCalendar() ? ['calendar', 'list', 'board'] : ['list', 'board'];
+        return this.canCalendar() ? ['list', 'calendar', 'board'] : ['list', 'board'];
     }
 
     /*  Botones a la derecha del encabezado: el tabLayout de CoffeeSoft, el mismo
@@ -552,6 +575,17 @@ class Orders extends Templates {
 
             e.stopPropagation();
             $(e.currentTarget).find('button.icon-dot-3').trigger('click');
+        });
+
+        // Folio, Creación y Cliente: toda la celda abre «Ver» (orderDetail.show), no solo el botón del folio.
+        $(`#tb${this.PROJECT_NAME} tbody button.ord-folio`).each((i, el) => {
+            $(el).closest('tr').children('td').slice(0, 3).addClass('ord-detail-cell cursor-pointer');
+        });
+
+        $(`#tb${this.PROJECT_NAME}`).on('click', 'td.ord-detail-cell', (e) => {
+            if ($(e.target).closest('button').length) return;
+
+            $(e.currentTarget).closest('tr').find('button.ord-folio').trigger('click');
         });
 
         // Fechas, horas, folio y montos ordenan por el valor del ctrl, no por el texto ("28/oct/2026").
@@ -796,8 +830,9 @@ class OrderLink extends OrderForm {
     }
 
     // Al regresar de la captura, la lista vuelve con sus filtros y su búsqueda (orders.keepFilters).
-    async edit(id) {
-        if (!(await this.editable(id))) return;
+    // ask = false: un pagado que ya pasó por la contraseña (orderDetail.editPaid) no la vuelve a pedir.
+    async edit(id, ask = true) {
+        if (!(await this.editable(id, ask))) return;
 
         orders.keepFilters();
 

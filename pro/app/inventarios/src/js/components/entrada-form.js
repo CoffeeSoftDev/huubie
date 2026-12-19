@@ -996,7 +996,7 @@ class EntradaForm {
                 </td>
                 <td class="px-2 py-2 align-middle text-center w-32" data-stock-cell>${this.stockCell(p)}</td>
                 <td class="px-2 py-2 align-middle w-24">
-                    <input type="number" min="0" step="0.01" value="${cant}" class="${cls.qtyInp}" data-field="cantidad" data-idx="${i}">
+                    <input type="text" inputmode="decimal" autocomplete="off" value="${cant}" class="${cls.qtyInp}" data-qty data-field="cantidad" data-idx="${i}">
                 </td>
                 ${this.renderMontosCells(p, i)}
                 <td class="px-2 py-2 align-middle text-center w-10">

@@ -50,6 +50,7 @@ class HomeLayout extends CRUD {
         'suscripcion'    => ['name' => 'Plan, estado y próximo pago',        'module' => null,             'zones' => 'main,side'],
         'modulos'        => ['name' => 'Accesos a los módulos del plan',     'module' => null,             'zones' => 'top,main'],
         'actividad'      => ['name' => 'Bitácora de lo último que pasó',     'module' => null,             'zones' => 'top,main,side'],
+        'soporte'        => ['name' => 'Contacto de soporte de Huubie',      'module' => null,             'zones' => 'main,side'],
         'ventasHoy'      => ['name' => 'Cifras de venta de hoy',             'module' => 'pedidos',        'zones' => 'top,main'],
         'ventasSucursal' => ['name' => 'Tabla de hoy por sucursal',          'module' => 'pedidos',        'zones' => 'top,main'],
         'ventasDias'     => ['name' => 'Gráfica de ventas de 14 días',       'module' => 'pedidos',        'zones' => 'top,main,side'],

@@ -393,9 +393,12 @@ class OrderPay extends Templates {
         return '';
     }
 
-    /*  auto = la fila que cubre lo que falta. fillsBalance() = true (Pedidos,
-        Ventas e historial, desde el 17/12/2026) la arranca en Efectivo con todo
-        el saldo; para un anticipo se escribe encima (la primera tecla reemplaza).
+    /*  auto = la fila que cubre lo que falta. fillsBalance() = true (Ventas e
+        historial, desde el 17/12/2026) la arranca en Efectivo con todo el saldo;
+        para un anticipo se escribe encima (la primera tecla reemplaza). Pedidos
+        arranca vacío (19/12/2026): nuevo, editado o cobrado desde la lista, el
+        importe se escribe o se toca una forma para que cubra lo que falta.
+        Sin importe, un borrador pregunta si queda Cotización o Pendiente (askDraft).
         active = donde escribe el teclado: id de la forma, 'received' o 'disc'.
         fresh = la siguiente tecla reemplaza lo escrito. busy = candado contra el doble cobro. */
     resetForm() {
@@ -438,7 +441,7 @@ class OrderPay extends Templates {
     paidShort()    { return 'Pedido pagado.'; }
     canDiscount()  { return true; }
     keyOnSettled() { return true; }
-    fillsBalance() { return true; }
+    fillsBalance() { return false; }   // Pedidos abre sin importe (resetForm); Ventas e historial lo cambian a true
     originLabel()  { return 'Origen del pedido'; }
 
     // -- Cuentas --
@@ -3104,6 +3107,7 @@ class SaleNotice extends Templates {
         const cancel = ask || !!o.btn2;
         const deny   = !!o.btn3 && cancel;
         const html   = String(o.html || '');
+        const inline = html !== '' && !!o.htmlInline;   // el texto con marcas (p. ej. día y sucursal): va en el renglón del detalle
         const id     = `saleNotice${++saleNoticeSeq}`;
 
         return new Promise((resolve) => {
@@ -3141,7 +3145,7 @@ class SaleNotice extends Templates {
                 id:          id,
                 type:        this.types[o.icon || 'success'] || 'message',
                 title:       o.title || '',
-                detailHtml:  html ? '' : esc(o.text || ''),
+                detailHtml:  inline ? html : html ? '' : esc(o.text || ''),
                 dual:        ok && cancel,
                 okLabel:     ok ? (o.btn1Text || 'Continuar') : cancel ? (o.btn2Text || 'Cancelar') : 'Entendido',
                 cancelLabel: o.btn2Text || 'Cancelar',
@@ -3154,7 +3158,7 @@ class SaleNotice extends Templates {
             if (o.okBg) opts.okBg = o.okBg;
 
             // Con html (cambio, tarjeta de lealtad) la tarjeta crece para que quepa; con tres botones, un poco más.
-            if (html) opts.width = 'w-[380px]';
+            if (html && !inline) opts.width = 'w-[380px]';
             if (deny) opts.width = 'w-[420px]';
 
             this.alertBox(opts);
@@ -3162,7 +3166,7 @@ class SaleNotice extends Templates {
             const box = $('#' + id);
 
             // El html va en su propio bloque: dentro del <p> del detalle, sus <p> y <div> se romperían.
-            if (html) box.find('.tf-alert-card > :first-child').append(`<div class="w-full mt-1.5 text-[13px] text-gray-600">${html}</div>`);
+            if (html && !inline) box.find('.tf-alert-card > :first-child').append(`<div class="w-full mt-1.5 text-[13px] text-gray-600">${html}</div>`);
 
             /*  btn3 (el deny de SweetAlert, p. ej. «Cerrar el día» al cerrar turno): un
                 tercer botón que responde isDenied. Cierra con el de cancelar del

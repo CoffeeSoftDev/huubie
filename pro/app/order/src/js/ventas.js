@@ -1144,11 +1144,10 @@ class Sale extends OrderForm {
 
     // -- Descuento: de la venta o de un producto --
 
-    /*  Una sola ventana para los dos, con «Aplicar Descuento» de la maqueta
-        app/inventarios/templates/pos-main.html de base: arriba el tipo
-        (Porcentaje o Monto), el valor con su % o MXN, el resumen (importe,
-        descuento y en cuánto queda) y el motivo, que es obligatorio. Lo que
-        falta se dice en rojo dentro de la ventana.
+    /*  Una sola ventana para los dos, con el formato de la de Pedidos
+        (pedido-cobro.js › discWinHtml; 18/12/2026): 1 · por qué (el motivo y su
+        tope), 2 · cómo (Porcentaje o Monto fijo), 3 · cuánto, y el resumen con
+        en cuánto queda. Lo que está mal se dice en rojo bajo el importe.
         Abre desde el botón junto a Vaciar (a la venta) o desde el de la
         partida (a ese producto: su nombre va en el subtítulo, sin elegirlo).
         Mismas reglas de antes: tope del motivo y su permiso, sobre lo que suma la
@@ -1189,71 +1188,42 @@ class Sale extends OrderForm {
             return;
         }
 
-        // Abre con el descuento que ya hay (de la partida o de la venta) o en Monto, que va primero (09/12/2026).
-        const d    = line ? line.discount : this.currentTicket().discount;
-        const back = line && !d && line.promo_off;
-        const only = reasons.length === 1 ? reasons[0].id : '';
-        const what = line ? 'del producto' : 'del total';
+        // Abre con el descuento que ya hay (de la partida o de la venta) o vacío en Porcentaje, como en Pedidos.
+        const d      = line ? line.discount : this.currentTicket().discount;
+        const back   = line && !d && line.promo_off;
+        const picked = d ? d.reason_id : (reasons.length === 1 ? reasons[0].id : '');
 
         // auth: la autorización que ya trae el descuento (Cortesía). authView: qué pinta hoy #sd_auth.
-        this.sd = { type: d ? d.mode : 'amount', index: line ? index : null, after: after, auth: d && d.auth ? d.auth : null, authView: '', busy: false };
-
-        const types = [
-            ['amount', 'circle-dollar-sign', 'Monto', 'Pesos fijos'],
-            ['percent', 'percent', 'Porcentaje', `% ${what}`]
-        ].map(([type, icon, title, text]) => `<button type="button" class="sd-type" data-type="${type}" aria-pressed="false"><i data-lucide="${icon}"></i><b>${title}</b><span>${text}</span></button>`).join('');
+        this.sd = { type: d ? d.mode : 'percent', index: line ? index : null, after: after, auth: d && d.auth ? d.auth : null, authView: '', busy: false };
 
         this.subModal({
             id:         'modalSaleDiscount',
             title:      'Aplicar descuento',
-            subtitle:   line ? `Al producto: ${line.quantity} × ${line.name}` : 'Al total de la venta',
+            subtitle:   ' ',
             lucideIcon: 'tag',
-            width:      'max-w-md',
+            width:      'max-w-[440px]',
             saveText:   'Aplicar descuento',
             action:     d ? { text: 'Quitar descuento', lucideIcon: 'x', onClick: () => this.removeDiscount() }
                       : back ? { text: 'Volver a la promoción', lucideIcon: 'ticket-percent', onClick: () => this.restorePromo(index) }
                       : null,
-            json: [
-                {
-                    id:    'sd_type',
-                    tipo:  'html',
-                    class: 'w-full',
-                    html:  `<label class="block text-xs font-semibold text-gray-500 mb-1.5">Tipo de descuento</label><div class="sd-types">${types}</div>`
-                },
-                { id: 'sd_value', lbl: 'Monto', tipo: 'number', required: true, min: 0, step: '0.01', ph: '0', value: d ? d.value : '', class: 'w-full' },
-                {
-                    id:       'sd_reason',
-                    lbl:      'Motivo del descuento',
-                    tipo:     'select',
-                    required: true,
-                    empty:    '— Elige el motivo —',
-                    value:    d ? d.reason_id : only,
-                    class:    'w-full',
-                    // Solo el nombre; el tope sale si el motivo tiene uno (los de Huubie no).
-                    data:     reasons.map((r) => ({
-                        id:    r.id,
-                        valor: `${r.name}${Number(r.max_percent) < 100 ? ` (hasta ${Number(r.max_percent)} %)` : ''}${this.needsAuth(r) ? ' · pide autorización' : ''}`
-                    }))
-                },
-                { id: 'sd_hint', tipo: 'html', class: 'w-full', html: '' },
-                { id: 'sd_summary', tipo: 'html', class: 'w-full', html: '' },
-                { id: 'sd_auth', tipo: 'html', class: 'w-full', html: '' },
-                { id: 'sd_alert', tipo: 'html', class: 'w-full', html: '' }
-            ],
-            onSave: (values, close) => this.saveDiscount(values, close)
+            body:       this.discountBody(picked, d ? d.value : ''),
+            onSave:     (values, close) => this.saveDiscount(close)
         });
 
         const modal = $('#modalSaleDiscount');
 
+        // csModal escapa el subtítulo: a qué se aplica, en negritas.
+        modal.find('.cs-modal-title').next('p').html(line
+            ? `Al producto: <b>${line.quantity} × ${esc(line.name)}</b>`
+            : `A la venta: <b>Ticket ${Number(this.active)} · ${esc(this.customerName())}</b>`);
+
+        modal.find('.cs-modal-save').prepend('<i data-lucide="check"></i>');
+
         // Cerrada a mano (X, Cancelar, fondo o Esc): también sigue con after.
         if (after) this.pay.onDismiss('modalSaleDiscount', () => this.afterDiscount());
 
-        // El % o MXN dentro del campo, como en la maqueta.
-        $('#sd_value').attr('inputmode', 'decimal').wrap('<div class="sd-value"></div>')
-            .after('<span class="sd-suffix" id="sd_suffix" aria-hidden="true">%</span>');
-
-        modal.on('click', 'button.sd-type', (e) => {
-            const type = String($(e.currentTarget).data('type'));
+        modal.on('click', 'button.pa-dw-seg-btn', (e) => {
+            const type = String(e.currentTarget.dataset.type);
 
             if (type === this.sd.type) return;
 
@@ -1262,17 +1232,20 @@ class Sale extends OrderForm {
             $('#sd_value').trigger('focus').trigger('select');
         });
 
+        modal.on('input', '#sd_value', () => this.paintDiscount());
+
         // Cortesía es regalar: al elegirla queda en 100 % (se puede cambiar).
         modal.on('change', '#sd_reason', () => {
-            const reason = (this.opts.reasons || []).find((r) => String(r.id) === String($('#sd_reason').val()));
+            const reason = this.discountReason();
 
-            if (!reason || String(reason.code).toUpperCase() !== 'CORTESIA') return;
+            if (reason && String(reason.code).toUpperCase() === 'CORTESIA') {
+                this.sd.type = 'percent';
+                $('#sd_value').val('100');
+            }
 
-            this.sd.type = 'percent';
-            $('#sd_value').val('100');
+            this.paintDiscount();
+            $('#sd_value').trigger('focus').trigger('select');
         });
-
-        modal.on('input change', '#sd_value, #sd_reason', () => this.paintDiscount());
 
         modal.on('input change', '#sd_auth_user, #sd_auth_key', () => $('#sd_alert').empty());
 
@@ -1285,7 +1258,65 @@ class Sale extends OrderForm {
 
         this.paintDiscount();
 
-        $('#sd_value').trigger('focus');
+        $(picked ? '#sd_value' : '#sd_reason').trigger('focus');
+        if (picked) $('#sd_value').trigger('select');
+    }
+
+    // Los tres pasos y el resumen, con las clases de la ventana de Pedidos (pedido-cobro.css › .pa-dw-*).
+    discountBody(picked, value) {
+        const opt = (r) => `<option value="${esc(r.id)}"${String(r.id) === String(picked) ? ' selected' : ''}>${esc(r.name)}</option>`;
+        const seg = (type, icon, text) => `<button type="button" class="pa-dw-seg-btn" data-type="${type}" aria-pressed="false"><i data-lucide="${icon}"></i><span>${text}</span></button>`;
+
+        return `
+            <div class="pa-dw-body">
+                <div class="pa-dw-step">
+                    <label class="pa-dw-label" for="sd_reason">1 · ¿Por qué se descuenta? <i>*</i></label>
+                    <select id="sd_reason" class="pa-dw-select" aria-label="Motivo del descuento"><option value="">Elige el motivo</option>${this.opts.reasons.map(opt).join('')}</select>
+                    <p class="pa-dw-cap" id="sd_cap" hidden></p>
+                </div>
+                <div class="pa-dw-step">
+                    <span class="pa-dw-label">2 · ¿Cómo se descuenta?</span>
+                    <div class="pa-dw-seg" role="group" aria-label="Cómo se descuenta">${seg('percent', 'percent', 'Porcentaje')}${seg('amount', 'circle-dollar-sign', 'Monto fijo')}</div>
+                </div>
+                <div class="pa-dw-step">
+                    <label class="pa-dw-label" for="sd_value">3 · ¿Cuánto? <i>*</i></label>
+                    <div class="pa-dw-value"><input id="sd_value" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(value)}"><span id="sd_suffix">%</span></div>
+                    <p class="pa-dw-help" id="sd_help"></p>
+                </div>
+                <div class="pa-dw-sum" id="sd_summary"></div>
+                <div id="sd_auth"></div>
+                <div id="sd_alert"></div>
+            </div>`;
+    }
+
+    // El motivo elegido en la ventana (undefined = ninguno).
+    discountReason() {
+        return (this.opts.reasons || []).find((r) => String(r.id) === String($('#sd_reason').val()));
+    }
+
+    /*  Lo escrito en la ventana, revisado con las reglas de la venta o de la
+        partida (las mismas del cobro y del servidor). error: por qué no se puede;
+        field: el campo que lo arregla. La autorización se revisa aparte. */
+    discountCheck() {
+        const reason = this.discountReason();
+        const line   = this.discountTarget();
+        const raw    = String($('#sd_value').val() || '').trim();
+        const value  = this.amount(raw);
+        const base   = this.discountBase();
+        const fail   = (error, field = '#sd_value') => ({ error: error, field: field, amount: 0, percent: 0 });
+
+        if (!reason)                      return fail('Elige el motivo del descuento.', '#sd_reason');
+        if (raw === '')                   return fail('Escribe el descuento.');
+        if (value === null || value <= 0) return fail('El descuento tiene que ser mayor a 0, con hasta 2 decimales.');
+
+        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: this.sd.type, value: value };
+        const error    = line ? this.lineDiscountFail(line, discount, true) : this.saleDiscountFail(discount, true);
+
+        if (error) return fail(error);
+
+        const amount = line ? this.lineOff({ ...line, discount: discount }) : this.saleOff(discount);
+
+        return { error: '', field: '', amount: amount, percent: base > 0 ? this.round2(amount / base * 100) : 0, reason: reason, discount: discount };
     }
 
     // La partida de la ventana (sd.index) o null si el descuento es a la venta.
@@ -1300,42 +1331,56 @@ class Sale extends OrderForm {
         return line ? this.round2(this.unitPrice(line) * line.quantity) : this.saleTotal();
     }
 
-    // Repinta el tipo elegido, el % o MXN, el tope o permiso del motivo y el resumen: importe, descuento y en cuánto queda.
+    // A cada tecla: el tipo, el tope o permiso del motivo, la línea de ayuda, el resumen y el botón.
     paintDiscount() {
         const modal = $('#modalSaleDiscount');
 
         if (!modal.length) return;
 
-        const type    = this.sd.type;
-        const product = this.sd.index !== null;
-        const reason  = (this.opts.reasons || []).find((r) => String(r.id) === String($('#sd_reason').val()));
-        const raw     = String($('#sd_value').val() || '').trim();
-        const value   = raw === '' ? null : this.amount(raw);
-        const base    = this.discountBase();
+        const amount = this.sd.type === 'amount';
+        const what   = this.sd.index !== null ? 'este producto' : 'esta venta';
+        const reason = this.discountReason();
+        const base   = this.discountBase();
+        const typed  = String($('#sd_value').val() || '').trim() !== '';
+        const d      = this.discountCheck();
 
-        modal.find('button.sd-type').each((i, el) => {
-            const on = el.dataset.type === type;
+        modal.find('button.pa-dw-seg-btn').each((i, el) => {
+            const on = el.dataset.type === this.sd.type;
 
             $(el).toggleClass('is-active', on).attr('aria-pressed', String(on));
         });
 
-        $('label[for="sd_value"]').html(`${type === 'amount' ? 'Monto' : 'Porcentaje'} <span class="text-red-500">*</span>`);
-        $('#sd_suffix').text(type === 'amount' ? 'MXN' : '%');
-        $('#sd_value').attr({ max: type === 'amount' ? base : 100, placeholder: type === 'amount' ? '0.00' : '0' });
+        $('#sd_suffix').text(amount ? 'MXN' : '%');
+        $('#sd_value').attr('placeholder', amount ? '0.00' : '0');
 
         const max  = reason ? Number(reason.max_percent) : 100;
-        const auth = reason && this.needsAuth(reason);
-        const self = reason && Number(reason.requires_authorization) === 1 && !auth;
-        const who  = auth ? 'lo autoriza un Dueño o Supervisor con su contraseña' : 'lo autorizas tú como Dueño';
-        const cap  = max < 100 ? `«${esc(reason.name)}» permite hasta <b>${max} %</b>${auth || self ? ` y ${who}` : ''}.`
-            : auth || self ? `«${esc(reason.name)}» ${who}.`
-            : '';
-        const cut  = value !== null && value > 0 ? (type === 'amount' ? value : this.round2(base * value / 100)) : 0;
+        const auth = !!reason && this.needsAuth(reason);
+        const who  = !reason || Number(reason.requires_authorization) !== 1 ? ''
+            : auth ? ' Lo autoriza un Dueño o Supervisor con su contraseña.' : ' Lo autorizas tú como Dueño.';
+        const cap  = max < 100 ? `«${esc(reason.name)}» permite hasta <b>${max} %</b> de ${what}.${who}` : (who ? `«${esc(reason.name)}»:${who}` : '');
 
-        $('#sd_hint').html(cap ? `<p class="sd-hint">${cap}</p>` : '');
-        $('#sd_summary').html(this.discountSummary(base, type, value, product));
-        this.paintDiscountAuth(auth ? reason : null, cut);
+        $('#sd_cap').html(cap ? `<i data-lucide="shield-check"></i><span>${cap}</span>` : '').prop('hidden', !cap);
+
+        if (typed && d.error) this.discountHelp(esc(d.error), true);
+        else if (!d.error)    this.discountHelp(`Equivale a <b>${amount ? `${d.percent} %` : money(d.amount)}</b> de ${money(base)}`);
+        else                  this.discountHelp(`Escribe el ${amount ? 'monto' : 'porcentaje'} para ver cuánto resta.`);
+
+        $('#sd_summary').toggleClass('is-set', !d.error).html(`
+            <div class="pa-dw-sum-row"><span>${this.sd.index !== null ? 'Importe del producto' : 'Total de la venta'}</span><span>${money(base)}</span></div>
+            <div class="pa-dw-sum-row is-cut"><span>Descuento${d.error ? '' : ` <em>${d.percent} %</em>`}</span><span>−${money(d.amount)}</span></div>
+            <div class="pa-dw-sum-total"><span>Queda en</span><b>${money(this.round2(base - d.amount))}</b></div>`);
+
+        modal.find('.cs-modal-save').toggleClass('is-off', !!d.error);
+
+        this.paintDiscountAuth(auth ? reason : null, d.amount);
         $('#sd_alert').empty();
+
+        if (window.lucide) lucide.createIcons({ root: modal[0] });
+    }
+
+    // La línea bajo el importe: qué escribir, a cuánto equivale o (bad) qué está mal.
+    discountHelp(html, bad = false) {
+        $('#sd_help').toggleClass('is-bad', bad).html(`<i data-lucide="${bad ? 'circle-alert' : 'check'}"></i><span>${html}</span>`);
     }
 
     /*  Quién autoriza y su contraseña, dentro de la misma ventana (motivo que
@@ -1450,80 +1495,33 @@ class Sale extends OrderForm {
         return data.auth;
     }
 
-    // Resumen al pie: el importe, el descuento en pesos (y su %) y en cuánto queda; si pasa del importe, en rojo.
-    discountSummary(base, type, value, product) {
-        const cut     = value !== null && value > 0 && base > 0 ? (type === 'amount' ? value : this.round2(base * value / 100)) : 0;
-        const over    = cut > base + 0.005;
-        const percent = base > 0 ? this.round2(cut / base * 100) : 0;
-        const label   = cut > 0 && !over ? `Descuento <small>${percent} %</small>` : 'Descuento';
-
-        return ''
-            + `<div class="sd-summary${over ? ' is-over' : ''}${cut > 0 ? ' is-set' : ''}">`
-            +   `<div class="sd-sum-row"><span>${product ? 'Importe del producto' : 'Total de la venta'}</span><span>${money(base)}</span></div>`
-            +   `<div class="sd-sum-row is-cut"><span>${label}</span><span>−${money(cut)}</span></div>`
-            +   '<div class="sd-sum-total">'
-            +     '<span>Queda en</span>'
-            +     `<b>${over ? 'Pasa del importe' : money(this.round2(base - cut))}</b>`
-            +   '</div>'
-            + '</div>';
-    }
-
-    async saveDiscount(values, close) {
+    async saveDiscount(close) {
         if (this.sd.busy) return;
 
-        const type   = this.sd.type;
-        const reason = (this.opts.reasons || []).find((r) => String(r.id) === String(values.sd_reason));
-        const raw    = String(values.sd_value || '').trim();
-        const value  = raw === '' ? null : this.amount(raw);
-        const fail   = (text, field) => {
-            this.discountAlert(text);
+        const product = this.sd.index !== null;
+        const line    = this.discountTarget();
 
-            if (field) $(field).trigger('focus');
-        };
+        if (product && !line) return this.discountAlert('Ese producto ya no está en el ticket. Cierra la ventana y vuelve a intentarlo.');
 
-        if (value === null || value <= 0) return fail('Escribe un descuento mayor a 0, con hasta 2 decimales.', '#sd_value');
-        if (type !== 'amount' && value > 100) return fail('El porcentaje no puede pasar de 100 %.', '#sd_value');
-        if (!reason) return fail('Elige el motivo del descuento.', '#sd_reason');
+        const promo = line && !line.discount ? this.linePromo(line) : null;
 
-        const discount = { reason_id: Number(reason.id), reason: reason.name, mode: type === 'amount' ? 'amount' : 'percent', value: value };
+        if (promo) return this.discountAlert(`«${line.name}» está en la promoción «${promo.name}». Un producto lleva promoción o descuento: quita la promoción desde su renglón.`);
 
-        if (this.sd.index !== null) {
-            const line = this.discountTarget();
+        const d = this.discountCheck();
 
-            if (!line) return fail('Ese producto ya no está en el ticket. Cierra la ventana y vuelve a intentarlo.');
+        if (d.error) {
+            this.discountHelp(esc(d.error), true);
 
-            const promo = line.discount ? null : this.linePromo(line);
+            if (window.lucide) lucide.createIcons({ root: $('#sd_help')[0] });
 
-            if (promo) return fail(`«${line.name}» está en la promoción «${promo.name}». Un producto lleva promoción o descuento: quita la promoción desde su renglón.`);
-
-            const error = this.lineDiscountFail(line, discount, true);
-
-            if (error) return fail(error);
-
-            // Cortesía: primero la autoriza un Dueño o Supervisor con su contraseña (el Dueño que cobra, no).
-            if (this.needsAuth(reason)) {
-                const auth = await this.discountAuth(reason, this.lineOff({ ...line, discount: discount }));
-
-                if (!auth) return;
-
-                discount.auth = auth;
-            }
-
-            close();
-
-            line.discount = discount;
-            this.flash    = this.sd.index;
-            this.renderLines();
-            this.afterDiscount();
-            return;
+            return $(d.field).trigger('focus');
         }
 
-        const error = this.saleDiscountFail(discount, true);
+        const discount = d.discount;
 
-        if (error) return fail(error);
-
-        if (this.needsAuth(reason)) {
-            const auth = await this.discountAuth(reason, this.saleOff(discount));
+        // Cortesía: primero la autoriza un Dueño o Supervisor con su contraseña (el Dueño que cobra, no).
+        if (this.needsAuth(d.reason)) {
+            const auth = await this.discountAuth(d.reason, d.amount);
 
             if (!auth) return;
 
@@ -1531,6 +1529,14 @@ class Sale extends OrderForm {
         }
 
         close();
+
+        if (product) {
+            line.discount = discount;
+            this.flash    = this.sd.index;
+            this.renderLines();
+            this.afterDiscount();
+            return;
+        }
 
         this.currentTicket().discount = discount;
         this.renderTotals();
@@ -1567,7 +1573,7 @@ class Sale extends OrderForm {
         after();
     }
 
-    // Lo que falta para aplicar, en rojo dentro de la ventana (como en la maqueta).
+    // Lo que frena la ventana fuera de los campos (autorización, promoción), en rojo al final.
     discountAlert(text) {
         $('#sd_alert').html(`<p class="sd-alert" role="alert">${esc(text)}</p>`);
     }

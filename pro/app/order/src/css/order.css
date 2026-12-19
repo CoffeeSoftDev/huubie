@@ -54,9 +54,10 @@ main {
     margin: 5px 0 0;
 }
 
-/* La sucursal del subtítulo (pedidos.js › subtitle): en negritas y con el color de la marca del tema. */
-.cp-pagina-subtitulo .ord-head-branch { font-weight: 700; color: rgb(var(--brand-600, 192 90 64)); }
-body.dark-mode .cp-pagina-subtitulo .ord-head-branch { color: rgb(var(--brand-400, 214 128 104)); }
+/* La sucursal del subtítulo (pedidos.js › subtitle) y el día y la sucursal del aviso
+   «Día pendiente de cierre» (orderTurn.dayHtml): en negritas y con el color de la marca del tema. */
+.ord-head-branch { font-weight: 700; color: rgb(var(--brand-600, 192 90 64)); }
+body.dark-mode .ord-head-branch { color: rgb(var(--brand-400, 214 128 104)); }
 
 
 /* -- Tarjeta -- */
@@ -69,9 +70,7 @@ body.dark-mode .cp-pagina-subtitulo .ord-head-branch { color: rgb(var(--brand-40
 
 /* -- Filtros --
    La barra es createfilterBar de CoffeeSoft: los campos traen su propio estilo.
-   .ord-period solo marca los filtros que la busqueda ignora (se atenuan).
-   «Nuevo pedido» va al final de la barra (pedidos.js › filterBar): su texto no se parte. */
-#ord_btnNewOrder { white-space: nowrap; }
+   .ord-period solo marca los filtros que la busqueda ignora (se atenuan). */
 
 /* «Buscar por fecha de captura»: el .px-3 de Bootstrap (!important) le quitaba al campo
    el pr-10 que guarda lugar al calendario, y el periodo se metía bajo el ícono (el grupo
@@ -675,10 +674,22 @@ body.dark-mode .ord-branch-turn.is-open { color: #6EE7B7; background: rgba(16, 1
 body.dark-mode .ord-branch-turn.is-old  { color: #EE937A; background: rgba(192, 90, 64, .20); }
 body.dark-mode .ord-branch-turn.is-none { color: #A8A29E; background: rgba(255, 255, 255, .08); }
 
+/* -- «Pedido liquidado»: Quién autoriza (OrderDetail.authSelect) --
+   Cada persona con su foto o sus iniciales sobre su color, como el avatar de la barra.
+   Sin color (users.color vacío), el gris de la barra. */
+.ord-auth-opt { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ord-auth-ava { width: 24px; height: 24px; border-radius: 9999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; background: #9CA3AF; color: #FFFFFF; font-size: 10px; font-weight: 600; letter-spacing: .3px; line-height: 1; }
+.ord-auth-ava img { width: 100%; height: 100%; object-fit: cover; }
+.ord-auth-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modalOrderPaidKey .select2-selection__rendered { display: flex !important; align-items: center; height: 36px; }
+#modalOrderPaidKey .select2-results__option { padding: 6px 12px; }
+
 /* -- Captura: pestaña «Datos del pedido» (OrderForm.ticketForm) --
    Los campos sin encabezado (la pestaña ya dice qué es), el cliente con
-   «Nuevo», «Continuar con la captura» a todo lo ancho y la nota abajo sobre gris. */
+   «Nuevo», la dirección y la nota del pedido, «Continuar con la captura» a todo
+   lo ancho y la ayuda abajo sobre gris. */
 .ord-who { padding: 12px 16px 16px; }
+.ord-who textarea { resize: vertical; }
 .ord-who #btnOfCustomer { height: 38px; padding: 0 8px !important; }   /* en 3 de 12 columnas (~81 px) «Nuevo» no cabía con 12 px de relleno */
 .ord-who #btnOfNext { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; }
 .ord-who #btnOfNext svg { width: 16px; height: 16px; }
@@ -687,14 +698,6 @@ body.dark-mode .ord-branch-turn.is-none { color: #A8A29E; background: rgba(255, 
 
 body.dark-mode .ord-who-note { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-who-note { background: rgb(255 255 255 / .03); border-color: rgb(255 255 255 / .10); }
-
-/* Nota del pedido en «Lista del pedido», debajo de los productos. */
-/* Hasta abajo de la pestaña, pegada al total: la lista crece y empuja la nota al fondo. */
-#posOrderTkLines.is-on { display: flex; flex-direction: column; min-height: 100%; }
-#posOrderTkList { flex: 1 0 auto; }
-.ord-tk-note { flex-shrink: 0; margin-top: auto; padding: 12px 16px 14px; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); }
-.ord-tk-note textarea { resize: vertical; }
-body.dark-mode .ord-tk-note { border-color: rgb(255 255 255 / .10); }
 
 /* -- Captura: línea de un día anterior (OrderForm.renderLines, lockOld) --
    Los botones se ven apagados pero reciben el clic: así sale el aviso «Queda fijo».
@@ -2457,18 +2460,24 @@ body.dark-mode #modalOrderDetails .cs-modal-x:hover { background: rgba(255, 255,
 /* Información del pedido (OrderDetail.infoRow): un nombre o correo largo se parte dentro de la tarjeta. */
 .ord-info-val { overflow-wrap: anywhere; }
 
-/* Comentar en la Bitácora (OrderDetail.commentBox, formato del 17/12/2026): tarjeta con el avatar de
-   quien escribe (el de la barra) y el campo «Añadir un Comentario»; Enter guarda.
-   Los !important le ganan a lo que compact.css fija a los textarea. */
-.ord-comment { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; background: #FFFFFF; box-shadow: 0 1px 2px rgb(16 24 40 / .04); }
+/* Comentar en la Bitácora (OrderDetail.commentBox): un solo campo con el avatar de quien
+   escribe (el de la barra), el texto sin marco propio y el botón de enviar. El marco se
+   enciende solo al escribir en él. Los !important le ganan a compact.css y soft.css. */
+.ord-comment { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 14px; padding: 5px; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 12px; background: #FFFFFF; transition: border-color .15s, box-shadow .15s; }
+.ord-comment:focus-within { border-color: rgb(var(--brand-600, 192 90 64)); box-shadow: 0 0 0 3px rgb(var(--brand-600, 192 90 64) / .12); }
 .ord-comment-avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 9999px; overflow: hidden; background: #0EA5E9; color: #FFFFFF; font-size: 12px; font-weight: 700; line-height: 1; }
 .ord-comment-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.ord-comment > textarea { flex: 1; min-width: 0; min-height: 32px !important; height: 32px; padding: 6px 10px !important; border: 1px solid rgb(var(--gray-300, 214 211 209)); border-radius: 6px; background: #FFFFFF; color: rgb(var(--gray-800, 41 37 36)); font-size: 12.5px !important; line-height: 1.4; resize: vertical; }
-.ord-comment > textarea::placeholder { color: rgb(var(--gray-500, 120 113 108)); }
-.ord-comment > textarea:focus { outline: none; border-color: rgb(var(--brand-600, 192 90 64)); }
+.ord-comment > textarea { flex: 1; min-width: 0; min-height: 28px !important; max-height: 120px; padding: 5px 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: rgb(var(--gray-800, 41 37 36)); font-size: 13px !important; line-height: 18px; box-shadow: none !important; resize: none; }
+.ord-comment > textarea::placeholder { color: rgb(var(--gray-400, 168 162 158)); }
+.ord-comment > textarea:focus { outline: none; }
 .ord-comment > textarea[readonly] { opacity: .6; cursor: wait; }
-body.dark-mode .ord-comment { border-color: var(--dk-line, #374151); background: var(--dk-card, #1F2A37); box-shadow: none; }
-body.dark-mode .ord-comment > textarea { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); color: var(--dk-text, #F3F4F6); }
+.ord-comment > button.ord-comment-send { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; background: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; cursor: pointer; transition: background .15s, color .15s; }
+.ord-comment > button.ord-comment-send:hover:not(:disabled) { background: rgb(var(--brand-700, 168 74 51)); }
+.ord-comment > button.ord-comment-send:disabled { background: transparent; color: rgb(var(--gray-400, 168 162 158)); cursor: default; }
+.ord-comment > button.ord-comment-send svg { width: 15px; height: 15px; }
+body.dark-mode .ord-comment { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); }
+body.dark-mode .ord-comment:focus-within { border-color: rgb(var(--brand-400, 214 128 104)); box-shadow: 0 0 0 3px rgb(var(--brand-400, 214 128 104) / .18); }
+body.dark-mode .ord-comment > textarea { color: var(--dk-text, #F3F4F6); }
 
 button.ord-deliver,
 button.ord-produce,
@@ -4136,7 +4145,14 @@ body.dark-mode #saleTabsHost button#btnSaleTabAdd:hover { background: rgb(var(--
    ganarles: relleno parejo (no lleva la ×) y el ícono gris o de la marca según
    data-state, no según las clases que mueve el componente.
    En celular el carril toma el ancho y los dos botones miden lo mismo. */
-.ord-views:empty { display: none; }
+.ord-views:empty,
+.ord-head-actions:empty { display: none; }
+
+/* «Nuevo pedido» (lista-pedidos.js › newButton), a la izquierda del carril y de su mismo alto (34 px). */
+.ord-head-side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+#formHeaderOrders label { display: none; }
+#formHeaderOrders > div { margin-top: 0 !important; }
+#formHeaderOrders button#btnNewOrder { height: 34px; padding-top: 0 !important; padding-bottom: 0 !important; border-radius: 10px; white-space: nowrap; }
 
 #viewsOrders #viewTabsOrders > button { justify-content: center; padding: 0 12px !important; }
 #viewsOrders #viewTabsOrders > button svg { width: 15px; height: 15px; margin-right: 6px !important; color: currentColor !important; }
@@ -4144,6 +4160,11 @@ body.dark-mode #saleTabsHost button#btnSaleTabAdd:hover { background: rgb(var(--
 body.dark-mode #viewsOrders #viewTabsOrders > button[data-state="active"] svg { color: rgb(var(--brand-300, 232 166 143)) !important; }
 
 @media (max-width: 640px) {
+    .ord-head-right,
+    .ord-head-side,
+    .ord-head-actions,
+    #formHeaderOrders > div,
+    #formHeaderOrders button#btnNewOrder,
     .ord-views { width: 100%; }
     #viewsOrders #viewTabsOrders { display: flex; width: 100%; }
     #viewsOrders #viewTabsOrders > button { flex: 1; }
@@ -4364,29 +4385,25 @@ body.sale-full #menu-navbar,
 body.sale-full #menu-sidebar { display: none !important; }
 
 /* -- Ventas · Aplicar descuento (ventas.js › discountWindow) --
-   Base: «Aplicar Descuento» de la maqueta app/inventarios/templates/pos-main.html.
-   Dos tarjetas de tipo (Porcentaje y Monto; a la venta o a la partida que la abrió)
-   en el morado claro del tema (--accent-2-*, como la categoría activa de Ventas),
-   el % o MXN dentro del campo, el tope del motivo, el resumen (importe, descuento
-   y «Queda en», con los colores del resumen del ticket) y lo que falta en rojo.
+   Los tres pasos y el resumen son los de la ventana de Pedidos: sus reglas y las
+   variables --pa-* viven en pedido-cobro.css (.pa-dw-*). Aquí solo el encabezado
+   y el pie de csModal a esa misma medida, la autorización y los avisos.
    button.X y no .X: el preflight de Tailwind CDN pisa el fondo de [type=button]. */
+#modalSaleDiscount .cs-modal-panel { border-radius: 16px !important; background: var(--pa-surface); }
+#modalSaleDiscount .cs-modal-head { padding: 16px 18px 14px; }
 /* Con «Quitar descuento» en la cabecera, el título no se parte; el producto del subtítulo sí puede bajar de renglón. */
-#modalSaleDiscount .cs-modal-title { white-space: nowrap; }
-#modalSaleDiscount .sd-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-#modalSaleDiscount button.sd-type { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 10px; background: rgb(var(--gray-50, 250 250 249)); color: rgb(var(--gray-800, 41 37 36)); text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
-#modalSaleDiscount button.sd-type svg { width: 20px; height: 20px; margin-bottom: 2px; color: rgb(var(--accent-2-500, 139 92 246)); }
-#modalSaleDiscount button.sd-type b { font-size: 12.5px; font-weight: 600; }
-#modalSaleDiscount button.sd-type span { font-size: 11px; color: rgb(var(--gray-500, 120 113 108)); }
-#modalSaleDiscount button.sd-type:hover:not(:disabled) { border-color: rgb(var(--accent-2-300, 196 181 253)); }
-#modalSaleDiscount button.sd-type.is-active { border-color: rgb(var(--accent-2-400, 167 139 250)); background: rgb(var(--accent-2-400, 167 139 250) / .1); box-shadow: inset 0 0 0 1px rgb(var(--accent-2-400, 167 139 250)); }
-#modalSaleDiscount button.sd-type:disabled { opacity: .45; cursor: not-allowed; }
+#modalSaleDiscount .cs-modal-title { font-size: 16px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+#modalSaleDiscount .cs-modal-title + p { margin-top: 2px; color: var(--pa-muted); font-size: 12.5px !important; line-height: 1.35; }
+#modalSaleDiscount .cs-modal-title + p b { color: var(--pa-ink); font-weight: 600; }
+#modalSaleDiscount .cs-modal-foot { margin-top: 0; padding: 12px 18px 16px; background: transparent !important; }
+#modalSaleDiscount .cs-modal-foot button { height: 42px; padding: 0 18px; border-radius: 10px; font-size: 13px !important; font-weight: 600; }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-cancel { border: 1px solid var(--pa-line-hi); background: var(--pa-surface); color: var(--pa-ink); }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-cancel:hover { background: var(--pa-sunken); }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-save { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 172px; background: var(--pa-brand); color: #FFFFFF; }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-save:hover { background: var(--pa-brand-700); }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-save.is-off { opacity: .5; }
+#modalSaleDiscount .cs-modal-foot button.cs-modal-save svg { width: 16px; height: 16px; }
 
-#modalSaleDiscount .sd-value { position: relative; }
-#modalSaleDiscount .sd-value input { padding-right: 52px; font-size: 15px; font-weight: 700; }
-#modalSaleDiscount .sd-suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 700; color: rgb(var(--gray-500, 120 113 108)); pointer-events: none; }
-
-#modalSaleDiscount #sd_hint:empty,
-#modalSaleDiscount #sd_summary:empty,
 #modalSaleDiscount #sd_auth:empty,
 #modalSaleDiscount #sd_alert:empty { display: none; }
 
@@ -4406,46 +4423,8 @@ body.dark-mode #modalSaleDiscount .sd-auth-head svg { color: rgb(var(--accent-2-
 body.dark-mode #modalSaleDiscount .sd-auth-ok { border-color: rgba(16, 185, 129, .35); background: rgba(16, 185, 129, .1); color: #6EE7B7; }
 body.dark-mode #modalSaleDiscount .sd-auth-ok svg { color: #6EE7B7; }
 
-#modalSaleDiscount .sd-summary { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid rgb(var(--gray-200, 231 229 228)); border-radius: 12px; background: rgb(var(--gray-50, 250 250 249)); font-variant-numeric: tabular-nums; }
-#modalSaleDiscount .sd-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: rgb(var(--gray-600, 87 83 78)); }
-#modalSaleDiscount .sd-sum-row span:last-child { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); white-space: nowrap; }
-#modalSaleDiscount .sd-sum-row small { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #FFFBEB; border: 1px solid #FDE68A; font-size: 10.5px; font-weight: 600; color: #B45309; }
-#modalSaleDiscount .sd-summary:not(.is-set) .sd-sum-row.is-cut span:last-child { color: rgb(var(--gray-400, 168 162 158)); }
-#modalSaleDiscount .sd-summary.is-set .sd-sum-row.is-cut span:last-child { color: #B45309; }
-#modalSaleDiscount .sd-sum-total { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed rgb(var(--gray-300, 214 211 209)); }
-#modalSaleDiscount .sd-sum-total span { font-size: 13px; font-weight: 600; color: rgb(var(--gray-700, 68 64 60)); }
-#modalSaleDiscount .sd-sum-total b { font-size: 22px; font-weight: 800; line-height: 1; letter-spacing: -.01em; color: rgb(var(--gray-900, 28 25 23)); }
-#modalSaleDiscount .sd-summary.is-set .sd-sum-total b { color: #047857; }
-#modalSaleDiscount .sd-summary.is-over { border-color: rgb(220 38 38 / .3); background: rgb(220 38 38 / .04); }
-#modalSaleDiscount .sd-summary.is-over .sd-sum-row.is-cut span:last-child,
-#modalSaleDiscount .sd-summary.is-over .sd-sum-total b { color: #DC2626; }
-#modalSaleDiscount .sd-summary.is-over .sd-sum-total b { font-size: 15px; }
-#modalSaleDiscount .sd-hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: rgb(var(--gray-500, 120 113 108)); }
-#modalSaleDiscount .sd-hint b { font-weight: 600; color: rgb(var(--gray-800, 41 37 36)); }
 #modalSaleDiscount .sd-alert { margin: 0; padding: 8px 12px; border: 1px solid rgb(220 38 38 / .3); border-radius: 10px; background: rgb(220 38 38 / .06); font-size: 12px; line-height: 1.4; color: #B91C1C; }
-
-body.dark-mode #modalSaleDiscount button.sd-type { background: var(--dk-input, #111827); border-color: var(--dk-line, #374151); color: var(--dk-text, #F3F4F6); }
-body.dark-mode #modalSaleDiscount button.sd-type svg { color: rgb(var(--accent-2-300, 196 181 253)); }
-body.dark-mode #modalSaleDiscount button.sd-type span,
-body.dark-mode #modalSaleDiscount .sd-suffix,
-body.dark-mode #modalSaleDiscount .sd-hint { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode #modalSaleDiscount button.sd-type:hover:not(:disabled) { border-color: rgb(var(--accent-2-400, 167 139 250)); }
-body.dark-mode #modalSaleDiscount button.sd-type.is-active { border-color: rgb(var(--accent-2-300, 196 181 253)); background: rgb(var(--accent-2-400, 167 139 250) / .14); box-shadow: inset 0 0 0 1px rgb(var(--accent-2-300, 196 181 253)); }
-body.dark-mode #modalSaleDiscount .sd-hint b { color: var(--dk-text, #F3F4F6); }
 body.dark-mode #modalSaleDiscount .sd-alert { border-color: rgb(234 2 52 / .3); background: rgb(234 2 52 / .08); color: #FCA5A5; }
-body.dark-mode #modalSaleDiscount .sd-summary { border-color: var(--dk-line, #374151); background: var(--dk-input, #111827); }
-body.dark-mode #modalSaleDiscount .sd-sum-row,
-body.dark-mode #modalSaleDiscount .sd-sum-total span,
-body.dark-mode #modalSaleDiscount .sd-summary:not(.is-set) .sd-sum-row.is-cut span:last-child { color: var(--dk-muted, #9CA3AF); }
-body.dark-mode #modalSaleDiscount .sd-sum-row span:last-child { color: var(--dk-text-soft, #D1D5DB); }
-body.dark-mode #modalSaleDiscount .sd-sum-row small { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.12); color: #FCD34D; }
-body.dark-mode #modalSaleDiscount .sd-summary.is-set .sd-sum-row.is-cut span:last-child { color: #FCD34D; }
-body.dark-mode #modalSaleDiscount .sd-sum-total { border-color: var(--dk-line, #374151); }
-body.dark-mode #modalSaleDiscount .sd-sum-total b { color: var(--dk-text, #F3F4F6); }
-body.dark-mode #modalSaleDiscount .sd-summary.is-set .sd-sum-total b { color: #6EE7B7; }
-body.dark-mode #modalSaleDiscount .sd-summary.is-over { border-color: rgb(234 2 52 / .3); background: rgb(234 2 52 / .08); }
-body.dark-mode #modalSaleDiscount .sd-summary.is-over .sd-sum-row.is-cut span:last-child,
-body.dark-mode #modalSaleDiscount .sd-summary.is-over .sd-sum-total b { color: #FCA5A5; }
 
 /* -- Ventas · promociones (ventas.js › refreshPromo, paintPromoPill, showPromos) --
    Chip ámbar con la etiqueta («2x1») en el renglón; el aviso «Promoción aplicada»
