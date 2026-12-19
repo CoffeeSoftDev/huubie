@@ -23,7 +23,32 @@ require_once __DIR__ . '/../../../core/billing/_Billing.php';
                tarjetas generales.
       modules  todos los demas: solo sus modulos, para entrar a trabajar. */
 class ctrl extends mdl {
-    const OPS = ['init', 'checkout'];
+    const OPS = ['init', 'checkout', 'reportes'];
+
+    /*  La tarjeta Reportes con otros filtros (sucursal, agrupacion, rango).
+        Solo del dueño, como todo su tablero; HomeWidgets valida los filtros
+        (una sucursal que no es de la empresa vuelve a «todas»). */
+    function reportes() {
+        if (!$this->isOwner()) {
+            return ['status' => 403, 'message' => 'Los reportes del inicio son del dueño de la empresa.'];
+        }
+
+        $companyId = Plan::companyId();
+        $company   = $this->getCompanyById([$companyId]);
+
+        if (!$company) return ['status' => 404, 'message' => 'Tu empresa ya no existe. Contacta a soporte.'];
+
+        $run  = new HomeWidgets($this, $companyId, $company, []);
+        $data = $run->reportes([
+            'branch' => $_POST['branch'] ?? 0,
+            'group'  => $_POST['group'] ?? 'day',
+            'range'  => $_POST['range'] ?? '7d',
+        ]);
+
+        return $data === null
+            ? ['status' => 403, 'message' => 'Tu empresa no tiene Ventas disponible.']
+            : ['status' => 200, 'data' => $data];
+    }
 
     function init() {
         $companyId = Plan::companyId();
