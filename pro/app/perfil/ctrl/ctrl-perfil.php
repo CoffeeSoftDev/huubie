@@ -15,7 +15,7 @@ require_once __DIR__ . '/../../../core/helpers/_CoffeeSoft.php';
     cumpleaños, direccion y contacto de emergencia. La empresa y la sucursal
     solo se muestran; root no es de ninguna empresa y no las tiene. */
 class ctrl extends mdl {
-    const OPS = ['init', 'saveProfile', 'savePassword', 'savePhoto'];
+    const OPS = ['init', 'saveProfile', 'savePassword', 'savePhoto', 'removePhoto'];
 
     // La misma minima que al recuperar la contraseña (auth/ctrl/ctrl-auth.php).
     const PASSWORD_MIN = 6;
@@ -23,8 +23,8 @@ class ctrl extends mdl {
     const PHOTO_MAX   = 2097152;   // 2 MB
     const PHOTO_TYPES = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
 
-    // Los colores que se ofrecen para el avatar. Se valida contra la lista:
-    // users.color acaba dentro de un style="".
+    // Los colores planos que se ofrecen para el avatar: se validan contra la
+    // lista. Los dibujos de «Vario» los revisa avatarColor (_CoffeeSoft.php).
     const COLORS = ['#1C64F2', '#7C3AED', '#DB2777', '#DC2626', '#EA580C', '#D97706', '#16A34A', '#0D9488', '#0284C7', '#475569'];
 
     function init() {
@@ -67,7 +67,7 @@ class ctrl extends mdl {
         $p        = $this->getProfileByUser([$userId]);
         $name     = trim((string) $_POST['name']);
         $lastName = trim((string) $_POST['last_name']);
-        $color    = strtoupper(trim((string) $_POST['color']));
+        $color    = (string) avatarColor($_POST['color'] ?? '');
 
         if (!$p)           return ['status' => 404, 'message' => 'No encontramos tu cuenta.'];
         if ($name === '')  return ['status' => 400, 'message' => 'Escribe tu nombre.'];
@@ -76,7 +76,8 @@ class ctrl extends mdl {
             return ['status' => 400, 'message' => 'El nombre es demasiado largo.'];
         }
 
-        if (!in_array($color, self::COLORS, true)) $color = $p['color'] ?: null;
+        // Ni de la lista ni un dibujo ('w:330'): se queda el que ya tenia.
+        if (!in_array($color, self::COLORS, true) && strpos($color, ':') === false) $color = $p['color'] ?: null;
 
         $personal = $this->personal();
         if (is_string($personal)) return ['status' => 400, 'message' => $personal];
@@ -161,11 +162,32 @@ class ctrl extends mdl {
             return ['status' => 500, 'message' => 'No pudimos guardar tu foto. Inténtalo de nuevo.'];
         }
 
-        // La anterior ya no la apunta nadie. basename(): solo dentro de la carpeta.
-        $old = basename(trim((string) $p['photo']));
-        if ($old !== '' && $old !== $name && is_file($dir . $old)) @unlink($dir . $old);
+        $this->dropPhoto($p['photo'], $name);
 
         return ['status' => 200, 'message' => 'Tu foto quedó actualizada.', 'data' => ['photo' => userPhotoUrl($name, 4)]];
+    }
+
+    // Sin foto se ve su color o su dibujo (users.color).
+    function removePhoto() {
+        $p = $this->getProfileByUser([Session::user()]);
+        if (!$p) return ['status' => 404, 'message' => 'No encontramos tu cuenta.'];
+
+        if ($this->updatePhoto([null, $p['id']]) !== true) {
+            return ['status' => 500, 'message' => 'No pudimos quitar tu foto. Inténtalo de nuevo.'];
+        }
+
+        $this->dropPhoto($p['photo'], '');
+
+        return ['status' => 200, 'message' => 'Se quitó tu foto.', 'data' => ['photo' => '']];
+    }
+
+    // La anterior ya no la apunta nadie. basename(): solo dentro de la carpeta.
+    private function dropPhoto($old, $keep) {
+        $old = basename(trim((string) $old));
+        if ($old === '' || $old === $keep) return;
+
+        $file = __DIR__ . '/../../../uploads/users/' . $old;
+        if (is_file($file)) @unlink($file);
     }
 
     // -- Datos personales --

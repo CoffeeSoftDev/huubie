@@ -10,6 +10,9 @@ class CustomOrder extends Templates {
         this.editingCustomId = null;
         this.pendingFiles = [];
         this.saving = false;
+        // Cierre del armador: saved = ya se guardo; discard = el cajero eligio descartar.
+        this.saved = false;
+        this.discard = false;
     }
 
     render() {
@@ -21,6 +24,8 @@ class CustomOrder extends Templates {
         this.editingCustomId = null;
         this.pendingFiles = [];
         this.saving = false;
+        this.saved = false;
+        this.discard = false;
         custom.modalAddCustomOrder();
     }
 
@@ -191,11 +196,72 @@ class CustomOrder extends Templates {
             });
         });
 
+        // Cerrar con un pastel armado y sin guardar (X, Esc o Cancelar) lo perdia: la
+        // cajera sacaba el precio, salia, y el pedido quedaba como cotizacion vacia.
+        // Ahora se detiene el cierre y se ofrece guardarlo en la cotizacion.
+        modalCustom.on("hide.bs.modal", function (e) {
+            if (e.target !== this) return;
+            if (isEdit || custom.saved || custom.discard || custom.saving || !custom.hasSelection()) return;
+
+            e.preventDefault();
+            custom.confirmSaveOnExit(modalCustom);
+        });
+
         modalCustom.on("hidden.bs.modal", function () {
             // Resetear modo edición al cerrar
             custom.editMode = false;
             custom.editingOrderId = null;
             custom.pendingFiles = [];
+        });
+    }
+
+    // -- Pastel armado --
+    // Mismo criterio que handleFinished: una opcion simple elegida, o una extra con cantidad.
+    hasSelection() {
+        return Object.values(this.selectedOptions).some(sel =>
+            Array.isArray(sel) ? sel.some(it => it && it.qty >= 1) : sel?.id != null
+        );
+    }
+
+    // -- Guardar al salir --
+    confirmSaveOnExit(modalCustom) {
+        bootbox.dialog({
+            title: "Guardar como cotización",
+            message: "Este pastel aún no se guarda. ¿Lo guardas en la cotización para no perder el precio?",
+            buttons: {
+                discard: {
+                    label: "Descartar",
+                    className: "btn-secondary",
+                    callback: () => {
+                        custom.discard = true;
+                        modalCustom.modal("hide");
+                    }
+                },
+                save: {
+                    label: "Guardar",
+                    className: "btn-primary",
+                    callback: () => {
+                        custom.handleFinished();
+                    }
+                }
+            }
+        });
+    }
+
+    // -- Nombre del pastel --
+    // Aceptar con el nombre vacio no guardaba nada ni avisaba: ahora toma el del cliente.
+    askCakeName(existingName, onName) {
+        const fallback = existingName || normal.name_client || "Pastel personalizado";
+
+        bootbox.prompt({
+            title: "Nombre del pedido personalizado",
+            inputType: 'text',
+            placeholder: "Ejemplo: Pastel de cumpleaños para Ana",
+            value: existingName || normal.name_client || '',
+            callback: function (result) {
+                if (result === null) return;
+                onName(result.trim() || fallback);
+            }
         });
     }
 
@@ -836,16 +902,8 @@ class CustomOrder extends Templates {
                                 custom.saveCustomOrder(existingName, payload, totalSugerido, priceReal, orderDetails, dedication);
                             } else {
                                 // Modo creación: pedir nombre
-                                bootbox.prompt({
-                                    title: "Nombre del pedido personalizado",
-                                    inputType: 'text',
-                                    placeholder: "Ejemplo: Pastel de cumpleaños para Ana",
-                                    value: existingName || '',
-                                    callback: function (result) {
-                                        if (result) {
-                                            custom.saveCustomOrder(result, payload, totalSugerido, priceReal, orderDetails, dedication);
-                                        }
-                                    }
+                                custom.askCakeName(existingName, (name) => {
+                                    custom.saveCustomOrder(name, payload, totalSugerido, priceReal, orderDetails, dedication);
                                 });
                             }
                         }
@@ -861,16 +919,8 @@ class CustomOrder extends Templates {
                 custom.saveCustomOrder(existingName, payload, totalSugerido, priceReal, orderDetails, dedication);
             } else {
                 // Modo creación: pedir nombre
-                bootbox.prompt({
-                    title: "Nombre del pedido personalizado",
-                    inputType: 'text',
-                    placeholder: "Ejemplo: Pastel de cumpleaños para Ana",
-                    value: existingName || '',
-                    callback: function (result) {
-                        if (result) {
-                            custom.saveCustomOrder(result, payload, totalSugerido, priceReal, orderDetails, dedication);
-                        }
-                    }
+                custom.askCakeName(existingName, (name) => {
+                    custom.saveCustomOrder(name, payload, totalSugerido, priceReal, orderDetails, dedication);
                 });
             }
         }
@@ -969,6 +1019,8 @@ class CustomOrder extends Templates {
         // OBTENER LA LISTA DE PEDIDOS RELACIONADOS ALA ORDEN PRINCIPAL.
         await custom.refreshOrderPanel();
 
+        // Ya guardado: el cierre no vuelve a ofrecer "Guardar como cotización".
+        custom.saved = true;
         bootbox.hideAll();
 
         // El aviso va DESPUES del hideAll: antes lo cerraba el propio hideAll, el

@@ -71,6 +71,11 @@ class core extends mdl {
     // Días hacia atrás en que se buscan días sin cerrar (como alpha).
     const PENDING_WINDOW = 15;
 
+    /*  Configuración › Empresa › Turnos de caja (companies.turn_mode, migración
+        2026-12-21_horario-turnos): la hora en que cambia el día de caja.
+        custom lee companies.day_start. */
+    const DAY_STARTS = ['alpha' => '00:00', 'soft' => '06:00'];
+
     // Contraseña (cancelar, quitar un pago, editar un pagado o su entrega, eliminar):
     // fallos seguidos que se toleran y segundos de espera después.
     const KEY_TRIES = 5;
@@ -79,10 +84,17 @@ class core extends mdl {
     // «Editar» un pagado: segundos que vale el pase de la contraseña (verifyPaidEdit) mientras se captura.
     const PAID_PASS_TTL = 7200;
 
+    // Casilla «Reabrir venta» de pos-ventas (al inicio solo el Dueño; migración 2026-12-21_permiso-reabrir-venta). Trait SaleReopen.
+    const REOPEN_SALE = 'reabrir-venta';
+
+    // «Editar» una venta (SaleReopen): segundos que vale el pase de la contraseña mientras se cambia en la caja.
+    const REOPEN_PASS_TTL = 43200;
+
     private $scopeCache   = null;
     private $viewCache    = [];
     private $foreignCache = [];
     private $adopted      = null;   // adoptOrderBranch: ['home', 'branch_id', 'branch']
+    private $dayShiftMin  = null;   // dayShift(): minutos después de medianoche en que empieza el día
 
     // -- Empresa y sucursal --
 
@@ -341,13 +353,12 @@ class core extends mdl {
             ];
         }
 
-        $opened = substr((string) $turn['opened_at'], 0, 10);
-
-        if ($opened !== date('Y-m-d')) {
+        // Otro día = otro día de operación (turnOld): con el día de 6:00 AM, el turno de las 10:00 PM sigue hasta las 6:00 AM.
+        if ($this->turnOld($turn['opened_at'])) {
             return [
                 'status'  => 423,
                 'title'   => 'Turno pendiente de otro día',
-                'message' => 'El turno ' . $turn['folio'] . ' sigue abierto desde el ' . date('d/m/Y', strtotime($opened)) . ". Ciérralo antes de {$what}.",
+                'message' => 'El turno ' . $turn['folio'] . ' sigue abierto desde el ' . date('d/m/Y', strtotime((string) $turn['opened_at'])) . ". Ciérralo antes de {$what}.",
                 'row'     => []
             ];
         }
@@ -392,7 +403,7 @@ class core extends mdl {
 
         if (!$turn) return null;
 
-        $old   = substr((string) $turn['opened_at'], 0, 10) !== date('Y-m-d');
+        $old   = $this->turnOld($turn['opened_at']);
         $brief = [
             'id'           => (int) $turn['id'],
             'folio'        => (string) $turn['folio'],
@@ -421,7 +432,7 @@ class core extends mdl {
         $turns = [];
 
         foreach ($this->qOpenTurnsByCompany($this->companyId()) as $row) {
-            $turns[(int) $row['branch_id']] = substr((string) $row['opened_at'], 0, 10) === date('Y-m-d') ? 'open' : 'old';
+            $turns[(int) $row['branch_id']] = $this->turnOld($row['opened_at']) ? 'old' : 'open';
         }
 
         return (object) $turns;
@@ -429,24 +440,68 @@ class core extends mdl {
 
     // -- Día de caja --
 
+    /*  Minutos después de medianoche en que empieza el día de operación
+        (DAY_STARTS / companies.day_start). alpha = 0: el día de calendario.
+        Sin la migración 2026-12-21 o sin empresa, 0. Se lee una vez por petición. */
+    protected function dayShift() {
+        if ($this->dayShiftMin !== null) return $this->dayShiftMin;
+
+        $row  = $this->companyId() > 0 ? $this->qCompanyTurns($this->companyId()) : null;
+        $mode = (string) ($row['turn_mode'] ?? 'alpha');
+        $time = self::DAY_STARTS[$mode] ?? (string) ($row['day_start'] ?? '00:00');
+
+        [$h, $m] = array_map('intval', array_pad(explode(':', $time), 2, 0));
+
+        return $this->dayShiftMin = max(0, min(1439, $h * 60 + $m));
+    }
+
+    // 'AAAA-MM-DD' del día de operación de $datetime (por defecto, ahora). Con el día de 6:00 AM, las 2:00 AM son de ayer.
+    protected function opDate($datetime = null) {
+        $time = $datetime === null || $datetime === '' ? time() : strtotime((string) $datetime);
+
+        return date('Y-m-d', $time - $this->dayShift() * 60);
+    }
+
+    // El día de operación en curso: el «hoy» de turnos y cierres.
+    protected function opToday() {
+        return $this->opDate();
+    }
+
+    // Un turno abierto en otro día de operación: hay que cerrarlo antes de seguir (como alpha).
+    protected function turnOld($openedAt) {
+        return $this->opDate($openedAt) !== $this->opToday();
+    }
+
+    /*  [inicio, fin) del día de operación $day: de su hora de arranque a la del
+        día siguiente. Con alpha es dayRange. Es el rango de los TURNOS del día
+        (qDayTurnWhere); el cierre se busca con dayRange (closure_date es la fecha). */
+    protected function opRange($day) {
+        $start = sprintf(' %02d:%02d:00', intdiv($this->dayShift(), 60), $this->dayShift() % 60);
+
+        return [$day . $start, date('Y-m-d', strtotime($day . ' +1 day')) . $start];
+    }
+
     // [inicio del día, inicio del siguiente) para comparar fechas con hora.
     protected function dayRange($day) {
         return [$day . ' 00:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 00:00:00'];
     }
 
     // fi/ff del POST (por defecto, el mes en curso) -> [desde, hasta) para las listas de cortes.
-    protected function postRange() {
+    // $op: el rango de los días de operación (opRange), para las listas de turnos.
+    protected function postRange($op = false) {
         $fi = $this->postDate('fi', date('Y-m-01'));
         $ff = $this->postDate('ff', date('Y-m-t'));
 
         if ($fi > $ff) list($fi, $ff) = [$ff, $fi];
+
+        if ($op) return [$this->opRange($fi)[0], $this->opRange($ff)[1]];
 
         return [$fi . ' 00:00:00', $this->dayRange($ff)[1]];
     }
 
     // $branchId null = la sucursal de la sesión (igual en los tres de abajo).
     protected function dayClosedToday($branchId = null) {
-        return $this->dayClosedOn(date('Y-m-d'), $branchId);
+        return $this->dayClosedOn($this->opToday(), $branchId);
     }
 
     // $day = 'AAAA-MM-DD'. true si la sucursal tiene un cierre vigente ese día.
@@ -456,11 +511,11 @@ class core extends mdl {
         return (bool) $this->qDayClosure($branchId === null ? $this->branchId() : (int) $branchId, $from, $to);
     }
 
-    // Días anteriores a hoy con turnos y sin cierre, dentro de la ventana de alpha.
+    // Días de operación anteriores a hoy con turnos y sin cierre, dentro de la ventana de alpha.
     protected function pendingDays($branchId = null) {
         $branchId = $branchId === null ? $this->branchId() : (int) $branchId;
-        $today    = date('Y-m-d');
-        $from  = date('Y-m-d', strtotime($today . ' -' . self::PENDING_WINDOW . ' days')) . ' 00:00:00';
+        $today    = $this->opToday();
+        $from     = $this->opRange(date('Y-m-d', strtotime($today . ' -' . self::PENDING_WINDOW . ' days')))[0];
 
         return array_map(function ($row) {
             return [
@@ -468,7 +523,7 @@ class core extends mdl {
                 'turns'      => (int) $row['turns'],
                 'open_turns' => (int) $row['open_turns']
             ];
-        }, $this->qPendingDays($branchId, $from, $today . ' 00:00:00'));
+        }, $this->qPendingDays($branchId, $from, $this->opRange($today)[0], $this->dayShift()));
     }
 
     // '' = hoy se puede abrir turno. Si no, la frase que lo impide.
@@ -497,7 +552,7 @@ class core extends mdl {
 
         if ($home === 0) return null;
 
-        [$from, $to] = $this->dayRange(date('Y-m-d'));
+        [$from, $to] = $this->opRange($this->opToday());
 
         // branch_id y user_id: con ellos la pantalla busca los tickets en espera de Ventas
         // y sabe cuáles son de quien cierra (orderTurn.openWork).

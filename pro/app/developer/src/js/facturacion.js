@@ -397,8 +397,14 @@ class BillingPanel extends Templates {
     }
 
     // Iniciales de las palabras que empiezan con letra: "Reginas - Pastelería" -> "RP".
-    // color: el del colaborador (users.color), si lo tiene.
+    // color: el del colaborador (users.color), si lo tiene; un dibujo de «Vario» va sin iniciales.
     avatar(name, seed, size, color = '') {
+        const art = AvatarArt.src(color);
+        if (art) {
+            return $('<span>', { class: `inline-flex shrink-0 overflow-hidden ${size}` })
+                .append($('<img>', { src: art, alt: '', class: 'w-full h-full object-cover' }));
+        }
+
         const words = String(name || '').trim().split(/\s+/).filter(w => /\p{L}/u.test(w.charAt(0)));
         const text = words.slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('') || '?';
         const sum = String(seed).split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);

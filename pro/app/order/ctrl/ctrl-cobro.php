@@ -187,7 +187,7 @@ class ctrl extends core {
                     'folio'     => (string) $turn['folio'],
                     'opened_at' => (string) $turn['opened_at'],
                     'opened_by' => trim((string) $turn['opened_by']),
-                    'old'       => substr((string) $turn['opened_at'], 0, 10) !== date('Y-m-d')
+                    'old'       => $this->turnOld($turn['opened_at'])
                 ] : null,
                 'block'    => $stop ? ['title' => $stop['title'], 'message' => $stop['message'], 'day' => !empty($stop['day'])] : null,
                 'methods'  => $this->qPaymentMethods($id),

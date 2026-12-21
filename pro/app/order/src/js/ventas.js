@@ -52,6 +52,13 @@
     y se cobra como cualquier venta; addSale manda kiosk_id y el servidor lo
     marca cobrado. Si el ticket se vacía, el enlace con el kiosco se suelta.
 
+    Editar una venta (21/12/2026): Ventas › «Editar» pide la contraseña y abre
+    ventas.php?editar=ID. La venta entra a un ticket con su folio (tk.edit:
+    id, folio, version y lo cobrado antes) y se cobra otra vez; al confirmar
+    va editSale en lugar de addSale y queda con el MISMO folio. Lo cobrado
+    antes sale del corte al guardar. Sin tarjeta de lealtad. Cerrar o vaciar
+    ese ticket deja la venta como estaba.
+
     Manda el ctrl (ctrl-ventas.php): aqui solo se arma la venta y se avisa
     antes de mandar. `orders` apunta a esta pantalla porque el turno y el
     cierre llaman orders.can(), orders.paintTurn() y orders.lsOrders(). */
@@ -94,6 +101,7 @@ class Sale extends OrderForm {
         this.promoBlocked = {};   // cliente => promos con límite que ya agotó (las dice el servidor con un 409)
         this.promoSig     = '';
         this.lastTap      = { id: null, at: 0 };   // último producto tocado en el catálogo (addProduct: sin doble clic seguido)
+        this.actionsFirst = false;                 // Línea libre y pantalla completa siguen a la derecha del buscador
     }
 
     async init() {
@@ -107,6 +115,9 @@ class Sale extends OrderForm {
         orderTurn.paintStrip(true);
         this.paintTurn();
         this.focusSearch();
+
+        // Ventas › «Editar»: llega con ?editar=ID (ya con la contraseña).
+        this.editFromUrl();
 
         // Al entrar a la pantalla completa del navegador ya no hace falta la de la página (toggleFull).
         $(document).off('fullscreenchange.sale webkitfullscreenchange.sale').on('fullscreenchange.sale webkitfullscreenchange.sale', () => {
@@ -211,11 +222,12 @@ class Sale extends OrderForm {
 
     ticket() {
         const user = dataInit.user || {};
+        const edit = this.currentTicket() ? this.currentTicket().edit : null;
 
         this.ticketBox = this.posTicket({
             parent:   'posOrderTicket',
             id:       'posOrderTk',
-            title:    `Venta · Ticket ${this.active}`,
+            title:    edit ? `Editando venta V${edit.folio}` : `Venta · Ticket ${this.active}`,
             subtitle: user.name ? `Sucursal ${this.opts.branch} · Atiende ${user.name}` : `Sucursal ${this.opts.branch}`,
             tag:      '',
             icon:     'receipt-text',
@@ -674,14 +686,16 @@ class Sale extends OrderForm {
         const tk    = this.currentTicket();
         const card  = !!(tk && tk.card);
         const owned = card && !!tk.card.customer_id;
+        const edit  = !!(tk && tk.edit);
         const why   = 'Abre un turno de caja para usarlo.';
 
         ordLock('btnSaleTabAdd', !ready, why);
         ordLock('btnOfCustomer', !ready || owned, ready ? '' : why);
-        ordLock('btnOfCard', !ready && !card, why);
+        // Una venta que se edita no lleva tarjeta de lealtad (sus puntos y sellos no se recalculan).
+        ordLock('btnOfCard', (!ready && !card) || (edit && !card), edit ? 'Una venta que se edita no lleva tarjeta de lealtad.' : why);
 
         $('#of_customer_id').prop('disabled', !ready || owned);
-        $('#of_card').prop('disabled', !ready || card);
+        $('#of_card').prop('disabled', !ready || card || edit);
         $('#posOrderTkForm').toggleClass('sale-noturn', !ready);
 
         $('#posOrderLines .pos-tkl-empty-text').text(this.emptyLines().text);
@@ -786,7 +800,9 @@ class Sale extends OrderForm {
     tabLabel(t) {
         const pieces = t.lines.reduce((sum, line) => sum + line.quantity, 0);
 
-        return `Ticket ${t.n}<span class="sale-tab-count">${pieces}</span><span class="sale-tab-x" data-n="${t.n}" title="Cerrar ticket ${t.n}">×</span>`;
+        const name   = t.edit ? `V${esc(t.edit.folio)}` : `Ticket ${t.n}`;
+
+        return `${name}<span class="sale-tab-count">${pieces}</span><span class="sale-tab-x" data-n="${t.n}" title="Cerrar ticket ${t.n}">×</span>`;
     }
 
     blocked(message, text = 'Si crees que es un error, pide acceso a quien administra Huubie.') {
@@ -913,6 +929,10 @@ class Sale extends OrderForm {
         const t = data.ticket || {};
 
         this.syncAccount(data.customer);
+
+        // Venta editada: también el cliente de antes cambió de saldo (monedero de regreso, crédito anulado).
+        (data.accounts || []).forEach((a) => this.syncAccount(a));
+
         this.resetTicket();
         this.resetSearch();
 
@@ -1030,13 +1050,13 @@ class Sale extends OrderForm {
         if (!tk) return;
         if (n === this.active) this.persistTickets();
 
-        if (tk.lines.length) {
+        if (tk.lines.length || tk.edit) {
             const answer = await orderTurn.ask({
                 id:          'saleAskCloseTab',
                 icon:        'x-circle',
                 tone:        'amber',
-                title:       `¿Cerrar el ticket ${n}?`,
-                detailHtml:  'Los productos de este ticket se pierden.',
+                title:       tk.edit ? '¿Dejar de editar esta venta?' : `¿Cerrar el ticket ${n}?`,
+                detailHtml:  tk.edit ? 'Los cambios se pierden y la venta queda como estaba.' : 'Los productos de este ticket se pierden.',
                 okLabel:     'Cerrar ticket',
                 cancelLabel: 'Conservar'
             });
@@ -1068,13 +1088,16 @@ class Sale extends OrderForm {
         if (!this.lines.length) return;
 
         const what = this.currentTicket().card ? 'el cliente, la tarjeta y la nota' : 'el cliente y la nota';
+        const edit = this.currentTicket().edit;
 
         const answer = await orderTurn.ask({
             id:          'saleAskClear',
             icon:        'trash-2',
             tone:        'amber',
             title:       '¿Vaciar la venta?',
-            detailHtml:  `Se quitan los productos, ${what} del ticket ${this.active}.`,
+            detailHtml:  edit
+                ? `Se quitan los productos, ${what} del ticket. Ya no se edita la venta: queda como estaba.`
+                : `Se quitan los productos, ${what} del ticket ${this.active}.`,
             okLabel:     'Vaciar',
             cancelLabel: 'Conservar'
         });
@@ -1090,13 +1113,19 @@ class Sale extends OrderForm {
         tk.note        = '';
         tk.card        = null;
         tk.coupon      = '';
+        const edited = !!tk.edit;
+
         tk.kiosk       = null;
         tk.discount    = null;
+        tk.edit        = null;
         tk.day         = this.today();
 
         this.lines = [];
         this.flash = -1;
-        this.paintKioskTag();
+
+        // Sin la venta que se editaba, el título y la pestaña vuelven a «Ticket n» (ticket() vuelve a montar las pestañas).
+        if (edited) this.ticket();
+        else        this.paintKioskTag();
 
         this.ticketForm();
         this.renderLines();
@@ -1754,12 +1783,206 @@ class Sale extends OrderForm {
         if (k) title.append($('<span>', { class: 'pos-tk-tag pos-tk-kiosk', text: `Kiosco ${k.folio}${k.call_number ? ' · #' + k.call_number : ''}` }));
     }
 
+    // -- Editar una venta --
+
+    // ?editar=ID (Ventas › Editar): se abre esa venta y el parámetro se quita para que recargar no la vuelva a pedir.
+    editFromUrl() {
+        const params = new URLSearchParams(location.search);
+        const id     = Number(params.get('editar'));
+
+        if (!params.has('editar')) return;
+
+        params.delete('editar');
+        history.replaceState(null, '', location.pathname + (params.toString() ? `?${params}` : '') + location.hash);
+
+        if (Number.isInteger(id) && id > 0) this.openEdit(id);
+    }
+
+    /*  La venta entra a un ticket con su folio (tk.edit). Si ya estaba abierta
+        se va a ese ticket; si el ticket actual tiene productos, va en uno nuevo.
+        Los precios son los del catálogo de hoy y las promociones se vuelven a
+        calcular (el servidor también). Sin pase de contraseña (venció o se
+        abrió el enlace directo) la pide aquí y sigue. */
+    async openEdit(id) {
+        const open = this.tickets.find((t) => t.edit && Number(t.edit.id) === id);
+
+        if (open) {
+            if (open.n !== this.active) this.switchTo(open.n);
+            return;
+        }
+
+        if (!this.turnReady('editar la venta')) return;
+        if (this.reading) return;
+
+        this.reading = true;
+
+        const data = await useFetch({ url: this._link, data: { opc: 'getReopen', id: id } });
+
+        this.reading = false;
+
+        if (data && data.reopen_key) return this.askReopenKey(id, () => this.openEdit(id));
+        if (!data || data.status != 200 || !data.sale) return this.warnFail(data, 'No se abrió la venta');
+
+        if ((this.lines.length || this.currentTicket().edit) && this.tickets.length >= this.maxTickets) {
+            return this.warn(`Cobra o cierra un ticket primero: puedes tener hasta ${this.maxTickets} abiertos.`);
+        }
+
+        if (this.lines.length || this.currentTicket().edit) this.addTab();
+
+        const s         = data.sale;
+        const tk        = this.currentTicket();
+        const products  = new Map((this.opts.products || []).map((p) => [Number(p.id), p]));
+        const customers = new Set((this.opts.customers || []).map((c) => String(c.id)));
+        const missing   = [];
+
+        this.lines = [];
+
+        (s.lines || []).forEach((l) => {
+            const quantity = this.qty(l.quantity, 9999);
+
+            if (quantity === null) return;
+
+            if (l.type === 'free') {
+                this.lines.push(this.withDiscount({ id: 0, type: 'free', name: String(l.name || ''), price: Number(l.price) || 0, quantity: quantity, details: String(l.details || ''), dedication: '' }, l.discount));
+                return;
+            }
+
+            const p = products.get(Number(l.product_id));
+
+            if (!p) {
+                missing.push(String(l.name || `Producto ${l.product_id}`));
+                return;
+            }
+
+            this.lines.push(this.withDiscount({ id: 0, type: 'product', product_id: Number(p.id), name: p.name, price: Number(p.price), quantity: quantity, details: String(l.details || ''), dedication: '' }, l.discount));
+        });
+
+        tk.customer_id = customers.has(String(s.customer_id)) ? String(s.customer_id) : '';
+        tk.note        = String(s.note || '').slice(0, 255);
+        tk.coupon      = String(s.coupon || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 20);
+        tk.card        = null;
+        tk.kiosk       = null;
+        tk.lines       = this.lines.map((line) => ({ ...line }));
+        tk.discount    = this.lines.length ? this.saleDiscountOf(s.discount) : null;
+        tk.edit        = this.editOf(s);
+        tk.day         = this.today();
+
+        this.flash = -1;
+
+        this.ticket();
+        this.ticketForm();
+        this.renderLines();
+        this.showList();
+        this.persistTickets();
+
+        this.editNotice(s, missing);
+    }
+
+    /*  El aviso al abrir la venta en la caja, en palabras de quien cobra: qué
+        hacer, qué pasa con lo que ya pagó y que cerrar la pestaña no cambia
+        nada. Sin acciones: cancelar va en el menú de la fila de Ventas. */
+    editNotice(s, missing) {
+        const line   = (text, cls = 'text-gray-600') => `<p class="text-[13.5px] ${cls} mb-1">${text}</p>`;
+        const money1 = Number(s.paid) > 0.005
+            ? line(`Lo que ya pagó (${money(s.paid)}) se cambia por el cobro nuevo.`)
+            : (Number(s.debt) > 0.005 ? line('Al cobrar eliges otra vez si queda a crédito o si paga.') : '');
+
+        alert({
+            icon:     missing.length ? 'warning' : 'info',
+            title:    'Estás editando esta venta',
+            html:     line('Cambia lo que necesites y presiona <b>Cobrar</b> para guardar.', 'text-gray-800')
+                    + money1
+                    + line('Si cierras la pestaña sin cobrar, la venta no cambia.')
+                    + (missing.length ? line(`Ya no están en el catálogo: ${esc(missing.join(', '))}. Agrégalos como línea libre si hacen falta.`, 'text-amber-700') : ''),
+            btn1:     true,
+            btn1Text: 'Entendido'
+        });
+    }
+
+    // Lo que se guarda de la venta que se edita (o null si no sirve). customer_id: el de antes (su monedero regresa).
+    editOf(raw) {
+        const id = raw && typeof raw === 'object' ? Number(raw.id) : 0;
+
+        if (!Number.isInteger(id) || id <= 0 || !raw.version) return null;
+
+        return {
+            id:            id,
+            folio:         String(raw.folio || id),
+            version:       String(raw.version),
+            customer_id:   Number(raw.customer_id) || 0,
+            due:           Number(raw.due) || 0,
+            paid:          Number(raw.paid) || 0,
+            methods:       String(raw.methods || ''),
+            purse:         Number(raw.purse) || 0,
+            debt:          Number(raw.debt) || 0,
+            debt_customer: Number(raw.debt_customer) || 0
+        };
+    }
+
+    // Sin pase para editar (venció o se abrió el enlace directo): la contraseña de quien edita (reopenKey). next() sigue.
+    askReopenKey(id, next) {
+        this.subModal({
+            id:         'modalSaleReopenKey',
+            title:      'Editar venta',
+            subtitle:   'Escribe tu contraseña para seguir',
+            lucideIcon: 'lock',
+            width:      'max-w-md',
+            saveText:   'Continuar',
+            json: [
+                { id: 'rk_key', lbl: 'Tu contraseña', required: true, class: 'w-full', help: 'La misma con la que entras a Huubie.' }
+            ],
+            onSave: (values, close) => this.checkReopenKey(id, values, close, next)
+        });
+
+        // csModal no tiene campo de contraseña: se pinta de texto y aquí se oculta lo escrito; el navegador no la rellena.
+        $('#rk_key')
+            .attr({ type: 'password', autocomplete: 'one-time-code', spellcheck: 'false' })
+            .on('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+
+                e.preventDefault();
+                $('#modalSaleReopenKey .cs-modal-save').trigger('click');
+            })
+            .trigger('focus');
+    }
+
+    // Si la contraseña falla (data.key) la ventana sigue abierta y lo dice bajo el campo.
+    async checkReopenKey(id, values, close, next) {
+        if (this.reading) return;
+
+        const key   = String(values.rk_key || '');
+        const field = $('#rk_key');
+        const wrong = (text) => {
+            field.next('p').removeClass('text-gray-400').addClass('text-red-600 font-semibold').text(text);
+            field.val('').trigger('focus');
+        };
+
+        if (!key) return wrong('Escribe tu contraseña para editar.');
+
+        this.reading = true;
+
+        const button = $('#modalSaleReopenKey .cs-modal-save').prop('disabled', true);
+        const data   = await useFetch({ url: this._link, data: { opc: 'reopenKey', id: id, key: key } });
+
+        this.reading = false;
+        button.prop('disabled', false);
+
+        if (data && data.key) return wrong(data.message || 'Contraseña incorrecta.');
+
+        close();
+
+        if (!data || data.status != 200) return this.warnFail(data, 'No se puede editar la venta');
+
+        next();
+    }
+
     // -- Tarjeta de lealtad --
 
     // Lee el número escrito (o el del lector). Con tarjeta puesta, el mismo botón la quita.
     async readCard() {
         if (this.reading) return;
         if (this.currentTicket().card) return this.removeCard();
+        if (this.currentTicket().edit) return this.warn('Una venta que se edita no lleva tarjeta de lealtad.');
 
         const number = String($('#of_card').val() || '').toUpperCase().replace(/\s+/g, '');
 
@@ -2541,6 +2764,7 @@ class Sale extends OrderForm {
             coupon:      '',
             kiosk:       null,
             discount:    null,
+            edit:        null,
             day:         this.today()
         };
     }
@@ -2696,6 +2920,8 @@ class Sale extends OrderForm {
                     kiosk:       lines.length ? this.kioskOf(t.kiosk) : null,
                     // Si ya no cabe, el ticket lo dice y el cobro explica por qué (renderTotals).
                     discount:    lines.length ? this.saleDiscountOf(t.discount) : null,
+                    // La venta que se edita (Ventas › Editar). El servidor vuelve a revisar el pase y la version al cobrar.
+                    edit:        this.editOf(t.edit),
                     day:         String(t.day || '') || today
                 };
             })
@@ -2837,7 +3063,7 @@ class SalePay extends OrderPay {
         const turn     = dataInit.turn;
         const branchId = Number(dataInit.branch_id) || 0;
 
-        this.account     = sale.customerAccount();
+        this.account     = this.editAccount(sale.customerAccount(), sale.currentTicket().edit);
         this.card        = sale.currentTicket().card || null;
         this.balanceMode = '';
         this.pickupDate  = this.dayPlus(15);   // Sugerida; se elige otra con 7 / 15 / 30 días o el calendario.
@@ -2889,6 +3115,20 @@ class SalePay extends OrderPay {
     originLabel()  { return 'Origen de la venta'; }
 
     // -- Cuentas --
+
+    /*  Editando una venta, al guardar regresa al monedero lo que se pagó con él
+        y se anula lo que se debía a crédito: el mismo cliente los puede volver
+        a usar en este cobro (el servidor lo cuenta igual, accountCheck). */
+    editAccount(account, edit) {
+        if (!account || !edit) return account;
+
+        const out = { ...account };
+
+        if (edit.customer_id === out.id && edit.purse > 0.005) out.wallet = ordRound(out.wallet + edit.purse);
+        if (edit.debt_customer === out.id && edit.debt > 0.005 && out.creditOn && !out.creditOpen) out.credit = ordRound(out.credit + edit.debt);
+
+        return out;
+    }
 
     // Si el monedero cubre lo que falta, no pasa de su saldo.
     autoCap(m) {
@@ -3310,11 +3550,19 @@ class SalePay extends OrderPay {
 
         const c = this.calc();
 
-        if (c.mode || c.d.needAuth || this.problem(c)) return super.save();
+        // Editando una venta siempre pregunta: cambia algo que ya estaba cobrado.
+        if (c.mode || c.d.needAuth || this.problem(c) || sale.currentTicket().edit) return super.save();
 
         c.note           = String($('#paNote').val() || '').trim();
         this.confirmCalc = c;
         this.commit();
+    }
+
+    // Ctrl + Enter editando una venta: también pasa por la pregunta (save).
+    quickCharge() {
+        if (sale.currentTicket().edit) return this.save();
+
+        super.quickCharge();
     }
 
     // La confirmación de Pedidos con lo de la venta: cuánto se cobra, en qué, el cambio y el crédito.
@@ -3330,10 +3578,17 @@ class SalePay extends OrderPay {
         const row  = (dt, dd, rowCls = '', ddCls = '') => `<div${rowCls ? ` class="${rowCls}"` : ''}><dt>${dt}</dt><dd${ddCls ? ` class="${ddCls}"` : ''}>${dd}</dd></div>`;
         const why  = c.d.reason ? esc(c.d.reason.name) : (c.d.promo ? `promoción ${esc(c.d.promo.name)}` : (this.redeem ? 'premio de la tarjeta' : 'tarjeta'));
 
-        // Título, ícono y botón según cómo queda el saldo.
-        const head = c.mode === 'layaway' ? ['package-check', '¿Apartar la venta?', 'Sí, apartar']
+        // Título, ícono y botón según cómo queda el saldo. Editando: guarda los cambios con el mismo folio.
+        const edit = sale.currentTicket().edit;
+        const head = edit ? ['pencil-line', '¿Guardar los cambios de la venta?', 'Sí, guardar']
+            : c.mode === 'layaway' ? ['package-check', '¿Apartar la venta?', 'Sí, apartar']
             : all ? ['calendar-clock', '¿Vender a crédito?', 'Sí, vender']
             : ['banknote', '¿Cobrar venta?', 'Sí, cobrar'];
+
+        // Cómo estaba: el total y lo que se cobró antes (sale del corte) o lo que debía a crédito (se anula).
+        const before = !edit ? ''
+            : row('Antes', money(edit.due) + (edit.paid > 0.005 ? ` · cobrado ${money(edit.paid)}${edit.methods ? ' en ' + esc(edit.methods) : ''}` : '') + (edit.debt > 0.005 ? ` · a crédito ${money(edit.debt)}` : ''))
+            + (edit.paid > 0.005 ? row('Lo cobrado antes', 'Sale del corte') : '');
 
         const owe = c.mode === 'layaway'
             ? row('Resta', money(c.rest)) + row('Recoger antes del', esc(this.dayText(c.pickup))) + row('Almacén', 'Sale al entregarse')
@@ -3348,6 +3603,7 @@ class SalePay extends OrderPay {
             +   '<div class="pa-confirm-card">'
             +     `<div class="pa-confirm-head"><div class="pa-head-ico">${this.ico(head[0])}</div><h3 id="paConfirmTitle">${head[1]}</h3><p>Ticket ${Number(sale.active)} · ${esc(this.o.customer || this.noClient())}</p></div>`
             +     '<dl class="pa-confirm-rows">'
+            +       before
             +       row(c.mode === 'layaway' ? 'Anticipo' : 'Se cobra', money(c.applied), 'is-big')
             +       how
             +       (c.change > 0.005 ? row('Recibe', `${money(c.cashGiven)} · cambio ${money(c.change)}`) : '')
@@ -3371,9 +3627,11 @@ class SalePay extends OrderPay {
 
         const c        = this.confirmCalc;
         const customer = String($('#of_customer_id').val() || '');
+        // Venta reabierta (Ventas › Editar): editSale la guarda con el mismo folio.
+        const edit     = sale.currentTicket().edit;
 
         this.setBusy(true);
-        $('#paConfirmYes').prop('disabled', true).find('[data-label]').text('Cobrando…');
+        $('#paConfirmYes').prop('disabled', true).find('[data-label]').text(edit ? 'Guardando…' : 'Cobrando…');
 
         // El descuento de la tarjeta y la promo por monto los calcula el servidor: solo se manda el del ticket.
         const discount = c.d.amount > 0 && !c.d.card && !c.d.promo
@@ -3389,7 +3647,9 @@ class SalePay extends OrderPay {
         const data = await useFetch({
             url:  this._link,
             data: {
-                opc:         'addSale',
+                opc:         edit ? 'editSale' : 'addSale',
+                id:          edit ? edit.id : '',
+                version:     edit ? edit.version : '',
                 token:       this.token,
                 customer_id: customer === '0' ? '' : customer,
                 note:        String($('#of_note').val() || '').trim(),
@@ -3422,6 +3682,14 @@ class SalePay extends OrderPay {
             return;
         }
 
+        // Editando, venció el pase de la contraseña: se pide y se vuelve a cobrar. El ticket sigue igual.
+        if (edit && data && data.reopen_key) {
+            this.closeQuiet('modalOrderPay', this.modal.close);
+            this.busy = false;
+            sale.askReopenKey(edit.id, () => sale.charge());
+            return;
+        }
+
         // Las promociones cambiaron (empezó o terminó una, o llegó a su límite): el ticket se repinta y se cobra otra vez.
         if (data && data.status == 409 && data.promo_code === 'promo_changed') {
             this.closeQuiet('modalOrderPay', this.modal.close);
@@ -3446,7 +3714,7 @@ class SalePay extends OrderPay {
 
             alert({
                 icon:     data && data.status && data.status < 500 ? 'warning' : 'error',
-                title:    'No se registró la venta',
+                title:    edit ? 'No se guardaron los cambios' : 'No se registró la venta',
                 text:     (data && data.message) || 'Revisa la conexión y vuelve a intentar. No se cobra dos veces.',
                 btn1:     true,
                 btn1Text: 'Entendido'

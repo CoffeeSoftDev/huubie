@@ -54,6 +54,7 @@ $version = function ($file) {
     <script src="../../assets/plugins/lucide/lucide.min.js"></script>
     <script src="../../assets/js/coffeeSoft.js?v=<?= $version('assets/js/coffeeSoft.js') ?>"></script>
     <script src="../../assets/components/cs-selector-cards.js?v=<?= $version('assets/components/cs-selector-cards.js') ?>"></script>
+    <script src="../../assets/js/avatar-art.js?v=<?= $version('assets/js/avatar-art.js') ?>"></script>
     <script src="../../auth/src/js/navbar.js?v=<?= $version('auth/src/js/navbar.js') ?>"></script>
     <script src="src/js/app.js?v=<?= filemtime(__DIR__ . '/src/js/app.js') ?>"></script>
 </body>

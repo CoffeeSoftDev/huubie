@@ -7,6 +7,7 @@
     <script src="<?= $root ?>assets/plugins/sweetalert2/sweetalert2.all.min.js"></script>
     <script src="<?= $root ?>assets/plugins/lucide/lucide.min.js"></script>
 
+    <script src="<?= $asset('assets/js/avatar-art.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/navbar.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/sidebar.js') ?>"></script>
     <script src="<?= $asset('assets/js/page.js') ?>"></script>

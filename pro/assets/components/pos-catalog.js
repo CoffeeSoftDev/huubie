@@ -127,6 +127,7 @@ Templates.prototype.posCatalog = function (options) {
         json:       [],
         categories: [],
         actions:    [],
+        actionsFirst: false, // true: los botones van antes del buscador (Pedidos: «Pastel personalizado» primero)
         arrows:     false,   // categorías en un carril con flechas (Pedidos); sin él, la fila de siempre
         preview:    false,   // true: la foto en grande desde el nombre (mouse) o dejando el dedo en la card (táctil)
         search:     { placeholder: 'Buscar producto, SKU o código de barras' },
@@ -461,7 +462,7 @@ Templates.prototype.posCatalog = function (options) {
     search.append(icon('search'), input, wipe, $('<span>', { class: 'pos-cat-kbd', text: mac ? '⌘ K' : 'Ctrl K' }));
     bar.append(search);
 
-    if (opts.actions.length) bar.append(actions);
+    if (opts.actions.length) opts.actionsFirst ? bar.prepend(actions) : bar.append(actions);
 
     empty.append(icon(items.length ? 'search' : 'package'), emptyTitle, emptyText);
     scroll.append(grid, empty);

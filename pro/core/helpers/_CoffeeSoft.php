@@ -237,6 +237,19 @@ function userPhotoUrl($photo, $levels) {
     return $base . '/uploads/users/' . rawurlencode($photo);
 }
 
+/*  El color del avatar (users.color) ya revisado, o null si no sirve:
+      '#AEC6F4'  plano.
+      'w:330'    vario: un dibujo (w, m o d) y su giro de color, 0 a 359. Los
+                 pinta assets/js/avatar-art.js: un dibujo nuevo se agrega en los dos.
+    Llega del navegador y acaba en un style="" o en un <img>: solo pasan esos dos. */
+function avatarColor($value) {
+    $value = trim((string) $value);
+
+    if (preg_match('/^#[0-9A-Fa-f]{6}$/D', $value)) return strtoupper($value);
+
+    return preg_match('/^[wmd]:(\d|[1-9]\d|[12]\d\d|3[0-5]\d)$/D', $value) ? $value : null;
+}
+
 /*  URL del logo de una empresa. companies.logo guarda SOLO el nombre del
     archivo dentro de pro/uploads/companies/ (lo sube Configuración › Empresa).
     $levels: los dirname() del script que corre a pro/, como en userPhotoUrl(). */

@@ -382,22 +382,24 @@
 
             /*  Contraido claro: bloques tonales sin bordes ni sombras. Cada
                 nivel es un tono mas profundo del color de su modulo (--mod-c,
-                lo pone moduloHTML): bandeja 5%, submodulo 11%, activo 24%.
-                El color dice en que modulo estas sin leer. */
-            +   colClaro + ' .menu-rail-mod { --mc:var(--mod-c, var(--brand-600, 80 48 165)); }'
+                lo pone moduloHTML): bandeja 3%, submodulo 6%, activo 13%.
+                El color dice en que modulo estas sin leer. La letra va un tono
+                mas oscura que el color del modulo (--mc-dk, 70% + negro) para
+                que contraste (propuesta B, 20/12/2026: era 5/11/24% y medía 4.7:1). */
+            +   colClaro + ' .menu-rail-mod { --mc:var(--mod-c, var(--brand-600, 80 48 165)); --mc-dk:color-mix(in srgb, rgb(var(--mc)) 70%, #000); }'
             +   colClaro + ' .menu-rail-mod:not(.is-open) > .menu-rail-mod-head { color:rgb(var(--mc) / .85); }'
             +   colClaro + ' .menu-rail-mod:not(.is-open) > .menu-rail-mod-head.is-current { color:rgb(var(--mc)); background:rgb(var(--mc) / .10); border-color:transparent; }'
             +   colClaro + ' .menu-rail-mod-head:hover { color:rgb(var(--mc)); background:rgb(var(--mc) / .08); border-color:transparent; }'
-            +   colClaro + ' .menu-rail-mod.is-open { padding:3px 0 5px; background:rgb(var(--mc) / .05); }'
-            +   colClaro + ' .is-open > .menu-rail-mod-head, ' + colClaro + ' .is-open > .menu-rail-mod-head.is-current { color:rgb(var(--mc)); }'
-            +   colClaro + ' .menu-rail-grp.is-open { margin:3px 0; padding-bottom:3px; background:rgb(var(--mc) / .11); box-shadow:none; }'
-            +   colClaro + ' .menu-rail-grp.is-open > .menu-rail-grp-head { color:rgb(var(--mc)); }'
-            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head { color:#8A8799; }'
-            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head.is-current { color:rgb(var(--mc)); }'
-            +   colClaro + ' .menu-rail-grp-head:hover { color:rgb(var(--mc)); background:rgb(var(--mc) / .08); }'
-            +   colClaro + ' .menu-rail-leaf { color:#6E6A85 !important; }'
-            +   colClaro + ' a.menu-rail-leaf:hover { color:rgb(var(--mc)) !important; background:rgb(var(--mc) / .08); }'
-            +   colClaro + ' .menu-rail-leaf.is-active { color:rgb(var(--mc)) !important; background:rgb(var(--mc) / .24); }'
+            +   colClaro + ' .menu-rail-mod.is-open { padding:3px 0 5px; background:rgb(var(--mc) / .03); }'
+            +   colClaro + ' .is-open > .menu-rail-mod-head, ' + colClaro + ' .is-open > .menu-rail-mod-head.is-current { color:var(--mc-dk); }'
+            +   colClaro + ' .menu-rail-grp.is-open { margin:3px 0; padding-bottom:3px; background:rgb(var(--mc) / .06); box-shadow:none; }'
+            +   colClaro + ' .menu-rail-grp.is-open > .menu-rail-grp-head { color:var(--mc-dk); }'
+            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head { color:#5F5B73; }'
+            +   colClaro + ' .menu-rail-grp:not(.is-open) > .menu-rail-grp-head.is-current { color:var(--mc-dk); }'
+            +   colClaro + ' .menu-rail-grp-head:hover { color:var(--mc-dk); background:rgb(var(--mc) / .08); }'
+            +   colClaro + ' .menu-rail-leaf { color:#3F3B56 !important; }'
+            +   colClaro + ' a.menu-rail-leaf:hover { color:var(--mc-dk) !important; background:rgb(var(--mc) / .08); }'
+            +   colClaro + ' .menu-rail-leaf.is-active { color:var(--mc-dk) !important; background:rgb(var(--mc) / .13); }'
             +   colClaro + ' .menu-rail-leaf.is-active span { font-weight:700; }'
             + '}'
             + '@media (prefers-reduced-motion:reduce) { #menu-sidebar .menu-rail-fold, #menu-sidebar .menu-rail-caret { transition:none !important; } }'

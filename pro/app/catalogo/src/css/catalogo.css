@@ -230,6 +230,17 @@ a.cp-btn-icon--text {
     line-height: 1.25 !important;
 }
 
+/* Categoría con buscador (select2 de csModal): la letra igual a la de
+   Subcategoría y el renglón resaltado con el color del tema. select2 4.1 lo
+   marca con aria-selected=true y la regla de csModal lo dejaba gris. */
+#modalProduct .select2-selection--single { height: 36px; }
+#modalProduct .select2-selection--single .select2-selection__rendered { font-size: 1rem; line-height: 34px; }
+#modalProduct .select2-selection--single .select2-selection__arrow { height: 34px; }
+#modalProduct .select2-results__option--highlighted { background: rgb(var(--brand-600, 192 90 64) / .10) !important; color: rgb(var(--brand-700, 160 72 50)) !important; }
+#modalProduct .select2-results__option--selected { font-weight: 600; color: rgb(var(--brand-600, 192 90 64)) !important; }
+body.dark-mode #modalProduct .select2-results__option--highlighted { background: rgb(var(--brand-300, 232 166 143) / .14) !important; color: rgb(var(--brand-300, 232 166 143)) !important; }
+body.dark-mode #modalProduct .select2-results__option--selected { color: rgb(var(--brand-300, 232 166 143)) !important; }
+
 /* Inventario apagado: sus campos se ven tenues (Products.bindInventory). */
 .cp-off {
     opacity: .5;

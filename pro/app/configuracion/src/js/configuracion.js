@@ -43,9 +43,13 @@ const CFG_METODOS = { stripe: 'Tarjeta (Stripe)', mercadopago: 'Tarjeta (Mercado
 
 // Lo que contesto init (la empresa, los catalogos) y lo ultimo de cada pestaña.
 // userBranch: la sucursal del filtro de Usuarios ('' = todas); sobrevive al refrescar.
+// userStatus: el estado del filtro de Usuarios (all | active | inactive); arranca en activos.
 // home: el editor de Mi inicio (cfgInicio); sobrevive al cambiar de pestaña.
 // Roles guarda lo suyo en cfgRl (mas abajo).
-const cfg = { base: null, data: {}, userBranch: '', home: null };
+const cfg = { base: null, data: {}, userBranch: '', userStatus: 'active', home: null };
+
+// El selector de estado de Usuarios. Inactivo = todo lo que no es 'active'.
+const CFG_USER_STATUS = { all: 'Todos', active: 'Activos', inactive: 'Inactivos' };
 
 $(async () => {
     const root = document.getElementById('root');
@@ -173,22 +177,9 @@ function cfgToast(message, ok) {
     cfgToast.timer = setTimeout(() => el.classList.remove('is-on'), ok ? 2600 : 5200);
 }
 
-// "¿Seguro?" antes de apagar algo. Con SweetAlert vestido como la pagina.
-async function cfgAsk(title, text, confirm) {
-    if (typeof Swal === 'undefined') return window.confirm(title + '\n\n' + text);
-
-    const dark = document.body.classList.contains('dark-mode');
-
-    const result = await Swal.fire({
-        title: title, text: text, icon: 'question',
-        showCancelButton: true, confirmButtonText: confirm, cancelButtonText: 'Cancelar', reverseButtons: true,
-        confirmButtonColor: getComputedStyle(document.documentElement).getPropertyValue('--primary-rgb') ? `rgb(${getComputedStyle(document.documentElement).getPropertyValue('--primary-rgb')})` : '#5030A5',
-        cancelButtonColor: '#9CA3AF',
-        background: dark ? '#1F2A37' : '#FFFFFF', color: dark ? '#F9FAFB' : '#1D1B31',
-        heightAuto: false, scrollbarPadding: false
-    });
-
-    return result.isConfirmed;
+// "¿Seguro?" antes de apagar algo.
+function cfgAsk(title, text, confirm) {
+    return Page.ask(title, text, confirm);
 }
 
 function cfgUsage(icon, label, limit) {
@@ -346,6 +337,7 @@ function cfgEmpresa() {
                         ${c.logo ? '<button type="button" class="pg-btn is-ghost" id="cfgLogoDrop"><i data-lucide="trash-2"></i>Quitar</button>' : ''}
                     </div>
                 </div>
+                ${cfgTurnos()}
             </div>
             <div class="pg-col">
                 <div class="pg-card">
@@ -368,9 +360,115 @@ function cfgEmpresa() {
 
     document.getElementById('formEmpresa').addEventListener('submit', cfgSaveEmpresa);
     document.getElementById('cfgLogoFile').addEventListener('change', cfgSaveLogo);
+    cfgTurnosWire();
 
     const drop = document.getElementById('cfgLogoDrop');
     if (drop) drop.addEventListener('click', cfgDropLogo);
+}
+
+// -- Turnos de caja --
+
+/*  A qué hora cambia el día de caja (lista del 21/12/2026). Lo usa Pedidos y
+    Ventas: un turno de otro día se cierra antes de seguir, y el Cierre del día
+    cuenta los turnos de ese horario. Sin la migración 2026-12-21 (turns = null)
+    no sale. */
+const CFG_TURN_MODES = [
+    { id: 'alpha',  name: 'Como alpha',            text: 'El día cambia a las 12:00 AM. Un turno que sigue abierto de ayer se cierra antes de seguir capturando y cobrando.' },
+    { id: 'soft',   name: 'Como Soft Restaurant',  text: 'El día va de 6:00 AM a 6:00 AM del día siguiente: un turno de la noche sigue siendo de hoy hasta las 6:00 AM.' },
+    { id: 'custom', name: 'Horario propio',        text: 'Tú eliges a qué hora empieza el día.' }
+];
+
+// '06:30' -> '6:30 AM'
+function cfgHour(hhmm) {
+    const [h, m] = String(hhmm).split(':').map(Number);
+
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+function cfgTurnos() {
+    const t = cfg.base.turns;
+
+    if (!t) return '';
+
+    // Cada media hora; si la guardada no cae en una, también se ofrece.
+    const hours = [];
+
+    for (let i = 0; i < 48; i++) hours.push(`${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+
+    if (!hours.includes(t.start)) hours.push(t.start);
+
+    hours.sort();
+
+    return `
+        <div class="pg-card">
+            <form class="pg-form" id="formTurnos" novalidate>
+                <div class="pg-field is-wide">
+                    <p class="pg-card-title"><span class="pg-ico"><i data-lucide="clock"></i></span>Turnos de caja</p>
+                    <p class="pg-dim pg-small">A qué hora cambia el día. El Cierre del día cuenta los turnos que se abrieron en ese horario.</p>
+                </div>
+                <div class="pg-field is-wide">
+                    <div class="pg-rl-opts">
+                        ${CFG_TURN_MODES.map((m) => `
+                            <label class="pg-rl-opt">
+                                <input type="radio" name="turn_mode" value="${m.id}" ${m.id === t.mode ? 'checked' : ''}>
+                                <span><b>${m.name}</b><small>${m.text}</small></span>
+                            </label>`).join('')}
+                    </div>
+                </div>
+                <div class="pg-field is-wide" id="turnosHora">
+                    <label class="pg-label" for="day_start">El día empieza a las</label>
+                    <select class="pg-input" id="day_start" name="day_start">
+                        ${hours.map((h) => `<option value="${h}" ${h === t.start ? 'selected' : ''}>${cfgHour(h)}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="pg-form-foot">
+                    <p class="pg-msg is-err" id="turnosMsg" role="alert" hidden></p>
+                    <button type="submit" class="pg-btn is-primary"><i data-lucide="check"></i>Guardar horario</button>
+                </div>
+            </form>
+        </div>`;
+}
+
+// La hora solo se elige con «Horario propio».
+function cfgTurnosWire() {
+    const form = document.getElementById('formTurnos');
+
+    if (!form) return;
+
+    const sync = () => {
+        const custom = form.querySelector('input[name="turn_mode"]:checked')?.value === 'custom';
+
+        document.getElementById('turnosHora').style.display = custom ? '' : 'none';
+    };
+
+    form.addEventListener('change', sync);
+    form.addEventListener('submit', cfgSaveTurnos);
+    sync();
+}
+
+async function cfgSaveTurnos(e) {
+    e.preventDefault();
+
+    const form = e.currentTarget;
+    const btn  = form.querySelector('button[type="submit"]');
+    const msg  = document.getElementById('turnosMsg');
+    const data = Object.fromEntries(new FormData(form).entries());
+
+    btn.disabled = true;
+    msg.hidden   = true;
+
+    const res = await Page.post(CFG_API, { opc: 'saveTurns', ...data });
+
+    btn.disabled = false;
+
+    if (res.status !== 200) {
+        msg.hidden      = false;
+        msg.textContent = res.message || 'Ocurrió un error.';
+        return;
+    }
+
+    cfg.base.turns = res.data;
+    cfgToast(res.message, true);
 }
 
 function cfgLogoInner(c) {
@@ -560,6 +658,9 @@ async function cfgUsuarios() {
                     <p class="pg-dim pg-small">Quién entra a Huubie, a qué sucursal y con qué rol.</p>
                 </div>
                 <div class="pg-toolbar-side">
+                    <select class="pg-input" id="cfgUserStatus" aria-label="Filtrar por estado">
+                        ${Object.entries(CFG_USER_STATUS).map(([k, label]) => `<option value="${k}" ${k === cfg.userStatus ? 'selected' : ''}>${label}</option>`).join('')}
+                    </select>
                     <select class="pg-input" id="cfgUserBranch" aria-label="Filtrar por sucursal">
                         <option value="">Todas las sucursales</option>
                         ${branchOptions}
@@ -578,11 +679,20 @@ async function cfgUsuarios() {
 
     document.getElementById('btnAddUser').addEventListener('click', () => cfgUserForm(null, d));
 
-    // Cambiar de sucursal solo vuelve a pintar las filas: los datos ya estan aqui.
-    document.getElementById('cfgUserBranch').addEventListener('change', (e) => {
-        cfg.userBranch = e.target.value;
+    // Cambiar de estado o de sucursal solo vuelve a pintar las filas: los datos ya estan aqui.
+    const repaint = () => {
         document.getElementById('cfgUsersBody').innerHTML = cfgUserRows(d);
         Page.icons();
+    };
+
+    document.getElementById('cfgUserStatus').addEventListener('change', (e) => {
+        cfg.userStatus = e.target.value;
+        repaint();
+    });
+
+    document.getElementById('cfgUserBranch').addEventListener('change', (e) => {
+        cfg.userBranch = e.target.value;
+        repaint();
     });
 
     // Un solo escucha en la tabla: sigue sirviendo aunque las filas se repinten.
@@ -605,13 +715,20 @@ async function cfgUsuarios() {
     });
 }
 
-// Las filas de la tabla, solo de la sucursal del filtro. El dueño entra a todas: sale en cualquiera.
+// Las filas de la tabla, solo del estado y la sucursal del filtro. El dueño entra a todas: sale en cualquiera.
 function cfgUserRows(d) {
     const branch = Number(cfg.userBranch);
-    const users  = branch ? d.users.filter((u) => u.owner || u.access.some((a) => a.branch_id === branch)) : d.users;
+    const status = cfg.userStatus;
+
+    const users = d.users
+        .filter((u) => status === 'all' || (status === 'active') === (u.status === 'active'))
+        .filter((u) => !branch || u.owner || u.access.some((a) => a.branch_id === branch));
 
     if (!users.length) {
-        return '<tr><td colspan="5"><div class="pg-empty"><i data-lucide="users"></i>Nadie entra a esta sucursal todavía.</div></td></tr>';
+        const where = branch ? ' en esta sucursal.' : '.';
+        const empty = { all: 'Nadie entra a esta sucursal todavía.', active: 'No hay usuarios activos' + where, inactive: 'No hay usuarios inactivos' + where };
+
+        return `<tr><td colspan="5"><div class="pg-empty"><i data-lucide="users"></i>${empty[status]}</div></td></tr>`;
     }
 
     return users.map((u) => {
@@ -652,13 +769,17 @@ const CFG_PHOTO_MAX   = 2097152;   // 2 MB, igual que Mi perfil
 const CFG_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 function cfgUserForm(u, d) {
-    const color = u && /^#[0-9A-Fa-f]{6}$/.test(u.color || '') ? u.color.toUpperCase() : '';
+    // Plano ('#AEC6F4') o un dibujo de «Vario» ('w:330', assets/js/avatar-art.js).
+    const art   = !!u && AvatarArt.is(u.color);
+    const color = art ? u.color : (u && /^#[0-9A-Fa-f]{6}$/.test(u.color || '') ? u.color.toUpperCase() : '');
     const full  = u ? `${u.name} ${u.last_name}`.trim() : '';
 
-    // Un color que no es de la paleta se ve en el circulo de "personalizado".
-    const custom = color !== '' && !cfg.base.colors.includes(color);
+    // Un color plano que no es de la paleta se ve en el circulo de "personalizado".
+    const custom = color !== '' && !art && !cfg.base.colors.includes(color);
 
+    // Al guardar: photo es la nueva por subir; drop, que se quita la que tenia.
     let photo = null;
+    let drop  = false;
 
     // Una fila por sucursal: el rol con el que entra, o "Sin acceso". Las
     // inactivas solo salen si la persona ya tenia acceso a ellas.
@@ -693,21 +814,31 @@ function cfgUserForm(u, d) {
                 ${u ? '' : cfgPassField('password_confirmation', 'Repite la contraseña', 'maxlength="72" autocomplete="new-password" placeholder="Escríbela otra vez"')}
                 <div class="pg-field is-wide">
                     <span class="pg-label">Foto</span>
-                    <div class="pg-row">
+                    <div class="pg-row is-wrap">
                         <span id="cfgUserAvatar">${Page.avatar({ name: full || '?', photo: u ? u.photo : '', color: color }, 'lg')}</span>
-                        <label class="pg-btn is-ghost" for="cfgUserPhoto"><i data-lucide="camera"></i>${u && u.photo ? 'Cambiar foto' : 'Subir foto'}</label>
+                        <label class="pg-btn is-ghost" for="cfgUserPhoto"><i data-lucide="camera"></i><span id="cfgUserPhotoText">${u && u.photo ? 'Cambiar foto' : 'Subir foto'}</span></label>
                         <input type="file" id="cfgUserPhoto" accept="image/jpeg,image/png,image/webp" hidden>
+                        <button type="button" class="pg-btn is-ghost" id="cfgUserPhotoDrop" ${u && u.photo ? '' : 'hidden'}><i data-lucide="trash-2"></i>Quitar</button>
                         <span class="pg-dim pg-small">JPG, PNG o WebP de hasta 2 MB.</span>
                     </div>
                 </div>
                 <div class="pg-field is-wide">
                     <span class="pg-label">Color de su avatar</span>
-                    <div class="pg-swatches" id="cfgColors">
-                        ${cfg.base.colors.map((c) => `<button type="button" class="pg-swatch ${c === color ? 'is-on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
-                        <span class="pg-swatch is-custom ${custom ? 'is-on' : ''}" title="Color personalizado">
-                            <i data-lucide="pipette"></i>
-                            <input type="color" id="cfgColorCustom" value="${custom ? color : cfg.base.colors[0]}" aria-label="Color personalizado">
-                        </span>
+                    <div class="pg-swatch-rows">
+                        <div>
+                            <span class="pg-dim pg-small">Plano</span>
+                            <div class="pg-swatches" id="cfgColors">
+                                ${cfg.base.colors.map((c) => `<button type="button" class="pg-swatch ${c === color ? 'is-on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
+                                <span class="pg-swatch is-custom ${custom ? 'is-on' : ''}" title="Color personalizado">
+                                    <i data-lucide="pipette"></i>
+                                    <input type="color" id="cfgColorCustom" value="${custom ? color : cfg.base.colors[0]}" aria-label="Color personalizado">
+                                </span>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="pg-dim pg-small">Vario</span>
+                            <div class="pg-swatches" id="cfgArts">${AvatarArt.swatches(color)}</div>
+                        </div>
                     </div>
                     <input type="hidden" name="color" value="${Page.esc(color)}">
                 </div>
@@ -728,8 +859,22 @@ function cfgUserForm(u, d) {
                 form.querySelector('#cfgUserAvatar').innerHTML = Page.avatar({ name: full || '?', photo: shown, color: form.querySelector('[name="color"]').value }, 'lg');
             };
 
-            // La foto no se sube al elegirla: se ve aqui y viaja al guardar (Cancelar la descarta).
+            // Con foto a la vista se puede cambiar o quitar; sin ella, subir una.
+            const showPhoto = (src) => {
+                shown = src;
+                form.querySelector('#cfgUserPhotoText').textContent = src ? 'Cambiar foto' : 'Subir foto';
+                form.querySelector('#cfgUserPhotoDrop').hidden = !src;
+                paint();
+            };
+
+            // La foto no se sube ni se quita aqui: se ve y se aplica al guardar (Cancelar lo descarta).
             const pick = form.querySelector('#cfgUserPhoto');
+
+            form.querySelector('#cfgUserPhotoDrop').addEventListener('click', () => {
+                photo = null;
+                drop  = !!(u && u.photo);
+                showPhoto('');
+            });
 
             pick.addEventListener('change', () => {
                 const file = pick.files[0];
@@ -741,8 +886,8 @@ function cfgUserForm(u, d) {
                 if (file.size > CFG_PHOTO_MAX)           return cfgToast('La foto pesa más de 2 MB.', false);
 
                 photo = file;
-                shown = URL.createObjectURL(file);
-                paint();
+                drop  = false;
+                showPhoto(URL.createObjectURL(file));
             });
 
             // Marcar un color lo pinta en el avatar de muestra al momento.
@@ -756,6 +901,8 @@ function cfgUserForm(u, d) {
                 const swatch = e.target.closest('.pg-swatch[data-color]');
                 if (swatch) pickColor(swatch, swatch.dataset.color);
             });
+
+            AvatarArt.bind(form.querySelector('#cfgArts'), pickColor);
 
             // El personalizado: el selector de color del navegador. Al volver a
             // pulsarlo, el que ya se habia elegido queda marcado otra vez.
@@ -799,10 +946,10 @@ function cfgUserForm(u, d) {
                     navbar.renderSession();
                 }
 
-                const sent = photo ? await cfgUserPhoto(u ? u.id : res.id, photo, !!(u && u.me)) : null;
+                const sent = photo || drop ? await cfgUserPhoto(u ? u.id : res.id, photo, !!(u && u.me)) : null;
 
                 // Los datos ya quedaron: si la foto falla, se avisa y el modal se cierra igual.
-                if (sent && sent.status !== 200) cfgToast(`${res.message} La foto no se guardó: ${sent.message || 'inténtalo de nuevo.'}`, false);
+                if (sent && sent.status !== 200) cfgToast(`${res.message} La foto no se ${drop ? 'quitó' : 'guardó'}: ${sent.message || 'inténtalo de nuevo.'}`, false);
                 else cfgToast(res.message, true);
 
                 cfgRefresh('usuarios', cfgUsuarios);
@@ -819,13 +966,14 @@ function cfgUserForm(u, d) {
     });
 }
 
-// Sube la foto de un usuario. me = es la del propio dueño: la barra la cambia sin recargar.
+// Sube la foto de un usuario o, sin file, quita la que tiene. me = es la del
+// propio dueño: la barra la cambia sin recargar.
 async function cfgUserPhoto(id, file, me) {
     const body = new FormData();
 
-    body.append('opc', 'saveUserPhoto');
+    body.append('opc', file ? 'saveUserPhoto' : 'removeUserPhoto');
     body.append('id', id);
-    body.append('photo', file);
+    if (file) body.append('photo', file);
 
     const res = await Page.post(CFG_API, body);
 

@@ -29,9 +29,10 @@ require_once __DIR__ . '/../mdl/mdl-whatsapp.php';
       - «Editar» un pagado (como alpha › editOrderPaid): antes de abrir, un
         Dueño o Supervisor lo autoriza con SU contraseña (verifyPaidEdit) y
         queda un pase para ese pedido (core::paidPass). Sin entregar se edita en la captura: el
-        cliente y lo ya cobrado quedan fijos, se agregan productos y, si sube
-        el total, vuelve a Pendiente (editOrder). Entregado, solo la entrega
-        (editPaidOrder). La bitácora dice quién lo autorizó.
+        cliente queda fijo; se agregan productos y lo ya cobrado se quita o
+        cambia con motivo, sin bajar de lo cobrado. Si sube el total, vuelve a
+        Pendiente (editOrder). El entregado ya no se edita. La bitácora dice
+        quién lo autorizó y el motivo.
       - Nombre y precio de un producto del catalogo, y precio de cada opcion del
         pastel, salen de la base: lo que mande el navegador no cuenta.
       - Una linea ya guardada conserva su producto y su precio.
@@ -771,7 +772,8 @@ class ctrl extends core {
         $fail = $this->needCapture() ?: $this->needBranch() ?: $this->adoptOrderBranch($this->postId('order_id'), 'edit');
         if ($fail) return $fail;
 
-        $name  = trim((string) preg_replace('/\s+/u', ' ', $this->post('name')));
+        // 'mora marin' -> 'Mora Marin' (lista del 21/12/2026): la base guarda cada palabra con mayúscula inicial.
+        $name  = mb_convert_case(trim((string) preg_replace('/\s+/u', ' ', $this->post('name'))), MB_CASE_TITLE, 'UTF-8');
         $phone = preg_replace('/\D/', '', $this->post('phone'));
 
         if ($name === '')               return $this->fail(422, 'Escribe el nombre del cliente.');
@@ -1005,9 +1007,17 @@ class ctrl extends core {
 
                 // Antes de escribir: transaction() confirma lo hecho aunque se devuelva un fail.
                 // La cajera en un pendiente de corte cerrado (como alpha): lo de días anteriores queda fijo.
-                // Un pagado: todo lo que ya tenía queda fijo (lo nuevo se agrega aparte).
-                $fixed = $paidEdit ? $this->fixedBlock($current, $lines, true) : ($this->lockOld($order) ? $this->fixedBlock($current, $lines) : '');
+                $fixed = !$paidEdit && $this->lockOld($order) ? $this->fixedBlock($current, $lines) : '';
                 if ($fixed !== '') return $this->fail(403, $fixed);
+
+                // Un pagado (como alpha › baja con motivo): con la autorización, lo ya cobrado se quita o cambia, con motivo.
+                $reason = $paidEdit ? trim((string) preg_replace('/\s+/u', ' ', $this->post('reason'))) : '';
+
+                if ($paidEdit && $this->touchesPaid($current, $lines) && mb_strlen($reason, 'UTF-8') < 5) {
+                    return ['status' => 422, 'message' => 'Escribe el motivo de la corrección (mínimo 5 caracteres).', 'reason' => true];
+                }
+
+                if ($this->tooLong($reason, 200)) return $this->fail(422, 'El motivo admite hasta 200 caracteres.');
 
                 $retotal = round((float) $order['total'], 2) !== $total;
 
@@ -1075,8 +1085,8 @@ class ctrl extends core {
                     ]), 'editOrder pendiente');
                 }
 
-                // Como alpha (logOrderEditionDiff): el pagado dice quién lo autorizó con su contraseña.
-                $this->log($id, 'edition', 'Pedido editado', implode(' · ', $changes) . ($paidEdit ? $this->paidPassNote($id) : ''));
+                // Como alpha (logOrderEditionDiff): el pagado dice quién lo autorizó con su contraseña y, si se corrigió lo cobrado, el motivo.
+                $this->log($id, 'edition', 'Pedido editado', implode(' · ', $changes) . ($paidEdit ? $this->paidPassNote($id) : '') . ($reason !== '' ? " — Motivo: {$reason}" : ''));
 
                 $cut    = $this->cutNote($order);
                 $notice = array_values(array_filter($changes, fn ($change) => $cut === '' || $change !== $cut));
@@ -1679,34 +1689,58 @@ class ctrl extends core {
 
     /*  La cajera en un pendiente de un corte cerrado (core::lockOld), como
         alpha: las líneas agregadas antes de hoy no se quitan ni cambian de
-        cantidad o precio; las de hoy y las nuevas, sí. '' = puede guardar.
-        $paid = «Editar» un pagado (como alpha › paidOpen): todas las que ya
-        tenía quedan fijas, sean del día que sean; solo se agregan nuevas. */
-    private function fixedBlock(array $current, array $lines, $paid = false) {
+        cantidad o precio; las de hoy y las nuevas, sí. '' = puede guardar. */
+    private function fixedBlock(array $current, array $lines) {
         $today = date('Y-m-d');
-        $sent  = [];
+        $sent  = $this->sentLines($lines);
+
+        foreach ($current['lines'] as $lineId => $old) {
+            if (substr((string) $old['created_at'], 0, 10) >= $today) continue;
+
+            if (!isset($sent[$lineId])) return "«{$old['name']}» es de un día anterior: quitarlo lo autoriza Dueño o Supervisor.";
+
+            if (!$this->sameLine($sent[$lineId], $old)) {
+                return "«{$old['name']}» es de un día anterior: su cantidad y su precio quedan fijos. Cambiarlos lo autoriza Dueño o Supervisor.";
+            }
+        }
+
+        return '';
+    }
+
+    /*  «Editar» un pagado (como alpha › baja con motivo): true = algo que ya
+        estaba cobrado se quita, baja de cantidad o cambia de precio. Con la
+        autorización de Dueño o Supervisor se puede, con motivo; el total no
+        baja de lo cobrado (editOrder). Agregar o subir cantidad, sin motivo. */
+    private function touchesPaid(array $current, array $lines) {
+        $sent = $this->sentLines($lines);
+
+        foreach ($current['lines'] as $lineId => $old) {
+            if (!isset($sent[$lineId])) return true;
+
+            $now = $sent[$lineId];
+
+            if ($now['quantity'] < (int) round((float) $old['quantity'])) return true;
+            if (round($now['price'], 2) !== round((float) $old['price'], 2)) return true;
+        }
+
+        return false;
+    }
+
+    // Las líneas guardadas que vienen del navegador, por id.
+    private function sentLines(array $lines) {
+        $sent = [];
 
         foreach ($lines as $line) {
             if ($line['id'] > 0) $sent[$line['id']] = $line;
         }
 
-        foreach ($current['lines'] as $lineId => $old) {
-            if (!$paid && substr((string) $old['created_at'], 0, 10) >= $today) continue;
+        return $sent;
+    }
 
-            if (!isset($sent[$lineId])) {
-                return $paid ? "«{$old['name']}» ya está pagado: no se quita." : "«{$old['name']}» es de un día anterior: quitarlo lo autoriza Dueño o Supervisor.";
-            }
-
-            $now  = $sent[$lineId];
-            $same = $now['quantity'] === (int) round((float) $old['quantity'])
-                 && round($now['price'], 2) === round((float) $old['price'], 2);
-
-            if (!$same) {
-                return $paid ? "«{$old['name']}» ya está pagado: su cantidad y su precio quedan fijos." : "«{$old['name']}» es de un día anterior: su cantidad y su precio quedan fijos. Cambiarlos lo autoriza Dueño o Supervisor.";
-            }
-        }
-
-        return '';
+    // Misma cantidad y mismo precio que lo guardado.
+    private function sameLine(array $now, array $old) {
+        return $now['quantity'] === (int) round((float) $old['quantity'])
+            && round($now['price'], 2) === round((float) $old['price'], 2);
     }
 
     // -- Captura: escritura de lineas --

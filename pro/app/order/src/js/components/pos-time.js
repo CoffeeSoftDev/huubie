@@ -83,8 +83,9 @@ function posTimeIcon(name) {
     Doble clic en la hora o en los minutos de arriba los deja escribir (edit).
     Sin a/p, lo escrito de 1 a 12 queda en la mitad del día que marca el reloj;
     0, de 13 a 23 y el cero delante (0430) son de 24 h y lo dicen solos.
-    «Listo» o Enter guardan; Cancelar, Esc o un clic fuera cierran sin cambiar
-    la hora (lo escrito sí se queda, como al salir de un campo).
+    «Listo» o Enter guardan; Cancelar o Esc cierran sin cambiar la hora.
+    Un clic fuera o Tab guardan lo escrito o lo elegido en las ruedas, como
+    al salir de un campo; si no se tocó nada, la hora queda como estaba.
     El input original (options.input) pasa a hidden y sigue guardando la hora
     en 24 h (HH:MM): quien lo lee no cambia. Al guardar dispara su change. */
 Templates.prototype.posTime = function (options) {
@@ -192,6 +193,7 @@ Templates.prototype.posTime = function (options) {
     let half    = 'PM';   // la mitad del día del reloj
     let base    = 'PM';   // la de cuando se empezó a escribir
     let editing = null;   // 'h' | 'm': el número de arriba que se está escribiendo
+    let moved   = false;  // se tocaron las ruedas o AM / PM: al salir se guarda lo elegido
 
     const paint = () => {
         text.val(label(store.val()));
@@ -273,6 +275,7 @@ Templates.prototype.posTime = function (options) {
     // Lo escrito en el campo mueve las ruedas; lo que aún no es hora («4:») no mueve nada.
     const write = () => {
         typed = read(text.val(), base);
+        moved = false;
         note('');
 
         if (typed && panel) spin(typed);
@@ -285,6 +288,7 @@ Templates.prototype.posTime = function (options) {
         if (editing) finish(true, false);
 
         typed = null;
+        moved = true;
         note('');
     };
 
@@ -369,6 +373,7 @@ Templates.prototype.posTime = function (options) {
         panel.remove();
         panel = null;
         typed = null;
+        moved = false;
 
         field.removeClass('is-open');
         text.attr('aria-expanded', 'false');
@@ -383,9 +388,10 @@ Templates.prototype.posTime = function (options) {
         set(value);
     };
 
-    // Lo escrito se queda al salir (Tab, clic fuera); si no es hora, vuelve la de antes.
+    // Al salir (Tab, clic fuera) se queda lo escrito o lo elegido en las ruedas; si no es hora, vuelve la de antes.
     const leave = () => {
-        const value = typed;
+        const p     = picked();
+        const value = typed || (moved ? join(p.h, p.m, half) : null);
 
         close();
 
@@ -457,6 +463,7 @@ Templates.prototype.posTime = function (options) {
         text.attr('aria-expanded', 'true');
 
         typed = null;
+        moved = false;
         spin(store.val() || opts.start);
         base = half;
         place();

@@ -35,11 +35,12 @@ const Page = {
 
     // person: { name, photo, color }. size: '' | 'sm' | 'lg' | 'xl'.
     // Con foto no lleva fondo (is-photo): el color se asomaba como aro oscuro en la orilla.
+    // Sin foto, un dibujo de «Vario» ('w:330', avatar-art.js) se pinta igual que una foto.
     avatar(person, size) {
-        const photo = !!person.photo;
+        const photo = person.photo || AvatarArt.src(person.color);
         const color = !photo && /^#[0-9A-Fa-f]{6}$/.test(person.color || '') ? ` style="background:${person.color};color:${Page.ink(person.color)}"` : '';
         const inner = photo
-            ? `<img src="${Page.esc(person.photo)}" alt="">`
+            ? `<img src="${Page.esc(photo)}" alt="">`
             : Page.esc(Page.initials(person.name));
 
         return `<span class="pg-avatar ${size ? 'is-' + size : ''}${photo ? ' is-photo' : ''}"${color} title="${Page.esc(person.name)}">${inner}</span>`;
@@ -61,6 +62,25 @@ const Page = {
         if (d) h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
 
         return `hsl(${Math.round(h * 60)} ${Math.round(Math.min(s, .65) * 100)}% 30%)`;
+    },
+
+    // "¿Seguro?" antes de quitar o apagar algo. Con SweetAlert vestido como la pagina.
+    async ask(title, text, confirm) {
+        if (typeof Swal === 'undefined') return window.confirm(title + '\n\n' + text);
+
+        const dark    = document.body.classList.contains('dark-mode');
+        const primary = getComputedStyle(document.documentElement).getPropertyValue('--primary-rgb');
+
+        const result = await Swal.fire({
+            title: title, text: text, icon: 'question',
+            showCancelButton: true, confirmButtonText: confirm, cancelButtonText: 'Cancelar', reverseButtons: true,
+            confirmButtonColor: primary ? `rgb(${primary})` : '#5030A5',
+            cancelButtonColor: '#9CA3AF',
+            background: dark ? '#1F2A37' : '#FFFFFF', color: dark ? '#F9FAFB' : '#1D1B31',
+            heightAuto: false, scrollbarPadding: false
+        });
+
+        return result.isConfirmed;
     },
 
     money(amount, currency) {

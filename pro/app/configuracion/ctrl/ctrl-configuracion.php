@@ -31,9 +31,9 @@ require_once __DIR__ . '/../../../core/security/_Permission.php';
     empresa: el id viene del navegador y no se le cree. */
 class ctrl extends configMdl {
     const OPS = [
-        'init', 'saveCompany', 'saveLogo', 'removeLogo',
+        'init', 'saveCompany', 'saveLogo', 'removeLogo', 'saveTurns',
         'branches', 'saveBranch', 'toggleBranch',
-        'users', 'saveUser', 'saveUserPhoto', 'toggleUser',
+        'users', 'saveUser', 'saveUserPhoto', 'removeUserPhoto', 'toggleUser',
         'roles', 'getRole', 'saveRole', 'toggleRole', 'compareRoles',
         'saveLevel', 'toggleLevel', 'deleteLevel',
         'criticalActions', 'saveCritical', 'toggleCritical', 'deleteCritical', 'saveSecurityKey', 'simulateCritical',
@@ -58,8 +58,8 @@ class ctrl extends configMdl {
     const PHOTO_MAX   = 2097152;   // 2 MB
     const PHOTO_TYPES = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
 
-    // Colores pastel que se ofrecen para el avatar. Tambien se acepta uno
-    // personalizado: cualquier hex #RRGGBB (users.color acaba en un style="").
+    // Colores pastel que se ofrecen para el avatar («Plano»). Tambien se acepta uno
+    // personalizado y los dibujos de «Vario» (avatarColor, _CoffeeSoft.php).
     const COLORS = ['#AEC6F4', '#C9B8F0', '#F5B8D2', '#F7B7B0', '#FAD2B4', '#F7E3A1', '#BFE5C0', '#A9E2D9', '#B4DCF0', '#D3D6DE'];
 
     // Regimenes fiscales del SAT (c_RegimenFiscal) que le tocan a un negocio.
@@ -118,6 +118,11 @@ class ctrl extends configMdl {
                 ],
                 // Sin la migracion de datos fiscales la pagina no ofrece esos campos.
                 'fiscal'  => $fiscal ? 1 : 0,
+                // Turnos de caja (migracion 2026-12-21_horario-turnos). null = sin la migracion: no sale la seccion.
+                'turns'   => array_key_exists('turn_mode', $c) ? [
+                    'mode'  => (string) $c['turn_mode'],
+                    'start' => substr((string) $c['day_start'], 0, 5)
+                ] : null,
                 'regimes' => $regimes,
                 'colors'  => self::COLORS,
                 'limits'  => $this->limits(),
@@ -180,6 +185,44 @@ class ctrl extends configMdl {
         $_SESSION['company'] = $name;
 
         return ['status' => 200, 'message' => 'Los datos de tu empresa quedaron guardados.'];
+    }
+
+    /*  Turnos de caja: a qué hora cambia el día (lo lee app/order, core-order › dayShift).
+          alpha   12:00 AM: el turno que sigue abierto de ayer se cierra antes de seguir
+          soft    de 6:00 AM a 6:00 AM, como Soft Restaurant
+          custom  la hora que elija el dueño (day_start)
+        Con alpha o soft se conserva la última hora propia, para no perderla al volver. */
+    function saveTurns() {
+        $c = $this->getCompany([$this->cid]);
+        if (!$c) return ['status' => 404, 'message' => 'No encontramos tu empresa.'];
+
+        if (!array_key_exists('turn_mode', $c)) {
+            return ['status' => 409, 'message' => 'Falta actualizar la base de datos para elegir el horario de los turnos.'];
+        }
+
+        $mode  = (string) ($_POST['turn_mode'] ?? '');
+        $start = trim((string) ($_POST['day_start'] ?? ''));
+
+        if (!in_array($mode, ['alpha', 'soft', 'custom'], true)) return $this->invalid('turn_mode', 'Elige cómo cambia el día de los turnos.');
+
+        if ($mode === 'custom' && !preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/', $start)) {
+            return $this->invalid('day_start', 'Elige la hora en que empieza el día.');
+        }
+
+        if ($mode !== 'custom') $start = substr((string) $c['day_start'], 0, 5) ?: '00:00';
+
+        if ($this->updateCompanyTurns([$mode, $start . ':00', $this->cid]) !== true) {
+            return ['status' => 500, 'message' => 'No pudimos guardar el horario. Inténtalo de nuevo.'];
+        }
+
+        $label = date('g:i A', strtotime($start));
+        $texts = [
+            'alpha'  => 'Listo: el día cambia a las 12:00 AM, como alpha.',
+            'soft'   => 'Listo: el día va de 6:00 AM a 6:00 AM, como Soft Restaurant.',
+            'custom' => "Listo: el día empieza a las {$label}."
+        ];
+
+        return ['status' => 200, 'message' => $texts[$mode], 'data' => ['mode' => $mode, 'start' => $start]];
     }
 
     /*  companies.logo guarda SOLO el nombre del archivo dentro de
@@ -415,7 +458,7 @@ class ctrl extends configMdl {
         $last     = $this->text('last_name', 80);
         $email    = strtolower((string) $this->text('email', 120));
         $password = (string) ($_POST['password'] ?? '');
-        $color    = preg_match('/^#[0-9A-Fa-f]{6}$/', (string) ($_POST['color'] ?? '')) ? strtoupper($_POST['color']) : null;
+        $color    = avatarColor($_POST['color'] ?? '');
         $access   = $this->postedAccess();
 
         $current = null;
@@ -522,11 +565,34 @@ class ctrl extends configMdl {
             return ['status' => 500, 'message' => 'No pudimos guardar la foto. Inténtalo de nuevo.'];
         }
 
-        // La anterior ya no la apunta nadie. basename(): solo dentro de la carpeta.
-        $old = basename(trim((string) $user['photo']));
-        if ($old !== '' && $old !== $name && is_file($dir . $old)) @unlink($dir . $old);
+        $this->dropUserPhoto($user['photo'], $name);
 
         return ['status' => 200, 'message' => 'La foto quedó actualizada.', 'data' => ['photo' => userPhotoUrl($name, 4)]];
+    }
+
+    // Sin foto, a la persona se le ve su color o su dibujo (users.color).
+    function removeUserPhoto() {
+        $id   = (int) ($_POST['id'] ?? 0);
+        $user = $this->companyUser($id);
+
+        if (!$user) return ['status' => 404, 'message' => 'Esa persona no es de tu empresa.'];
+
+        if ($this->updateUserPhoto([null, $id]) !== true) {
+            return ['status' => 500, 'message' => 'No pudimos quitar la foto. Inténtalo de nuevo.'];
+        }
+
+        $this->dropUserPhoto($user['photo'], '');
+
+        return ['status' => 200, 'message' => 'Se quitó la foto.', 'data' => ['photo' => '']];
+    }
+
+    // La anterior ya no la apunta nadie. basename(): solo dentro de la carpeta.
+    private function dropUserPhoto($old, $keep) {
+        $old = basename(trim((string) $old));
+        if ($old === '' || $old === $keep) return;
+
+        $file = __DIR__ . '/../../../uploads/users/' . $old;
+        if (is_file($file)) @unlink($file);
     }
 
     /*  Desactivar no borra: la persona deja de poder entrar y conserva su

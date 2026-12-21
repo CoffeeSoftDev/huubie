@@ -79,6 +79,14 @@ body.dark-mode .ord-head-branch { color: rgb(var(--brand-400, 214 128 104)); }
 #ord_calendar { padding-left: 12px !important; padding-right: 32px !important; font-size: 13px !important; }
 #ord_calendar + div { padding-left: 0 !important; padding-right: 10px !important; background: transparent !important; }
 
+/* El calendario de periodo: daterangepicker.css trae el rango elegido («Hoy»), los días
+   marcados y el tramo entre ellos fijos en terracota; aquí van con el color del tema
+   (en oscuro ya lo hace dark-mode.css). Igual que en catalogo.css. */
+.daterangepicker td.in-range { background-color: rgb(var(--brand-600, 192 90 64) / .12); color: rgb(var(--brand-700, 160 72 50)); }
+.daterangepicker td.active,
+.daterangepicker td.active:hover,
+.daterangepicker .ranges li.active { background-color: rgb(var(--brand-600, 192 90 64)); color: #FFFFFF; }
+
 /* -- Tablas del módulo --
    Llevan el color de las de Catálogo (design 'flowbite': ORD_TABLE, en
    pedido-detalle.js). Ese diseño trae además su espaciado (12px / 16px, en
@@ -505,6 +513,23 @@ body.dark-mode .ord-ask-row > b { color: var(--dk-text, #F3F4F6); }
 body.dark-mode .ord-ask-row + .ord-ask-row { border-color: var(--dk-line, #374151); }
 body.dark-mode .ord-ask-row > b.is-none { color: var(--dk-muted, #9CA3AF); }
 body.dark-mode .ord-ask-warn { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: #FCD34D; }
+
+/* -- «Turno abierto» (OrderTurn.openedNotice) --
+   Arriba el folio y dónde/cuándo/quién; abajo, tras una raya de lado a lado
+   (sale del px-5 del alertBox), el fondo y lo que significa al cerrar. */
+.ord-opened-folio { font-weight: 800; }
+.ord-opened-ok { font-weight: 600; }
+.ord-opened { display: block; width: 100%; }
+.ord-opened-meta { display: block; font-size: 12px; color: rgb(var(--gray-500, 120 113 108)); }
+.ord-opened-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 12px -20px 0; padding: 10px 20px 0; border-top: 1px solid rgb(var(--gray-200, 231 229 228)); font-size: 12.5px; text-align: left; }
+.ord-opened-row > span { color: rgb(var(--gray-500, 120 113 108)); }
+.ord-opened-row > b { font-size: 13px; font-weight: 700; color: rgb(var(--gray-900, 28 25 23)); white-space: nowrap; }
+.ord-opened-note { display: block; margin-top: 3px; font-size: 11.5px; text-align: left; color: rgb(var(--gray-400, 168 162 158)); }
+body.dark-mode .ord-opened-meta,
+body.dark-mode .ord-opened-row > span { color: var(--dk-muted, #9CA3AF); }
+body.dark-mode .ord-opened-row { border-color: var(--dk-line, #374151); }
+body.dark-mode .ord-opened-row > b { color: var(--dk-text, #F3F4F6); }
+body.dark-mode .ord-opened-note { color: var(--dk-muted, #9CA3AF); }
 
 /* «¿Cerrar el día?» con contornos cortos. El alertBox pide px-5 / pt-5 / pb-4 de Tailwind,
    pero Bootstrap (cargado en la página) trae esas clases con !important y otra escala
@@ -1020,6 +1045,10 @@ button.ord-pay-edit {
 button.ord-line-del:hover,
 button.ord-pay-del:hover { color: #DC2626; background: #FEF2F2; }
 button.ord-pay-edit:hover { color: rgb(var(--blue-600, 37 99 235)); background: rgb(var(--blue-50, 239 246 255)); }
+
+/* Abonos del Resumen de pago: el botón (28 px) se centra en el primer renglón (18 px), junto a la forma de pago. */
+.ord-pay-line button.ord-pay-edit,
+.ord-pay-line button.ord-pay-del { margin: -5px 0; }
 
 /* «Cobrar» en la tarjeta de ventas del detalle. */
 button.ord-pay-open {

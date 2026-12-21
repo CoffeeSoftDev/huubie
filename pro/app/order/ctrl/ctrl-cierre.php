@@ -41,7 +41,7 @@ class ctrl extends core {
         $fail = ($this->post('detail') === '1' ? $this->needTickets() : $this->need('show')) ?: $this->needBranch();
         if ($fail) return $fail;
 
-        $today  = date('Y-m-d');
+        $today  = $this->opToday();
         $day    = $this->postDate('date', $today);
         $report = $this->post('report') === '1';
         $full   = !$report && ($this->post('detail') === '1' || $this->post('full') === '1');
@@ -49,10 +49,11 @@ class ctrl extends core {
         if ($day > $today) return $this->fail(422, 'No se puede ver el cierre de un día que no ha llegado.');
 
         return $this->attempt(function () use ($day, $today, $full, $report) {
-            $branchId    = $this->branchId();
-            [$from, $to] = $this->dayRange($day);
+            $branchId      = $this->branchId();
+            [$from, $to]   = $this->opRange($day);    // los turnos del día de operación
+            [$cFrom, $cTo] = $this->dayRange($day);   // su cierre (closure_date es la fecha)
 
-            $closure = $this->qDayClosure($branchId, $from, $to);
+            $closure = $this->qDayClosure($branchId, $cFrom, $cTo);
             $turns   = $this->dayTurns($branchId, $from, $to);
             $pending = $this->pendingDays();
             $hidden  = !$closure && !Permission::can(self::SECTION, self::SEE_OPEN_Z);
@@ -73,7 +74,7 @@ class ctrl extends core {
                 'report'   => $report && !$hidden ? $this->dayReport($branchId, $to, $turns) : null,
                 'hidden'   => $hidden,
                 'hidden_reason' => $hidden ? 'Tu rol no ve el Corte Z de un día sin cerrar. Se verá al cerrar el día.' : '',
-                'reopens'  => array_map([$this, 'closureInfo'], $this->qDayReopens($branchId, $from, $to)),
+                'reopens'  => array_map([$this, 'closureInfo'], $this->qDayReopens($branchId, $cFrom, $cTo)),
                 'pending'  => $pending,
                 'warnings' => $closure ? [] : $this->dayWarnings($day, $turns),
                 'can'      => $this->dayCan($day, $closure, $turns, $pending),
@@ -239,17 +240,18 @@ class ctrl extends core {
         if ($fail) return $fail;
 
         return $this->attempt(function () {
-            [$from, $to] = $this->postRange();
-            $branchId    = $this->branchId();
-            $turns       = [];
-            $closures    = [];
+            [$from, $to]   = $this->postRange(true);   // turnos: por día de operación
+            [$cFrom, $cTo] = $this->postRange();       // cierres: por su fecha
+            $branchId      = $this->branchId();
+            $turns         = [];
+            $closures      = [];
 
-            foreach ($this->qTurnList($branchId, $from, $to) as $t) {
-                $turns[substr((string) $t['opened_at'], 0, 10)][] = $t;
+            foreach ($this->qTurnList($branchId, $from, $to, $this->dayShift()) as $t) {
+                $turns[$this->opDate($t['opened_at'])][] = $t;
             }
 
             // La lista viene del cierre más nuevo al más viejo: el primero de cada fecha es el vigente.
-            foreach ($this->qClosureList($branchId, $from, $to) as $c) {
+            foreach ($this->qClosureList($branchId, $cFrom, $cTo) as $c) {
                 $date = substr((string) $c['closure_date'], 0, 10);
 
                 if (!isset($closures[$date])) $closures[$date] = $c;
@@ -460,7 +462,7 @@ class ctrl extends core {
             return (count($open) === 1 ? 'Cierra primero el turno ' : 'Cierra primero los turnos ') . implode(', ', $open) . '.';
         }
 
-        if ($day === date('Y-m-d') && $pending) {
+        if ($day === $this->opToday() && $pending) {
             return 'Cierra primero el día ' . dmy($pending[0]['date']) . '.';
         }
 
@@ -473,7 +475,7 @@ class ctrl extends core {
     private function dayReopenBlock($closure, $day) {
         if (!$closure) return 'El día no está cerrado.';
 
-        $oldest = date('Y-m-d', strtotime(date('Y-m-d') . ' -' . self::PENDING_WINDOW . ' days'));
+        $oldest = date('Y-m-d', strtotime($this->opToday() . ' -' . self::PENDING_WINDOW . ' days'));
 
         if ($day < $oldest) return 'Solo se reabren los días de las últimas ' . self::PENDING_WINDOW . ' jornadas: este ya es historia.';
 
@@ -490,7 +492,7 @@ class ctrl extends core {
         $again = $this->tokenResult($token);
         if ($again) return $again;
 
-        $today = date('Y-m-d');
+        $today = $this->opToday();
         $day   = $this->postDate('date', '');
         $note  = trim((string) preg_replace('/\s+/u', ' ', $this->post('note')));
         $note  = $note === '' ? null : $note;
@@ -501,12 +503,13 @@ class ctrl extends core {
 
         $answer = $this->attempt(function () use ($day, $today, $note) {
             return $this->transaction(function () use ($day, $today, $note) {
-                $branchId    = $this->branchId();
-                [$from, $to] = $this->dayRange($day);
+                $branchId      = $this->branchId();
+                [$from, $to]   = $this->opRange($day);    // los turnos del día de operación
+                [$cFrom, $cTo] = $this->dayRange($day);   // el cierre se guarda con la fecha (closure_date = $cFrom)
 
                 $turns = $this->qLockDayTurns($branchId, $from, $to);
 
-                if ($this->qLockDayClosure($branchId, $from, $to)) return $this->fail(409, 'El día ' . dmy($day) . ' ya está cerrado.');
+                if ($this->qLockDayClosure($branchId, $cFrom, $cTo)) return $this->fail(409, 'El día ' . dmy($day) . ' ya está cerrado.');
 
                 $block = $this->closeBlock($day, null, $turns, $day === $today ? $this->pendingDays() : []);
                 if ($block !== '') return $this->fail(409, $block);
@@ -524,7 +527,7 @@ class ctrl extends core {
                         $note, $stats['first_folio'] ?: null, $stats['last_folio'] ?: null,
                         $stats['sales_count'], $stats['cancelled_count'], $stats['orders_count'], count($turnIds),
                         $stats['subtotal'], $stats['discount'], 0, $stats['tip'], $stats['total'], count($turnIds), $stats['cash'], 0, 0,
-                        $from, $branchId, $this->userId() ?: null, 1
+                        $cFrom, $branchId, $this->userId() ?: null, 1
                     ]
                 ]), 'closeDay');
 
@@ -582,7 +585,7 @@ class ctrl extends core {
             session_write_close();
             $this->notifyDay($day, $note, function () use ($day) {
                 $branchId    = $this->branchId();
-                [$from, $to] = $this->dayRange($day);
+                [$from, $to] = $this->opRange($day);
 
                 return $this->dayReport($branchId, $to, $this->dayTurns($branchId, $from, $to));
             });
@@ -626,7 +629,7 @@ class ctrl extends core {
 
                 $this->must($this->qUnlinkClosure($id), 'reopenDay ligas');
 
-                $again = $day < date('Y-m-d') ? ' Ciérralo otra vez antes de abrir el siguiente turno.' : '';
+                $again = $day < $this->opToday() ? ' Ciérralo otra vez antes de abrir el siguiente turno.' : '';
 
                 return $this->ok('Día ' . dmy($day) . ' reabierto.' . $again, ['id' => $id]);
             });

@@ -97,8 +97,8 @@ class ctrl extends core {
             }
         }
 
-        // Por nombre A→Z, como el catálogo de Nueva venta (ORDER BY p.name: sin distinguir mayúsculas ni acentos).
-        usort($items, fn ($a, $b) => strcmp($this->sortName($a['name']), $this->sortName($b['name'])) ?: (int) $a['id'] <=> (int) $b['id']);
+        // El último creado primero: el id crece con cada alta (los de la sucursal y los de la empresa viven en la misma tabla).
+        usort($items, fn ($a, $b) => (int) $b['id'] <=> (int) $a['id']);
 
         $row = array_map(fn ($item) => $this->productRow($item), $items);
 
@@ -332,13 +332,6 @@ class ctrl extends core {
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
-    }
-
-    // Clave para ordenar por nombre como MySQL: minúsculas y sin acentos («Árbol» junto a «arroz»).
-    private function sortName($name) {
-        $name = mb_strtolower(trim((string) $name), 'UTF-8');
-
-        return strtr($name, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n']);
     }
 
     // Solo dentro de transaction().

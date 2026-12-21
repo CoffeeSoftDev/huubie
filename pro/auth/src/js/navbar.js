@@ -339,16 +339,18 @@ class Navbar {
             </a>`).join('');
     }
 
-    /* La foto si tiene; si no, sus iniciales sobre SU color (users.color). Asi
-       el respaldo no es un gris anonimo: se distingue de quien es. */
+    /* La foto si tiene; si no, su dibujo («Vario», avatar-art.js) o sus
+       iniciales sobre SU color (users.color). Asi el respaldo no es un gris
+       anonimo: se distingue de quien es. */
     paintAvatar(el) {
         const d     = this.data;
+        const art   = d.photo ? '' : AvatarArt.src(d.color);
         const color = /^#[0-9A-Fa-f]{6}$/.test(d.color || '') ? d.color : '';
 
-        el.style.background = color;
+        el.style.background = art ? 'transparent' : color;
         el.style.color      = color ? this.ink(color) : '';
-        el.innerHTML = d.photo
-            ? `<img src="${this.esc(d.photo)}" alt="">`
+        el.innerHTML = d.photo || art
+            ? `<img src="${this.esc(d.photo || art)}" alt="">`
             : `<span>${this.esc(this.initials(d.user || d.email))}</span>`;
     }
 
@@ -947,11 +949,11 @@ class Navbar {
             .nav-logo { max-width:180px; object-fit:contain; }
             .nav-company { padding-left:12px; border-left:1px solid #E8E3F0; font-size:13px; font-weight:500; color:#6D6977; line-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; }
             .nav-company:empty { display:none; }
-            /* Barra oscura sobre pagina clara (tema Barra oscura; data-chrome lo
-               pone InventoryPalette): sin logo. La empresa queda sola, sin la
-               raya que la separaba del logo. */
+            /* Barra oscura sobre pagina clara (tema Barra oscura, el azul; data-chrome
+               lo pone InventoryPalette): sin logo y sin el nombre de la empresa
+               (lista del 20/12/2026). La empresa sigue en el menu de la sucursal. */
             html[data-chrome="dark"] .navbar-main .nav-logo { display:none; }
-            html[data-chrome="dark"] .navbar-main .nav-company { padding-left:0; border-left:none; }
+            html[data-chrome="dark"] .navbar-main .nav-company { display:none; }
 
             /* root dentro de una empresa: que no se le olvide que no es la suya. */
             .nav-viewing { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:9999px; font-size:11px; font-weight:500; color:#92400E; background:#FEF3C7; border:1px solid #FDE68A; white-space:nowrap; }

@@ -135,7 +135,13 @@ class Products extends Templates {
     }
 
     // Columnas: Producto, Pertenece a, Categoría, Tipo, Precio, Costo, Canales, Inventario, Estado.
-    ls() {
+    // keep: tras cambiar un producto, la tabla vuelve con la misma búsqueda y en la misma página.
+    // Los selects del filtro no se tocan: siguen como estaban.
+    ls(keep = false) {
+        const table = '#tbProducts';
+        const live  = keep && $.fn.DataTable.isDataTable(table) ? $(table).DataTable() : null;
+        const state = live ? { search: live.search(), page: live.page() } : null;
+
         this.createTable({
             parent: 'containerProducts',
             idFilterBar: 'filterBarProducts',
@@ -153,8 +159,21 @@ class Products extends Templates {
             },
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
+
+                // createTable pinta la tabla y arma el DataTable justo después de success.
+                if (state) queueMicrotask(() => this.restoreSearch(table, state));
             }
         });
+    }
+
+    // Si con la búsqueda ya no hay tantas páginas, se queda en la última.
+    restoreSearch(table, state) {
+        if (!$.fn.DataTable.isDataTable(table)) return;
+
+        const dt   = $(table).DataTable().search(state.search).draw();
+        const last = Math.max(dt.page.info().pages - 1, 0);
+
+        dt.page(Math.min(state.page, last)).draw('page');
     }
 
     // -- Formulario --
@@ -215,7 +234,8 @@ class Products extends Templates {
             // La foto a la izquierda y estos siete campos a su lado (layoutIdentity).
             { id: 'name', lbl: 'Nombre', tipo: 'text', icon: 'package', required: true, maxlength: 255, class: 'w-full sm:w-2/3', value: data.name },
             { id: 'scope', lbl: 'Pertenece a', tipo: 'select', required: true, empty: false, class: 'w-full sm:w-1/3', data: scopes, value: data.scope },
-            { id: 'category_id', lbl: 'Categoría', tipo: 'select', required: true, empty: 'Elige la categoría', class: half, data: options.categories, value: data.category_id },
+            // select2: con muchas categorías se busca escribiendo; el change de bindCategory sigue igual.
+            { id: 'category_id', lbl: 'Categoría', tipo: 'select2', required: true, empty: 'Busca o elige la categoría', class: half, data: options.categories, value: data.category_id },
             {
                 id: 'subcategory_id', lbl: 'Subcategoría', tipo: 'select', empty: 'Sin subcategoría', class: half,
                 data: this.subcategoriesOf(options.subcategories, data.category_id), value: data.subcategory_id
@@ -256,8 +276,10 @@ class Products extends Templates {
     }
 
     // Foto a la izquierda y a su lado lo que identifica al producto (photoBeside, foto-producto.js).
+    // Mover los campos le quita a Nombre el foco que le dio csModal: se lo devuelvo.
     layoutIdentity() {
         photoBeside('modalProduct', ['name', 'scope', 'category_id', 'subcategory_id', 'kind', 'sku', 'barcode']);
+        $('#modalProduct #name').trigger('focus');
     }
 
     /*  Debajo de la identificación, dos pestañas: Venta (de secPrice a la
@@ -451,7 +473,8 @@ class Products extends Templates {
 
             if (response && response.status == 200) {
                 close();
-                afterSave(response, () => this.ls());
+                // Al editar se queda la búsqueda; uno nuevo la limpia para que se vea.
+                afterSave(response, () => this.ls(opc === 'editProduct'));
             } else {
                 notify(response);
             }
@@ -470,7 +493,7 @@ class Products extends Templates {
             text: active ? on : off,
             danger: !active,
             data: { opc: 'statusProduct', id, active },
-            done: (response) => afterSave(response, () => this.ls())
+            done: (response) => afterSave(response, () => this.ls(true))
         });
     }
 
@@ -482,7 +505,7 @@ class Products extends Templates {
             text: 'Se copia con su precio y su categoría. Lo que le cambies aquí no toca a las demás sucursales.',
             data: { opc: 'copyProduct', id },
             done: (response) => afterSave(response, () => {
-                this.ls();
+                this.ls(true);
                 if (response.id) this.edit(response.id);
             })
         });
@@ -493,7 +516,7 @@ class Products extends Templates {
             title: '¿Volver al de todas las sucursales?',
             text: 'Tu versión se desactiva (no se borra) y se vende la de todas las sucursales, con su precio.',
             data: { opc: 'statusProduct', id, active: 0 },
-            done: (response) => afterSave(response, () => this.ls())
+            done: (response) => afterSave(response, () => this.ls(true))
         });
     }
 }

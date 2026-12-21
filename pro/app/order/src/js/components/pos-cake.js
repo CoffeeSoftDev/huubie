@@ -392,6 +392,12 @@ Templates.prototype.posCake = function (options) {
         return el;
     };
 
+    // Al elegir un modificador, el foco queda en «Buscar opción» del paso (lista del 21/12/2026).
+    // Con 8 opciones o menos el buscador no se ve y el foco no se mueve.
+    const seek = () => {
+        if (!search.hasClass('is-off')) query[0].focus({ preventScroll: true });
+    };
+
     const filter = () => {
         const text = plain(query.val());
         let shown  = 0;
@@ -432,7 +438,10 @@ Templates.prototype.posCake = function (options) {
 
             if (!on && at < groups.length - 1) {
                 state.advance = setTimeout(() => {
-                    if (state.step === at) go(at + 1);
+                    if (state.step !== at) return;
+
+                    go(at + 1);
+                    seek();
                 }, 280);
             }
         });
@@ -525,7 +534,10 @@ Templates.prototype.posCake = function (options) {
             $('<span>', { class: 'pos-ck-step-name', text: g.name })
         );
 
-        el.on('click', () => go(i));
+        el.on('click', () => {
+            go(i);
+            seek();
+        });
 
         steps.append(el);
 
@@ -558,7 +570,10 @@ Templates.prototype.posCake = function (options) {
         const body = $('<span>', { class: 'pos-ck-sum-body' });
 
         el.append($('<span>', { class: 'pos-ck-sum-group', text: `${g.name}:` }), body);
-        el.on('click', () => go(i, true));
+        el.on('click', () => {
+            go(i, true);
+            seek();
+        });
 
         sum.append(el);
 

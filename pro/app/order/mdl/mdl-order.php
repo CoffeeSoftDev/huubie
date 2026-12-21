@@ -149,6 +149,20 @@ class mdl extends CRUD {
         return $this->qRow("SELECT IFNULL(logo, '') AS logo FROM {$this->bd}companies WHERE id = ? LIMIT 1", [$id]);
     }
 
+    // Turnos de caja de la empresa (turn_mode, day_start). SELECT *: sin la migración 2026-12-21 no truena.
+    public function qCompanyTurns($id) {
+        return $this->qRow("SELECT * FROM {$this->bd}companies WHERE id = ? LIMIT 1", [$id]);
+    }
+
+    /*  La fecha del día de operación de $expr (columna DATETIME): con el día que
+        empieza a las 6:00 AM, un turno de las 2:00 AM es del día anterior.
+        $shift = minutos después de medianoche (core-order › dayShift). */
+    protected function qOpDay($expr, $shift) {
+        $shift = (int) $shift;
+
+        return $shift > 0 ? "DATE(DATE_SUB({$expr}, INTERVAL {$shift} MINUTE))" : "DATE({$expr})";
+    }
+
     public function qFirstBranch($companyId) {
         return $this->qRow("
             SELECT id, name, company_id
@@ -1213,7 +1227,10 @@ class mdl extends CRUD {
 
     // Turnos abiertos en [$from, $to) con su foto y lo vendido en vivo (para ver si cambió).
     // tickets: pedidos y ventas del turno que suman a lo vendido (Pendiente o Pagado).
-    public function qTurnList($branchId, $from, $to) {
+    // $shift: la hora en que cambia el día, en minutos (day_closed busca el cierre de su día de operación).
+    public function qTurnList($branchId, $from, $to, $shift = 0) {
+        $turnDay = $this->qOpDay('IFNULL(t.opened_at, t.created_at)', $shift);
+
         return $this->qRows("
             SELECT
                 t.id,
@@ -1241,7 +1258,7 @@ class mdl extends CRUD {
                 (SELECT COUNT(*)
                    FROM {$this->pos}daily_closure d
                   WHERE d.branch_id = t.branch_id
-                    AND DATE(d.closure_date) = DATE(IFNULL(t.opened_at, t.created_at))
+                    AND DATE(d.closure_date) = {$turnDay}
                     AND d.reopened_at IS NULL
                     AND IFNULL(d.active, 1) = 1) AS day_closed
             FROM {$this->pos}turn t
@@ -1741,24 +1758,26 @@ class mdl extends CRUD {
         ", [$closureId]);
     }
 
-    // Días en [$from, $to) con turnos y sin cierre vigente.
-    public function qPendingDays($branchId, $from, $to) {
+    // Días de operación en [$from, $to) con turnos y sin cierre vigente. $shift: como qTurnList.
+    public function qPendingDays($branchId, $from, $to, $shift = 0) {
+        $turnDay = $this->qOpDay('IFNULL(t.opened_at, t.created_at)', $shift);
+
         return $this->qRows("
             SELECT
-                DATE(IFNULL(t.opened_at, t.created_at)) AS day,
-                COUNT(t.id)                              AS turns,
-                SUM(IF(t.status = 'open', 1, 0))         AS open_turns
+                {$turnDay}                       AS day,
+                COUNT(t.id)                      AS turns,
+                SUM(IF(t.status = 'open', 1, 0)) AS open_turns
             FROM {$this->pos}turn t
             WHERE " . $this->qDayTurnWhere('t') . "
                 AND NOT EXISTS (
                     SELECT 1
                     FROM {$this->pos}daily_closure d
                     WHERE d.branch_id = t.branch_id
-                        AND DATE(d.closure_date) = DATE(IFNULL(t.opened_at, t.created_at))
+                        AND DATE(d.closure_date) = {$turnDay}
                         AND d.reopened_at IS NULL
                         AND IFNULL(d.active, 1) = 1
                 )
-            GROUP BY DATE(IFNULL(t.opened_at, t.created_at))
+            GROUP BY {$turnDay}
             ORDER BY day
         ", [$branchId, $from, $to]);
     }

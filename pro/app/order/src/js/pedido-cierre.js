@@ -164,6 +164,16 @@ function ordSentence(value) {
     return text ? text.charAt(0).toLocaleUpperCase('es-MX') + text.slice(1) : '';
 }
 
+// 'MORA MARIN' / 'mora marin' -> 'Mora Marin': nombre de cliente con mayúscula al inicio de cada palabra.
+function ordTitle(value) {
+    return ordTitleLive(String(value || '').trim().replace(/\s+/g, ' '));
+}
+
+// Lo mismo sin recortar espacios, para aplicarlo mientras se escribe sin mover el cursor.
+function ordTitleLive(value) {
+    return String(value || '').toLocaleLowerCase('es-MX').replace(/(^|\s)(\S)/g, (m, space, c) => space + c.toLocaleUpperCase('es-MX'));
+}
+
 // -- Descargas del Corte Z --
 
 /*  Las librerías de PDF y Excel pesan ~900 KB cada una: se cargan la primera

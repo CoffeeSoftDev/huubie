@@ -81,7 +81,7 @@ class ctrl extends core {
                 'company' => $this->scope()['company'],
                 'logo'    => $this->companyLogo(),
                 'user'    => isset($_SESSION['user']) ? trim((string) $_SESSION['user']) : '',
-                'today'  => date('Y-m-d'),
+                'today'  => $this->opToday(),
                 'turn'   => $view,
                 'detail' => $turn && $this->post('detail') === '1' ? $this->cutDetail([(int) $turn['id']]) : null,
                 'shift'  => $shift ? $this->shiftDetail($turn) : null,
@@ -110,9 +110,9 @@ class ctrl extends core {
         if ($fail) return $fail;
 
         return $this->attempt(function () {
-            [$from, $to] = $this->postRange();
+            [$from, $to] = $this->postRange(true);
 
-            $items   = array_map([$this, 'turnItem'], $this->qTurnList($this->branchId(), $from, $to));
+            $items   = array_map([$this, 'turnItem'], $this->qTurnList($this->branchId(), $from, $to, $this->dayShift()));
             $changed = count(array_filter($items, function ($t) { return $t['changed']; }));
 
             return ['status' => 200, 'items' => $items, 'count' => count($items), 'changed' => $changed, 'branch' => $this->scope()['branch']];
@@ -127,15 +127,17 @@ class ctrl extends core {
         if ($fail) return $fail;
 
         return $this->attempt(function () {
-            $day = $this->postDate('date', date('Y-m-d'));
+            // Fecha = día de operación (Configuración › Turnos de caja): con el de 6:00 AM, el turno de la 1:00 AM es de ayer.
+            $today = $this->opToday();
+            $day   = $this->postDate('date', $today);
 
-            if ($day > date('Y-m-d')) $day = date('Y-m-d');
+            if ($day > $today) $day = $today;
 
-            [$from, $to] = $this->dayRange($day);
+            [$from, $to] = $this->opRange($day);
 
-            $items = array_map([$this, 'turnItem'], $this->qTurnList($this->branchId(), $from, $to));
+            $items = array_map([$this, 'turnItem'], $this->qTurnList($this->branchId(), $from, $to, $this->dayShift()));
 
-            return ['status' => 200, 'date' => $day, 'today' => date('Y-m-d'), 'items' => $items, 'day' => $this->dayBrief()];
+            return ['status' => 200, 'date' => $day, 'today' => $today, 'items' => $items, 'day' => $this->dayBrief()];
         }, 'No se pudieron leer los turnos.');
     }
 
@@ -150,6 +152,7 @@ class ctrl extends core {
             'id'           => (int) $t['id'],
             'folio'        => (string) $t['folio'],
             'closed'       => $closed,
+            'op_day'       => $this->opDate($t['opened_at']),   // el día de operación al que pertenece
             'opened_at'    => $t['opened_at'],
             'closed_at'    => $t['closed_at'],
             'opened_by'    => trim((string) $t['opened_by']),
@@ -187,7 +190,8 @@ class ctrl extends core {
             'folio'         => (string) $turn['folio'],
             'status'        => (string) $turn['status'],
             'closed'        => $closed,
-            'old'           => substr((string) $turn['opened_at'], 0, 10) !== date('Y-m-d'),
+            'old'           => $this->turnOld($turn['opened_at']),
+            'op_day'        => $this->opDate($turn['opened_at']),   // su día de operación: el que elige el módulo
             'opened_at'     => $turn['opened_at'],
             'closed_at'     => $turn['closed_at'],
             'reopened_at'   => $turn['reopened_at'],
@@ -575,7 +579,7 @@ class ctrl extends core {
     private function recalcBlock($turn) {
         if (!$turn || $turn['status'] !== 'closed') return 'El turno no está cerrado.';
 
-        $day = substr((string) $turn['opened_at'], 0, 10);
+        $day = $this->opDate($turn['opened_at']);
 
         if ($this->dayClosedOn($day)) return 'El día ' . dmy($day) . ' ya se cerró: para recalcular este turno reabre primero el día.';
 
@@ -587,7 +591,7 @@ class ctrl extends core {
         if (!$turn || $turn['status'] !== 'closed') return 'El turno no está cerrado.';
         if ($open) return 'Ya hay un turno abierto en esta sucursal.';
         if ((int) $turn['id'] !== $this->qLastTurnId($this->branchId())) return 'Solo se reabre el último turno de la sucursal.';
-        if (substr((string) $turn['opened_at'], 0, 10) !== date('Y-m-d')) return 'Solo se reabre un turno que se abrió hoy.';
+        if ($this->turnOld($turn['opened_at'])) return 'Solo se reabre un turno que se abrió hoy.';
         if ($this->dayClosedToday()) return 'El día de hoy ya se cerró: reabre primero el día.';
 
         return '';

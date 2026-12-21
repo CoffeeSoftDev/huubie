@@ -14,6 +14,7 @@
     <script src="<?= $asset('assets/js/complementos.js') ?>"></script>
 
     <!-- Barra y rail: los de pro, los mismos de todas las paginas. Cada uno trae su propio CSS. -->
+    <script src="<?= $asset('assets/js/avatar-art.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/navbar.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/sidebar.js') ?>"></script>
 

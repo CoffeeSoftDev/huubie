@@ -132,6 +132,12 @@ body.dark-mode .pg-link { color: rgb(var(--brand-300, 232 166 143)) !important; 
 /* -- Renglón de persona / dato -- */
 .pg-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .pg-row-text { flex: 1; min-width: 0; }
+/* Con botones: en el teléfono caben junto al avatar y la nota baja al otro renglón. */
+.pg-row.is-wrap { flex-wrap: wrap; }
+@media (max-width: 640px) { .pg-row.is-wrap .pg-btn { padding: 10px 14px; } }
+/* Mi perfil: cambiar y quitar la foto, juntos en la columna angosta de la ficha. */
+.pg-photo-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.pg-photo-actions .pg-btn { margin: 0; padding: 10px 14px; }
 .pg-list { display: flex; flex-direction: column; }
 .pg-list > .pg-row { padding: 10px 0; border-top: 1px solid var(--line); }
 .pg-list > .pg-row:first-child { border-top: 0; padding-top: 0; }
@@ -249,6 +255,14 @@ body.dark-mode .pg-msg.is-err { color: #F87171; }
 .pg-swatch.is-custom svg { width: 14px; height: 14px; filter: drop-shadow(0 0 1px rgb(0 0 0 / .7)); pointer-events: none; }
 .pg-swatch.is-custom.has-color svg { filter: none; }
 .pg-swatch.is-custom input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+/* Dos filas: «Plano» (un color) y «Vario» (un dibujo de avatar-art.js, y el dado que saca otro). */
+.pg-swatch-rows { display: flex; flex-direction: column; gap: 8px; }
+.pg-swatch-rows > div { display: flex; align-items: center; gap: 12px; }
+.pg-swatch-rows > div > .pg-dim { width: 40px; flex-shrink: 0; }
+.pg-swatch.is-art { overflow: hidden; }
+.pg-swatch.is-art img { display: block; width: 100%; height: 100%; }
+button.pg-swatch.is-dice { display: grid; place-items: center; background: var(--tint); color: var(--ink-dim); }
+.pg-swatch.is-dice svg { width: 14px; height: 14px; }
 
 /* Mientras llega la respuesta. */
 .pg-skel { height: 120px; border-radius: var(--radius-card, 20px); background: var(--surface); border: 1px solid var(--line); opacity: .6; animation: pg-pulse 1.2s ease-in-out infinite; }

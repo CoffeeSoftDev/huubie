@@ -591,7 +591,7 @@ trait WhatsAppNotices {
     protected function notifyDay($day, $note = null, ?callable $report = null) {
         try {
             $branchId    = $this->branchId();
-            [$from, $to] = $this->dayRange($day);
+            [$from, $to] = $this->opRange($day);   // los turnos del día de operación (core-order)
 
             $totals = $this->qDayTotals($branchId, $from, $to) ?: [];
             $turns  = $this->qDayTurns($branchId, $from, $to);

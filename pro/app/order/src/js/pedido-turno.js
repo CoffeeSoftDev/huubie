@@ -538,9 +538,46 @@ class OrderTurn extends Templates {
 
         this.afterOpen = null;
 
-        await alert({ icon: 'success', title: data.message, timer: next ? 1200 : 1800 });
+        await this.openedNotice(data, branch, cash, next ? 1600 : 3000);
 
         if (next) next();
+    }
+
+    /*  «Turno abierto» (lista del 20/12/2026): el folio, dónde, a qué hora y quién
+        lo abrió, y el fondo con lo que significa al cerrar (expected = fondo +
+        efectivo cobrado, ctrl-turno › turnStats). Se cierra solo; promesa al cerrar. */
+    openedNotice(data, branch, cash, timer) {
+        const brief = data.brief && Number(data.brief.id) === Number(data.id) ? data.brief : null;
+        const folio = brief ? brief.folio : data.id;
+        const who   = brief ? String(brief.opened_by || '').split(' ')[0] : '';
+        const meta  = [branch, moment(brief ? brief.opened_at : undefined).format('h:mm A'), who ? 'abrió ' + who : '']
+            .filter(Boolean).map(esc).join(' · ');
+        const dark  = $('body').hasClass('dark-mode');
+
+        const fund = `<b>${cash > 0 ? money(cash) : 'Sin fondo'}</b>`;
+
+        const note = cash > 0
+            ? `Al cerrar, la caja debe tener ${money(cash)} más el efectivo cobrado.`
+            : 'Lo que cobres entra completo a venta.';
+
+        return new Promise((resolve) => {
+            this.alertBox({
+                id:         'ordTurnOpened',
+                type:       'success',
+                theme:      dark ? 'dark' : 'light',
+                icon:       'check',
+                iconBg:     dark ? 'bg-emerald-500/15' : 'bg-emerald-50',
+                iconColor:  dark ? 'text-emerald-400' : 'text-emerald-600',
+                title:      `<span class="ord-opened-folio">Turno ${esc(folio)}</span> <span class="ord-opened-ok">abierto correctamente</span>`,
+                detailHtml: '<span class="ord-opened">'
+                          +   `<span class="ord-opened-meta">${meta}</span>`
+                          +   `<span class="ord-opened-row"><span>Fondo inicial</span>${fund}</span>`
+                          +   `<span class="ord-opened-note">${note}</span>`
+                          + '</span>',
+                timer:      timer,
+                onClose:    () => resolve()
+            });
+        });
     }
 
     // -- Cierre de turno (módulo de alpha) --
@@ -553,7 +590,8 @@ class OrderTurn extends Templates {
     desk(data) {
         const t = data.turn;
 
-        this.deskDay     = String(t.opened_at || data.today).slice(0, 10);
+        // op_day: el día de operación del turno (Configuración › Turnos de caja); con el de 6:00 AM, el de la 1:00 AM es de ayer.
+        this.deskDay     = String(t.op_day || t.opened_at || data.today).slice(0, 10);
         this.deskToday   = data.today;
         this.deskTurns   = [];
         this.deskCan     = data.can;

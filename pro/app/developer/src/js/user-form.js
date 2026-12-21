@@ -338,10 +338,13 @@ class UserForm extends Templates {
         const $b64   = $('<input>', { type: 'hidden', name: 'photo_b64',   value: '' });
         const $clear = $('<input>', { type: 'hidden', name: 'photo_clear', value: '' });
 
+        // Un dibujo de «Vario» ('w:330') no es un color de fondo: se pinta como foto.
+        const art = AvatarArt.src(color);
+
         const $avatar = $('<span>', {
             class: 'w-16 h-16 rounded-full flex items-center justify-center shrink-0 text-white',
-            css: { backgroundColor: color || '#9CA3AF' }
-        });
+            css: { backgroundColor: art ? 'transparent' : (color || '#9CA3AF') }
+        }).data('art', art);
 
         const $file = $('<input>', {
             type: 'file', accept: 'image/*', class: 'hidden', id: formId + '_file'
@@ -359,11 +362,12 @@ class UserForm extends Templates {
             text: 'Quitar'
         });
 
-        // Sin foto queda el ícono blanco sobre el color, lo mismo que enseñan la
-        // navbar y el login.
+        // Sin foto queda su dibujo, o el ícono blanco sobre el color.
         const paint = (src) => {
-            $avatar.empty().append(src
-                ? $('<img>', { src: src, class: 'w-full h-full rounded-full object-cover' })
+            const shown = src || $avatar.data('art');
+
+            $avatar.empty().append(shown
+                ? $('<img>', { src: shown, class: 'w-full h-full rounded-full object-cover' + (src ? '' : ' is-art') })
                 : $('<i>', { 'data-lucide': 'user', class: 'w-7 h-7' }));
             $remove.toggle(!!src);
             if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -394,8 +398,12 @@ class UserForm extends Templates {
     }
 
     // El color elegido repinta el fondo del avatar sin recargar el formulario.
+    // Reemplaza al dibujo de «Vario», si era lo que tenía; la foto se queda.
     repaintPhotoBg(formId, hex) {
-        $('#' + formId).find('.w-16.h-16.rounded-full').css('backgroundColor', hex);
+        const $avatar = $('#' + formId).find('.w-16.h-16.rounded-full').css('backgroundColor', hex).data('art', '');
+
+        $avatar.find('img.is-art').replaceWith($('<i>', { 'data-lucide': 'user', class: 'w-7 h-7' }));
+        if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
     // -- Color del colaborador --

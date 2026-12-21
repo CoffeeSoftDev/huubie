@@ -135,12 +135,14 @@ function forgetUser() {
     $('#email').trigger('focus');
 }
 
+// La foto si tiene; si no, su dibujo («Vario», avatar-art.js) o sus iniciales sobre su color.
 function renderAvatar($avatar, user) {
+    const art   = user.photo ? '' : AvatarArt.src(user.color);
     const color = /^#[0-9A-Fa-f]{6}$/.test(user.color || '') ? user.color : '';
 
-    $avatar.empty().css('background', color);
+    $avatar.empty().css('background', art ? 'transparent' : color);
 
-    if (user.photo) $avatar.append($('<img>', { src: user.photo, alt: '' }));
+    if (user.photo || art) $avatar.append($('<img>', { src: user.photo || art, alt: '' }));
     else $avatar.text(initialsOf(user.name || user.email));
 }
 

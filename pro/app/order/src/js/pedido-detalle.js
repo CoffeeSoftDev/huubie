@@ -914,9 +914,8 @@ class OrderDetail extends Templates {
             ? `<div class="text-[11px] text-gray-400">Recibió ${money(p.tendered_amount)} · cambio ${money(p.change_amount)}</div>`
             : '';
 
-        const who = p.received_by && String(p.received_by).trim()
-            ? `<div class="text-[11px] text-gray-400">Cobró ${esc(p.received_by)}</div>`
-            : '';
+        // Sin el concepto (Anticipo / Abono / Liquidación): solo la nota que se escribió al cobrar, si hay.
+        const note = String(p.description || '').replace(/^(Anticipo|Abono|Liquidación)(\s+de apartado)?\s*(·\s*)?/i, '').trim();
 
         const remove = canDelete
             ? `<button type="button" class="ord-pay-del" aria-label="Quitar este pago" onclick="orderPay.removePayment(${Number(orderId)}, ${Number(p.id)})">
@@ -931,12 +930,12 @@ class OrderDetail extends Templates {
             : '';
 
         return `
-            <div class="flex items-start gap-2 text-[12px]">
+            <div class="ord-pay-line flex items-start gap-2 text-[12px]">
                 <i data-lucide="${icon}" class="w-3.5 h-3.5 ${tone} shrink-0 mt-0.5"></i>
                 <div class="min-w-0">
                     <div class="font-semibold text-gray-700">${esc(p.method || 'Sin método')}</div>
-                    <div class="text-[11px] text-gray-400">${ordDate(p.paid_at, true)}${p.description ? ' · ' + esc(p.description) : ''}</div>
-                    ${change}${who}
+                    <div class="text-[11px] text-gray-400">${ordDate(p.paid_at, true)}${note ? ' · ' + esc(note) : ''}</div>
+                    ${change}
                 </div>
                 <span class="ml-auto font-semibold text-gray-800 whitespace-nowrap">${money(p.amount)}</span>
                 ${method}${remove}
@@ -1587,7 +1586,7 @@ class OrderDetail extends Templates {
 
     // Lo que deja «Editar» en un pagado sin entregar (el entregado ya no se edita: core::paidOpenBlock).
     paidEditInfo() {
-        return 'Pedido pagado: editarlo lo autoriza Dueño o Supervisor con su contraseña. Puedes agregar productos; lo ya cobrado queda fijo.';
+        return 'Pedido pagado: editarlo lo autoriza Dueño o Supervisor con su contraseña. Puedes agregar productos; quitar o cambiar lo ya cobrado pide motivo y el total no baja de lo cobrado.';
     }
 
     /*  «Editar» un pedido pagado y SIN entregar (alpha › editOrderPaid):
@@ -1665,7 +1664,7 @@ class OrderDetail extends Templates {
             width:      'max-w-md',
             saveText:   'Continuar',
             cancelText: 'Cancelar',
-            info:       'Puedes agregar productos; lo cobrado queda fijo.',
+            info:       'Agregas productos; quitar o cambiar lo cobrado pide motivo.',
             json:       json,
             onSave:     (values, close) => this.checkPaidKey(id, me ? Object.assign({}, values, { pk_user: me.id }) : values, close, opts, back)
         });
@@ -1769,15 +1768,17 @@ class OrderDetail extends Templates {
         select.on('select2:select', () => setTimeout(() => $('#pk_key').trigger('focus'), 0));
     }
 
-    // La foto si tiene; si no, sus iniciales sobre su color. Sin color, el gris de la barra.
+    // La foto si tiene; si no, su dibujo («Vario», avatar-art.js) o sus iniciales sobre su color.
+    // Sin color, el gris de la barra.
     personAvatar(p) {
+        const photo = p.photo || AvatarArt.src(p.color);
         const color = /^#[0-9A-Fa-f]{6}$/.test(p.color || '') ? p.color : '';
         const ink   = color && window.navbar && typeof navbar.ink === 'function' ? navbar.ink(color) : '#FFFFFF';
         const parts = String(p.name || '').trim().split(/\s+/);
         const marks = ((parts[0] ? parts[0][0] : '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
         const style = color ? ` style="background:${color};color:${ink}"` : '';
 
-        return `<span class="ord-auth-ava"${style}>${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(marks)}</span>`;
+        return `<span class="ord-auth-ava"${style}>${photo ? `<img src="${esc(photo)}" alt="">` : esc(marks)}</span>`;
     }
 
     // Contraseña mal (data.key): la ventana sigue abierta y lo dice bajo el campo, como alpha › «Reintentar».

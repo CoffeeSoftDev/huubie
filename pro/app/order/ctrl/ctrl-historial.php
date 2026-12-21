@@ -8,6 +8,7 @@ require_once __DIR__ . '/../mdl/mdl-lealtad.php';
 require_once __DIR__ . '/../mdl/mdl-ticket.php';
 require_once __DIR__ . '/../mdl/mdl-saldo.php';
 require_once __DIR__ . '/../mdl/mdl-producto-venta.php';
+require_once __DIR__ . '/../mdl/mdl-reabrir.php';
 
 /*  Ventas › Vendido (antes «Historial»: V2 del plan de Ventas; desde el
     27/11/2026 se llama Vendido y vive en el menu de Ventas).
@@ -28,6 +29,9 @@ require_once __DIR__ . '/../mdl/mdl-producto-venta.php';
         root (isOwner), con motivo y contraseña. Borrado lógico (active = 0),
         como deleteOrder. Con pagos vivos (de turnos cerrados) no se elimina:
         esos cortes cambiarían.
+        Editar (21/12/2026): la casilla «Reabrir venta» (REOPEN_SALE) en una
+        venta del turno abierto; la abre en la caja con el mismo folio
+        (trait SaleReopen; la contraseña y el guardado van en ctrl-ventas).
       - Un pedido aqui es solo para ver (getPedido): se trabaja en Pedidos.
       - Lo cancelado sale en la lista, pero no suma.
       - Lo que se debe = total + propina (la propina va aparte del total).
@@ -84,6 +88,7 @@ class ctrl extends core {
     use TicketLink;
     use SaleBalance;
     use SaleProductSheet;
+    use SaleReopen;
 
     const SALES        = 'pos-ventas';
     const HISTORY      = 'pos-historial';
@@ -164,12 +169,14 @@ class ctrl extends core {
             $sell    = Permission::can(self::SALES, 'create');
             $remove  = $this->isOwner();
             $due     = $filters['kind'] === 'due';
+            // «Editar»: el turno abierto de la sucursal si el rol reabre ventas (0 = no sale).
+            $reopen  = $this->canReopen() ? $this->reopenTurnId() : 0;
             $rows    = [];
 
             foreach ($items as $item) {
                 $rows[] = $item['kind'] === 'P'
                         ? $this->orderRow($item['data'], $print)
-                        : $this->saleRow($item['data'], $print, $cancel, $sell, $due, $remove);
+                        : $this->saleRow($item['data'], $print, $cancel, $sell, $due, $remove, $reopen);
             }
 
             $turns = [];
@@ -400,10 +407,12 @@ class ctrl extends core {
     /*  Una fila de la tabla. Las claves son los encabezados. $cancel: el rol
         tiene «Cancelar venta». $sell: el rol vende (abona y entrega apartados).
         $due: «Por cobrar», donde la Antigüedad va bajo la Fecha. $remove: es el
-        Dueño o root (Eliminar una cancelada; deleteSale dice si se puede). La
-        venta de otra sucursal («Todas las sucursales») solo se ve e imprime (se
-        cambia eligiendo su sucursal en la barra). */
-    private function saleRow($s, $print, $cancel, $sell = false, $due = false, $remove = false) {
+        Dueño o root (Eliminar una cancelada; deleteSale dice si se puede).
+        $reopen: el turno abierto si el rol tiene «Reabrir venta» (0 = no);
+        «Editar» sale en las vivas de ese turno, sin apartar y sin tarjeta
+        (SaleReopen::saleReopenBlock). La venta de otra sucursal («Todas las
+        sucursales») solo se ve e imprime (se cambia eligiendo su sucursal en la barra). */
+    private function saleRow($s, $print, $cancel, $sell = false, $due = false, $remove = false, $reopen = 0) {
         $id        = (int) $s['id'];
         $statusId  = (int) $s['sale_status_id'];
         $cancelled = $statusId === self::CANCELLED;
@@ -419,6 +428,7 @@ class ctrl extends core {
 
         if ($print)                                    $menu[] = ['icon' => 'icon-print', 'text' => 'Imprimir', 'onclick' => "orderDetail.print({$id})"];
         if ($own && $layaway && $sell && $balance <= 0.005) $menu[] = ['icon' => 'icon-ok', 'text' => 'Entregar', 'onclick' => "orderDetail.deliver({$id})"];
+        if ($own && $reopen > 0 && $this->saleReopenBlock($s, $reopen) === '') $menu[] = ['icon' => 'icon-pencil', 'text' => 'Editar', 'onclick' => "orderDetail.reopen({$id})"];
         if ($own && $cancel && !$cancelled)                 $menu[] = ['icon' => 'icon-cancel', 'text' => 'Cancelar', 'onclick' => "orderDetail.cancel({$id})"];
         if ($own && $remove && $cancelled)                  $menu[] = ['icon' => 'icon-trash', 'text' => 'Eliminar', 'onclick' => "orderDetail.deleteSale({$id})"];
 
@@ -833,10 +843,15 @@ class ctrl extends core {
         $can['delete']        = $removeWhy === '';
         $can['delete_reason'] = $removeWhy;
 
+        // Editar (reabrir en la caja con el mismo folio): la casilla «Reabrir venta» y una venta del turno abierto (SaleReopen).
+        $reopenWhy            = $this->canReopen() && $alive ? $this->saleReopenBlock($sale, $this->reopenTurnId()) : 'no';
+        $can['reopen']        = $reopenWhy === '';
+        $can['reopen_reason'] = $reopenWhy === 'no' ? '' : $reopenWhy;
+
         // De otra sucursal («Todas las sucursales»): solo ver e imprimir. Se cambia eligiendo su sucursal en la barra.
         if ($foreign) {
             $why = 'Es de ' . $sale['branch'] . ': para cambiarla, elige esa sucursal en la barra.';
-            $can = array_merge($can, ['pay' => false, 'delete_payment' => false, 'cancel' => false, 'cancel_reason' => $why, 'customer' => false, 'deliver' => false, 'deliver_reason' => '', 'pickup' => false, 'delete' => false, 'delete_reason' => $why]);
+            $can = array_merge($can, ['pay' => false, 'delete_payment' => false, 'cancel' => false, 'cancel_reason' => $why, 'customer' => false, 'deliver' => false, 'deliver_reason' => '', 'pickup' => false, 'delete' => false, 'delete_reason' => $why, 'reopen' => false, 'reopen_reason' => '']);
         }
 
         return [
@@ -2121,6 +2136,7 @@ class ctrl extends core {
                 s.total,
                 s.delivery_status,
                 s.delivery_date,
+                s.card_id,
                 IFNULL(s.tip_amount, 0) AS tip_amount,
                 IFNULL(st.name, '')     AS status,
                 IFNULL(c.name, '')      AS customer,

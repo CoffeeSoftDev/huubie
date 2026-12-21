@@ -82,8 +82,11 @@ function fichaCard() {
                     <p class="pg-dim pg-small">${Page.esc((c && c.name) || '')}</p>
                 </div>
                 <span class="pg-chip">${Page.esc(a.is_root ? 'Administrador de la plataforma' : (a.rol || 'Sin rol asignado'))}</span>
-                <label class="pg-btn is-ghost" for="perfilPhoto" style="margin-top:4px"><i data-lucide="camera"></i>Cambiar foto</label>
-                <input type="file" id="perfilPhoto" accept="image/jpeg,image/png,image/webp" hidden>
+                <div class="pg-photo-actions">
+                    <label class="pg-btn is-ghost" for="perfilPhoto"><i data-lucide="camera"></i><span id="perfilPhotoText">${a.photo ? 'Cambiar foto' : 'Subir foto'}</span></label>
+                    <input type="file" id="perfilPhoto" accept="image/jpeg,image/png,image/webp" hidden>
+                    <button type="button" class="pg-btn is-ghost" id="perfilPhotoDrop" ${a.photo ? '' : 'hidden'}><i data-lucide="trash-2"></i>Quitar</button>
+                </div>
                 <p class="pg-msg" id="photoMsg" hidden></p>
             </div>
             <p class="pg-card-title" style="margin-top:20px">Información general</p>
@@ -142,7 +145,16 @@ function datosCard() {
                 ${field('emergency_phone', 'Teléfono de emergencia', p.emergency_phone, 'type="tel" maxlength="20"')}
                 <div class="pg-field is-wide">
                     <span class="pg-label">Color de tu avatar (cuando no hay foto)</span>
-                    <div class="pg-swatches" id="perfilColors">${swatches}</div>
+                    <div class="pg-swatch-rows">
+                        <div>
+                            <span class="pg-dim pg-small">Plano</span>
+                            <div class="pg-swatches" id="perfilColors">${swatches}</div>
+                        </div>
+                        <div>
+                            <span class="pg-dim pg-small">Vario</span>
+                            <div class="pg-swatches" id="perfilArts">${AvatarArt.swatches(a.color)}</div>
+                        </div>
+                    </div>
                     <input type="hidden" id="color" name="color" value="${Page.esc(a.color || '')}">
                 </div>
                 <div class="pg-form-foot">
@@ -197,13 +209,18 @@ async function send(form, opc) {
 }
 
 function bindPerfil() {
+    // Plano y Vario comparten la marca: al elegir de una fila se quita la de la otra.
+    const pickColor = (swatch, value) => {
+        document.querySelectorAll('#formDatos .pg-swatch').forEach((el) => el.classList.toggle('is-on', el === swatch));
+        document.getElementById('color').value = value;
+    };
+
     document.getElementById('perfilColors').addEventListener('click', (e) => {
         const swatch = e.target.closest('.pg-swatch');
-        if (!swatch) return;
-
-        document.querySelectorAll('#perfilColors .pg-swatch').forEach((el) => el.classList.toggle('is-on', el === swatch));
-        document.getElementById('color').value = swatch.dataset.color;
+        if (swatch) pickColor(swatch, swatch.dataset.color);
     });
+
+    AvatarArt.bind(document.getElementById('perfilArts'), pickColor);
 
     document.getElementById('formDatos').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -239,13 +256,32 @@ function bindPerfil() {
         const res = await Page.post(PERFIL_API, body);
         e.target.value = '';
 
-        if (res.status !== 200) return say('photoMsg', res);
-
-        perfil.account.photo = res.data.photo;
-        document.getElementById('perfilAvatar').innerHTML = Page.avatar({ name: fullName(), photo: res.data.photo, color: perfil.account.color }, 'xl');
+        if (res.status === 200) showPhoto(res.data.photo);
         say('photoMsg', res);
-        refreshNavbar();
     });
+
+    document.getElementById('perfilPhotoDrop').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+
+        if (!await Page.ask('¿Quitar tu foto?', 'Se verá el color o el dibujo de tu avatar.', 'Sí, quitarla')) return;
+
+        btn.disabled = true;
+        const res = await Page.post(PERFIL_API, { opc: 'removePhoto' });
+        btn.disabled = false;
+
+        if (res.status === 200) showPhoto('');
+        say('photoMsg', res);
+    });
+}
+
+// La foto cambio (o se quito): la ficha, sus botones y la barra, sin recargar.
+function showPhoto(photo) {
+    perfil.account.photo = photo;
+
+    document.getElementById('perfilAvatar').innerHTML = Page.avatar({ name: fullName(), photo: photo, color: perfil.account.color }, 'xl');
+    document.getElementById('perfilPhotoText').textContent = photo ? 'Cambiar foto' : 'Subir foto';
+    document.getElementById('perfilPhotoDrop').hidden = !photo;
+    refreshNavbar();
 }
 
 // La barra ya pinto nombre, foto y color al cargar: se le pasan los nuevos.

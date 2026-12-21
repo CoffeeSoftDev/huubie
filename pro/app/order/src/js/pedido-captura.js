@@ -30,10 +30,13 @@ class OrderForm extends Templates {
         this.ticketFirst  = true;   // Pedidos y Ventas: primero la card del ticket y después el catálogo
         this.chipArrows   = true;   // Pedidos y Ventas: categorías del catálogo en carril con flechas
         this.cardPreview  = false;  // El nombre de la card también agrega (Pedidos y Ventas): la foto al tocarlo distraía.
+        this.actionsFirst = true;   // Pedidos: «Pastel personalizado» antes del buscador (21/12/2026); Ventas: a la derecha
         this.dataReady    = false;  // Pedidos: «Datos del pedido» ya capturados (toList); abre la lista y el catálogo
         this.twoTabs      = false;  // Pedidos: el ticket va en pestañas Datos | Lista (ticket); Ventas no
         this.lockOld      = false;  // la cajera en un pendiente de corte cerrado: lo de días anteriores queda fijo (como alpha)
-        this.paidEdit     = false;  // un pagado sin entregar (alpha › paidOpen): cliente y lo cobrado fijos, se agregan productos
+        this.paidEdit     = false;  // un pagado sin entregar (alpha › paidOpen): cliente fijo; lo cobrado se quita o cambia con motivo
+        this.paidLines    = null;   // el pagado al abrir: id → { name, quantity, price }, para saber qué se corrigió (paidFixes)
+        this.reason       = '';     // el motivo de la corrección de un pagado (askPaidReason); viaja en send()
 
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') this.s2Open = !!document.querySelector('.select2-container--open');
@@ -384,6 +387,8 @@ class OrderForm extends Templates {
         this.lockOld   = !!data.can.lock_old;
         this.paidEdit  = !data.can.edit && !!data.can.paid_pass;
         this.lines     = (data.lines || []).map((line) => this.fromSaved(line));
+        this.paidLines = this.paidEdit ? this.paidSnapshot() : null;
+        this.reason    = '';
         this.dataReady = true;
         this.open();
     }
@@ -423,7 +428,7 @@ class OrderForm extends Templates {
         });
     }
 
-    // fixed: agregada antes de hoy en un pendiente de corte cerrado (lockOld), o ya cobrada en un pagado (paidEdit); no se cambia ni se quita.
+    // fixed: agregada antes de hoy en un pendiente de corte cerrado (lockOld); no se cambia ni se quita. Lo cobrado de un pagado no va fijo: pide motivo al guardar.
     fromSaved(line) {
         const base = {
             id:         Number(line.id),
@@ -432,7 +437,7 @@ class OrderForm extends Templates {
             quantity:   Number(line.quantity) || 1,
             details:    line.details || '',
             dedication: line.dedication || '',
-            fixed:      this.paidEdit || (this.lockOld && String(line.created_at || '').slice(0, 10) < String(this.opts.today || ''))
+            fixed:      this.lockOld && String(line.created_at || '').slice(0, 10) < String(this.opts.today || '')
         };
 
         if (Number(line.is_custom) === 1) {
@@ -617,6 +622,7 @@ class OrderForm extends Templates {
             // El nombre (mouse) o dejar el dedo en la card (táctil) abre la foto del pastel en grande.
             preview:    this.cardPreview,
             actions:    this.catalogActions(),
+            actionsFirst: this.actionsFirst,
             onAdd:      (item) => this.addProduct(item.id)
         });
     }
@@ -870,7 +876,7 @@ class OrderForm extends Templates {
             onDelete: (index) => this.removeLine(index)
         });
 
-        /*  Lo de días anteriores (lockOld) o lo ya cobrado (paidEdit): −/+, editar
+        /*  Lo de días anteriores (lockOld): −/+, editar
             y quitar se VEN apagados pero no se apagan de verdad. Con disabled el
             clic no llegaba y no pasaba nada; así llega a setQuantity/editLine/removeLine y avisa (fixedWarn). */
         this.lines.forEach((line, i) => {
@@ -1032,18 +1038,97 @@ class OrderForm extends Templates {
         this.renderLines();
     }
 
-    // Como alpha: lo agregado en días anteriores no se toca desde la captura de la cajera; en un pagado, lo ya cobrado.
+    // Como alpha: lo agregado en días anteriores no se toca desde la captura de la cajera.
     fixedWarn() {
-        if (this.paidEdit) {
-            alert({ icon: 'info', title: 'Producto ya pagado', text: 'Lo que ya tenía el pedido no se quita ni cambia. Puedes agregar productos: la diferencia queda por cobrar.', btn1: true, btn1Text: 'Entendido' });
-            return;
-        }
-
         alert({ icon: 'info', title: 'Producto de un día anterior', text: 'Queda fijo: cambiarlo o quitarlo lo autoriza Dueño o Supervisor.', btn1: true, btn1Text: 'Entendido' });
     }
 
     fixedNote() {
-        return this.paidEdit ? 'Ya pagado: queda fijo' : 'De un día anterior: queda fijo';
+        return 'De un día anterior: queda fijo';
+    }
+
+    // -- Corregir un pagado --
+
+    // Lo cobrado al abrir un pagado: id → nombre, cantidad y precio unitario.
+    paidSnapshot() {
+        const snap = {};
+
+        this.lines.forEach((line) => {
+            snap[line.id] = { name: line.name, quantity: line.quantity, price: this.round2(this.unitPrice(line)) };
+        });
+
+        return snap;
+    }
+
+    /*  Lo cobrado que se quitó, bajó de cantidad o cambió de precio (la misma
+        cuenta que ctrl-pedidos › touchesPaid). Una frase por cambio; [] = solo
+        se agregó o se subió cantidad, que no pide motivo. */
+    paidFixes() {
+        if (!this.paidEdit || !this.paidLines) return [];
+
+        const now   = {};
+        const fixes = [];
+
+        this.lines.forEach((line) => {
+            if (line.id) now[line.id] = line;
+        });
+
+        Object.keys(this.paidLines).forEach((id) => {
+            const old  = this.paidLines[id];
+            const line = now[id];
+
+            if (!line) return fixes.push(`Quitas ${old.name} ×${old.quantity}`);
+
+            const price = this.round2(this.unitPrice(line));
+
+            if (line.quantity < old.quantity) fixes.push(`${old.name}: cantidad ${old.quantity} → ${line.quantity}`);
+            if (price !== old.price)            fixes.push(`${old.name}: precio ${money(old.price)} → ${money(price)}`);
+        });
+
+        return fixes;
+    }
+
+    /*  El motivo de la corrección (como alpha › baja con motivo, mínimo 5
+        letras). Resuelve el motivo o null si se cerró sin guardar. */
+    askPaidReason(fixes) {
+        const o    = this.order;
+        const list = fixes.map((fix) => `<li>${esc(fix)}</li>`).join('');
+
+        return new Promise((resolve) => {
+            let done = false;
+
+            const finish = (reason) => {
+                if (done) return;
+
+                done = true;
+                resolve(reason);
+            };
+
+            this.csModal({
+                id:         'modalOrderPaidFix',
+                title:      'Corregir pedido pagado',
+                subtitle:   `Pedido P${o.folio || o.id} · ${o.customer || 'Sin cliente'}`,
+                lucideIcon: 'pencil-line',
+                width:      'max-w-md',
+                saveText:   'Guardar corrección',
+                cancelText: 'Volver',
+                info:       'Queda en la bitácora con quién lo autorizó.',
+                json: [
+                    { id: 'pf_list', tipo: 'html', class: 'w-full', html: `<p class="text-[13px] text-gray-600 mb-1">Cambias lo que ya estaba cobrado:</p><ul class="list-disc pl-[18px] mb-0 text-[13px] text-gray-700">${list}</ul>` },
+                    { id: 'pf_reason', lbl: 'Motivo de la corrección', tipo: 'textarea', required: true, maxlength: 200, rows: 3, ph: 'Ej. El cliente cambió el sabor del pastel', class: 'w-full' }
+                ],
+                onSave: (values, close) => {
+                    const reason = String(values.pf_reason || '').trim().replace(/\s+/g, ' ');
+
+                    if (reason.length < 5) return this.warn('Escribe el motivo de la corrección (mínimo 5 caracteres).');
+
+                    orderPay.closeQuiet('modalOrderPaidFix', close);
+                    finish(reason);
+                }
+            });
+
+            orderPay.onDismiss('modalOrderPaidFix', () => finish(null));
+        });
     }
 
     putLine(index, line) {
@@ -1151,6 +1236,18 @@ class OrderForm extends Templates {
             .attr({ inputmode: 'numeric', autocomplete: 'off' })
             .on('input', (e) => { e.target.value = e.target.value.replace(/\D/g, ''); });
 
+        // Cada palabra con mayúscula inicial mientras se escribe (lista del 21/12/2026): 'MORA MARIN' -> 'Mora Marin'.
+        $('#ocu_name').on('input', (e) => {
+            const el   = e.target;
+            const pos  = el.selectionStart;
+            const text = ordTitleLive(el.value);
+
+            if (text === el.value) return;
+
+            el.value = text;
+            el.setSelectionRange(pos, pos);
+        });
+
         const text = String(term || '').trim().replace(/\s+/g, ' ');
 
         if (!text || !$('#modalOrderCustomer').length) return;
@@ -1161,7 +1258,7 @@ class OrderForm extends Templates {
             return;
         }
 
-        $('#ocu_name').val(text.slice(0, 120));
+        $('#ocu_name').val(ordTitle(text.slice(0, 120)));
         $('#ocu_phone').trigger('focus');
     }
 
@@ -1391,6 +1488,21 @@ class OrderForm extends Templates {
         if (error) return this.warn(error);
         if (!this.lines.length) return this.warn('Agrega al menos un producto.');
 
+        // Un pagado: no baja de lo cobrado, y quitar o cambiar lo cobrado pide motivo (como alpha › baja con motivo).
+        if (this.paidEdit) {
+            const total = this.round2(this.orderTotal() - (Number(this.order.discount_amount) || 0));
+            const paid  = this.round2(Number(this.order.paid) || 0);
+
+            if (total < paid - 0.005) return this.warn(`El total (${money(total)}) no puede quedar por debajo de lo ya cobrado (${money(paid)}).`);
+
+            const fixes  = this.paidFixes();
+            const reason = fixes.length ? await this.askPaidReason(fixes) : '';
+
+            if (reason === null) return;
+
+            this.reason = reason;
+        }
+
         // Se guarda desde los pagos (nuevo o editado). Pedido nuevo sin importe que cobrar: solo queda cotización.
         if (pay && this.order) return this.payDraft(values);
 
@@ -1545,6 +1657,7 @@ class OrderForm extends Templates {
                 location:        delivery ? values.of_location : '',
                 note:            values.of_note || '',
                 status:          how === 'pending' ? 'pending' : '',
+                reason:          this.paidEdit ? this.reason : '',
                 lines:           JSON.stringify(this.payload())
             }
         });
@@ -1620,7 +1733,8 @@ class OrderForm extends Templates {
     async saveCustomer(values, close) {
         if (this.saving) return;
 
-        const name  = String(values.ocu_name || '').trim();
+        // 'Mora Marin' (ordTitle, pedido-cierre.js): también si lo pegaron o llegó del buscador.
+        const name  = ordTitle(values.ocu_name);
         const phone = String(values.ocu_phone || '').replace(/\D/g, '');
 
         if (!name) return this.warn('Escribe el nombre del cliente.');

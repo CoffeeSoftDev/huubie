@@ -40,6 +40,11 @@ class configMdl extends core {
         return $this->_CUD($query, array_merge(array_values($fields), [$companyId]));
     }
 
+    // [turn_mode, day_start, company_id] — Turnos de caja (migracion 2026-12-21_horario-turnos).
+    function updateCompanyTurns($array) {
+        return $this->_CUD("UPDATE {$this->bd}companies SET turn_mode = ?, day_start = ? WHERE id = ?", $array);
+    }
+
     function updateCompanyLogo($array) {
         // [logo, company_id]
         return $this->_CUD("UPDATE {$this->bd}companies SET logo = ? WHERE id = ?", $array);

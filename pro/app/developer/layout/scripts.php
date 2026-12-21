@@ -14,6 +14,7 @@
     <script src="<?= $asset('assets/js/plugins.js') ?>"></script>
     <script src="<?= $asset('assets/js/complementos.js') ?>"></script>
 
+    <script src="<?= $asset('assets/js/avatar-art.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/navbar.js') ?>"></script>
     <script src="<?= $asset('auth/src/js/sidebar.js') ?>"></script>
 

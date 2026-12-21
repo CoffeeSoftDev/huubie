@@ -173,6 +173,7 @@ $favicon   = $brand['favicon'] ?: 'assets/img/favicon.svg';
     </footer>
 
     <script src="assets/plugins/jquery/jquery-3.7.0.min.js"></script>
+    <script src="assets/js/avatar-art.js?v=<?= $version('assets/js/avatar-art.js') ?>"></script>
     <script src="auth/src/js/auth.js?v=<?= $version('auth/src/js/auth.js') ?>"></script>
 </body>
 

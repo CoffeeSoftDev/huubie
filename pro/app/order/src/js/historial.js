@@ -967,6 +967,13 @@ class SaleDetail extends OrderDetail {
                       </button>`);
         }
 
+        // Editar: vuelve a la caja con el mismo folio («Reabrir venta», solo del turno abierto).
+        if (can.reopen) {
+            out.push(`<button type="button" class="ord-act" onclick="orderDetail.reopen(${id}, { fromDetail: true })">
+                          <i data-lucide="pencil-line" class="w-4 h-4"></i>Editar venta
+                      </button>`);
+        }
+
         if (can.cancel) {
             out.push(`<button type="button" class="ord-sale-cancel" onclick="orderDetail.cancel(${id}, { fromDetail: true })">
                           <i data-lucide="circle-x" class="w-4 h-4"></i>${Number(data.order.layaway) === 1 ? 'Cancelar apartado' : 'Cancelar venta'}
@@ -1278,6 +1285,46 @@ class SaleDetail extends OrderDetail {
         ordPrintTicket(data.ticket || {}, { reprint: true });
     }
 
+    // -- Editar (reabrir en la caja) --
+
+    /*  «Editar»: la venta vuelve a la caja (Nueva Venta) con el mismo folio
+        para cambiarle productos, cliente o descuento y cobrarla otra vez. Lo
+        hace quien tiene «Reabrir venta» y solo en una venta del turno abierto,
+        sin apartar y sin tarjeta (data.can.reopen_reason dice por qué no).
+        Antes pide su contraseña (ctrl-ventas › reopenKey); buena, abre
+        ventas.php?editar=ID. Lo cobrado antes sale del corte al guardar. */
+    async reopen(id, opts = {}) {
+        $('ul.ct3-dropdown-menu').addClass('hidden');
+
+        if (this.busy) return;
+
+        this.kind = 'sale';
+
+        const data = await this.fetchOrder(id);
+        if (!data) return;
+
+        const o   = data.order;
+        const can = data.can || {};
+
+        if (!can.reopen) {
+            alert({ icon: 'info', title: 'No se puede editar', text: can.reopen_reason || 'Tu rol no puede editar ventas: lo autoriza el Dueño en Configuración › Roles («Reabrir venta»).', btn1: true, btn1Text: 'Entendido' });
+            return;
+        }
+
+        const back = opts.fromDetail ? () => this.show(id) : () => {};
+
+        if (opts.fromDetail) $('#modalOrderDetails .cs-modal-x').trigger('click');
+
+        this.askKey(o, back, () => { location.href = `ventas.php?editar=${id}`; }, {
+            title:     'Editar venta',
+            info:      'La venta se abre en la caja para cambiarla. Escribe tu contraseña para seguir.',
+            url:       'ctrl/ctrl-ventas.php',
+            opc:       'reopenKey',
+            empty:     'Escribe tu contraseña para editar.',
+            failTitle: 'No se puede editar'
+        });
+    }
+
     // -- Cancelar --
 
     /*  Antes de pedir el motivo dice qué pasa con el dinero: lo del turno
@@ -1375,21 +1422,23 @@ class SaleDetail extends OrderDetail {
     /*  Cancelar lo hace quien tiene «Cancelar venta» (al inicio solo el Dueño;
         se da a otro rol en Configuración › Roles) y antes de abrir la ventana
         pide su contraseña. El ctrl la revisa (cancelKey) y otra vez al cancelar
-        (cancelSale): next(key) abre la ventana con la clave para mandarla. */
-    askKey(o, back, next) {
+        (cancelSale): next(key) abre la ventana con la clave para mandarla.
+        how: la misma ventana para otra cosa (Editar: reopen) con su título,
+        texto y a dónde va la contraseña ({ title, info, url, opc, empty, failTitle }). */
+    askKey(o, back, next, how = {}) {
         this.csModal({
             id:         'modalSaleKey',
-            title:      Number(o.layaway) === 1 ? 'Cancelar apartado' : 'Cancelar venta',
+            title:      how.title || (Number(o.layaway) === 1 ? 'Cancelar apartado' : 'Cancelar venta'),
             subtitle:   `Venta V${o.folio || o.id} · ${money(o.due)}`,
             lucideIcon: 'lock',
             width:      'max-w-md',
             saveText:   'Continuar',
             cancelText: 'Volver',
-            info:       'Para cancelar escribe tu contraseña.',
+            info:       how.info || 'Para cancelar escribe tu contraseña.',
             json: [
                 { id: 'sk_key', lbl: 'Tu contraseña', tipo: 'text', required: true, class: 'w-full', help: 'La misma con la que entras a Huubie.' }
             ],
-            onSave: (values, close) => this.checkKey(Number(o.id), values, close, next)
+            onSave: (values, close) => this.checkKey(Number(o.id), values, close, next, how)
         });
 
         orderPay.onDismiss('modalSaleKey', back);
@@ -1408,7 +1457,7 @@ class SaleDetail extends OrderDetail {
     }
 
     // Si la contraseña falla (data.key) la ventana sigue abierta y lo dice bajo el campo.
-    async checkKey(id, values, close, next) {
+    async checkKey(id, values, close, next, how = {}) {
         if (this.busy) return;
 
         const key   = String(values.sk_key || '');
@@ -1418,12 +1467,12 @@ class SaleDetail extends OrderDetail {
             field.val('').trigger('focus');
         };
 
-        if (!key) return wrong('Escribe tu contraseña para cancelar.');
+        if (!key) return wrong(how.empty || 'Escribe tu contraseña para cancelar.');
 
         this.busy = true;
 
         const button = $('#modalSaleKey .cs-modal-save').prop('disabled', true);
-        const data   = await useFetch({ url: this._link, data: { opc: 'cancelKey', id: id, key: key } });
+        const data   = await useFetch({ url: how.url || this._link, data: { opc: how.opc || 'cancelKey', id: id, key: key } });
 
         this.busy = false;
         button.prop('disabled', false);
@@ -1431,7 +1480,7 @@ class SaleDetail extends OrderDetail {
         if (data && data.key) return wrong(data.message || 'Contraseña incorrecta.');
 
         if (!data || data.status != 200) {
-            alert({ icon: 'error', title: 'No se pudo cancelar', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
+            alert({ icon: data && data.status == 409 ? 'warning' : 'error', title: how.failTitle || 'No se pudo cancelar', text: (data && data.message) || 'Revisa la conexión y vuelve a intentar.', btn1: true, btn1Text: 'Entendido' });
             return;
         }
 

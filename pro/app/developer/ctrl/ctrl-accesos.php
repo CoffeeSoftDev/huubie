@@ -1128,7 +1128,7 @@ class ctrl extends core {
             'email'      => trim($_POST['email'] ?? ''),
             'company_id' => (int) ($_POST['company_id'] ?? 0),
             'branch_id'  => (int) ($_POST['branch_id'] ?? 0),
-            'color'      => $this->normalizeColor($_POST['color'] ?? ''),
+            'color'      => avatarColor($_POST['color'] ?? ''),
             'access'     => $this->normalizeAccess($_POST['access'] ?? ''),
             // Dueño de la empresa: paga la suscripción y entra a todas sus sucursales
             // (homeBranch en auth/ctrl/ctrl-auth.php). null = no llegó el campo.
@@ -1207,11 +1207,6 @@ class ctrl extends core {
             $result[$branchId] = ['branch_id' => $branchId, 'role_id' => (int) ($a['role_id'] ?? 0)];
         }
         return array_values($result);
-    }
-
-    private function normalizeColor($raw) {
-        $color = trim((string) $raw);
-        return preg_match('/^#[0-9A-Fa-f]{6}$/', $color) ? $color : null;
     }
 }
 

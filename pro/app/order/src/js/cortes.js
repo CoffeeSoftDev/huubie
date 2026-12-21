@@ -568,7 +568,7 @@ class Cuts extends Templates {
         }
 
         const turns = this.view === 'turns';
-        const day   = String(turns ? item.opened_at : item.date).slice(0, 10);
+        const day   = String(turns ? (item.op_day || item.opened_at) : item.date).slice(0, 10);
         const words = turns
             ? [item.folio, item.opened_by, item.closed_by]
             : [item.folio, item.closed_by, item.note];
