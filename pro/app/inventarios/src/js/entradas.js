@@ -2,7 +2,7 @@
 // La pantalla de inventory/operacion/almacen/entradas aplicada al Catálogo de
 // pro: visor con filtros, tarjetas KPI, tabla y el detalle a la derecha. La
 // captura es entrada-form.js (la de inventory). La producción nace Pendiente y
-// se confirma desde el detalle con lo que de verdad salió.
+// se confirma desde el detalle; si salió otra cantidad, antes se edita.
 // Comunes (can, invEsc, viewHeader, kpisRow...) en inventarios.js.
 
 let apiEntradas = 'ctrl/ctrl-entradas.php';
@@ -63,8 +63,18 @@ class App extends Templates {
     }
 
     render() {
-        this.invVisorLayout({ id: this.PROJECT_NAME, key: 'entradas' });
-        this.visorResize({ key: 'entradas', label: 'Ancho del detalle de recepción' });
+        // El visor arranca según la pantalla: tablet, laptop o monitor (28 % de la ventana).
+        // El monitor recuerda su propio ancho, aparte del de laptop. Topes y letra, en inventarios.css.
+        const monitor = window.innerWidth >= 1600;
+        const key     = monitor ? 'entradas-monitor' : 'entradas';
+
+        this.invVisorLayout({ id: this.PROJECT_NAME, key, lineal: true });
+        this.visorResize({
+            key,
+            label: 'Ancho del detalle de recepción',
+            width: monitor ? Math.min(620, window.innerWidth * 0.28) : window.innerWidth < 1024 ? 310 : 340,
+            min:   280
+        });
         this.filterBar();
         entradasView.renderDetail(null);
         this.populateFilters();
@@ -90,7 +100,7 @@ class App extends Templates {
                 opc:         'input-calendar',
                 id:          'fRango',
                 lbl:         'Rango:',
-                class:       'col-12 col-md-4 col-lg-3',
+                class:       'col-12 col-md-4 col-lg-2',
                 readonly:    true,
                 placeholder: 'Selecciona un rango',
                 value:       '',
@@ -129,7 +139,7 @@ class App extends Templates {
                 id:        'btnNuevaEntrada',
                 text:      'Agregar Entrada',
                 color_btn: 'primary',
-                class:     'col-12 col-md-6 col-lg-3',
+                class:     'col-12 col-md-6 col-lg-2',
                 onClick:   () => entradasView.openNuevaEntrada()
             });
         }
@@ -143,6 +153,7 @@ class App extends Templates {
 
         const range = this.invRangePicker({
             parent:   'fRango',
+            short:    true,
             onSelect: (fi, ff) => {
                 this.rangeFi = fi;
                 this.rangeFf = ff;
@@ -216,7 +227,7 @@ class Entradas extends Templates {
         return Object.assign({ opc, branch_id: f.branch_id, origin_id: f.origen, status: f.estado, fi: f.fi, ff: f.ff }, extra);
     }
 
-    // Columnas: Folio, Fecha, Tipo de entrada, Sucursal, Origen [, Costo], Estado, Registrado
+    // Columnas: Folio, Fecha, Tipo de entrada, Sucursal [, Costo], Estado, Registrado
     async lsEntradas() {
         const r     = await useFetch({ url: apiEntradas, data: this.filterData('lsEntradas') });
         const data  = (r && r.status === 200) ? { row: r.row } : { row: [] };
@@ -226,13 +237,13 @@ class Entradas extends Templates {
             parent:       'tableWrap',
             id:           `tb${this.PROJECT_NAME}`,
             theme:        'light',
-            center:       costs ? [2, 3, 7] : [2, 3, 6],
-            right:        costs ? [6] : [],
+            center:       costs ? [1, 2, 3, 4, 6] : [1, 2, 3, 4, 5],
+            right:        costs ? [5] : [],
             actionsAlign: 'left',
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No se encontraron entradas con los filtros aplicados',
             emptyIcon:    'icon-arrow-down-to-line',
             data
@@ -328,7 +339,6 @@ class Entradas extends Templates {
             nota:          h.note,
             comprobante:   h.voucher_url ? `${h.voucher_url}?v=${Date.now()}` : '',
             productos: (detail || []).map((d) => ({
-                detailId:  d.id,
                 nombre:    d.product_name,
                 sku:       d.sku,
                 unidad:    d.unit || '',
@@ -530,7 +540,7 @@ class EntradasView extends Templates {
         }
     }
 
-    // Confirma con la cantidad que de verdad salió (los campos del visor).
+    // Confirma con lo capturado (el visor solo se lee): si salió otra cantidad, antes se edita.
     confirmEntrada(e) {
         if (!e || !e.id) return;
 
@@ -539,29 +549,14 @@ class EntradasView extends Templates {
             return;
         }
 
-        const quantities = {};
-        let bad = '';
-
-        $('#detailPanel .entrada-real-qty').each(function () {
-            const val = parseFloat($(this).val());
-            const p   = (e.productos || []).find((x) => String(x.detailId) === String($(this).attr('data-detail-id'))) || {};
-
-            if (isNaN(val) || val < 0) bad = `Escribe cuánto salió de «${p.nombre}» (0 si nada).`;
-            else if (!p.decimals && Math.floor(val) !== val) bad = `«${p.nombre}» se cuenta en ${p.unidad}: sin decimales.`;
-
-            quantities[$(this).attr('data-detail-id')] = isNaN(val) || val < 0 ? 0 : val;
-        });
-
-        if (bad) return this.alertBox({ type: 'warning', title: bad });
-
         this.alertBox({
             type:        'confirm',
             title:       `Confirmar producción ${e.folio || ''}`.trim(),
-            detailHtml:  'Se sumará al almacén la cantidad que realmente salió y la entrada pasará a Aplicada.',
+            detailHtml:  'Se sumará al almacén la cantidad capturada y la entrada pasará a Aplicada. Si salió otra cantidad, primero usa «Editar».',
             okLabel:     'Sí, confirmar',
             cancelLabel: 'No',
             onOk: async () => {
-                const r = await useFetch({ url: apiEntradas, data: { opc: 'confirmEntrada', id: e.id, quantities: JSON.stringify(quantities) } }).catch(() => null);
+                const r = await useFetch({ url: apiEntradas, data: { opc: 'confirmEntrada', id: e.id } }).catch(() => null);
 
                 if (r && r.status === 200) {
                     this.alertBox({ type: 'success', title: r.message || 'Producción confirmada', timer: 1800 });
@@ -589,7 +584,7 @@ class EntradasView extends Templates {
 
     // -- Nueva entrada --
 
-    // Antes de la captura se eligen Tipo de entrada, Sucursal, Almacén y Fecha.
+    // Antes de la captura se eligen Tipo de entrada, Destino, Almacén (si se muestra) y Fecha.
     // El ctrl los revisa (verifyNuevaEntrada) y la captura abre con ellos. Con una captura
     // sin terminar, primero se ofrece continuarla. `saved` = {tipo, fecha} ya elegidos.
     openNuevaEntrada(saved = null) {
@@ -654,14 +649,14 @@ class EntradasView extends Templates {
             {
                 opc:      'select',
                 id:       'branch_id',
-                lbl:      'Sucursal destino',
+                lbl:      'Destino',
                 class:    'col-12',
                 value:    curSub,
                 data:     app.dataInit.destinos || [],
                 onchange: 'entradasView.changeNuevaEntradaSucursal()',
                 required: true
             },
-            // Oculto por la opción del Catálogo: el ctrl usa el almacén «Por defecto».
+            // Oculto de fábrica (el ctrl usa el almacén «Por defecto»); se enciende en Catálogo de insumos › Almacenes.
             {
                 opc:      'select',
                 id:       'warehouse_id',
@@ -741,7 +736,7 @@ class EntradasView extends Templates {
         $('#ne_inflow_origin_id').closest('.relative').parent().append(
             $('<div>', {
                 id:    'ne_inflow_origin_hint',
-                class: 'mt-1.5 flex items-start gap-2 rounded-md border border-blue-100 bg-blue-50/60 px-2.5 py-2 text-[11px] leading-snug text-gray-600'
+                class: 'mt-1.5 flex items-start gap-2 rounded-md border border-blue-100 bg-blue-50/60 px-2.5 py-2 text-[12px] leading-snug text-gray-600'
             }).append(
                 $('<i>', { 'data-lucide': 'info', class: 'w-3.5 h-3.5 mt-px flex-shrink-0 text-blue-600' }),
                 $('<span>', { id: 'ne_inflow_origin_hint_text' })
@@ -1057,7 +1052,7 @@ class EntradasView extends Templates {
             parent: 'body',
             id:     'entradaFormModal',
             json:   app.dataInit.productos || [],
-            labels: { subtitle: 'Productos del Catálogo con inventario', almacen: 'Almacén', destino: 'Área' },
+            labels: { subtitle: 'Productos del Catálogo con inventario', sucursal: 'Destino', almacen: 'Almacén', destino: 'Área' },
             data: {
                 origenes:    this.captureOrigins(),
                 sucursales:  app.dataInit.sucursales || [],
@@ -1068,7 +1063,8 @@ class EntradasView extends Templates {
                 proveedores: app.dataInit.proveedores || [],
                 ajustes:     app.dataInit.ajustes || {},
                 fecha:       moment().format('YYYY-MM-DD'),
-                branch_id:   app.subId
+                branch_id:   app.subId,
+                verAlmacen:  app.dataInit.verAlmacen
             },
             onUpdate: (payload) => this.updateEntrada(payload),
             onWarehouseChange: async (warehouseId, done) => {
@@ -1132,7 +1128,7 @@ class EntradasView extends Templates {
     }
 
     // -- Visor de la derecha (el de inventory) --
-    // Pendiente y con permiso de confirmar: la cantidad es un campo (lo que de verdad salió).
+    // Solo se lee, sin campos: la cantidad de una Pendiente va en ámbar y se cambia con «Editar».
     // Sin «ver costos» no hay columnas de precio ni total en pesos. Producción enseña el
     // precio del producto y ningún costo (Entradas.soloPrecio).
 
@@ -1198,7 +1194,6 @@ class EntradasView extends Templates {
         const e           = opts.json;
         const isCancelled = e.estado === 'Cancelada';
         const isPending   = e.estado === 'Pendiente';
-        const editQty     = isPending && opts.actions.confirm;
         const precio      = entradas.soloPrecio(e);
         const costs       = !!opts.costs && !precio;
         const eP         = opts.estadoPalettes[e.estado] || { bg: 'rgba(156,163,175,0.15)', fg: '#9CA3AF' };
@@ -1206,23 +1201,22 @@ class EntradasView extends Templates {
 
         const productosHtml = (e.productos || []).map((p) => {
             const subtotal = Number(p.cant || 0) * Number(p.costo || 0);
-            const qty      = editQty
-                ? `<input type="text" inputmode="decimal" autocomplete="off" data-qty class="entrada-real-qty w-16 text-center text-xs bg-white border border-gray-300 rounded px-1 py-0.5 text-gray-800" data-detail-id="${p.detailId}" value="${p.cant}">`
-                : `<span class="font-semibold ${isPending ? 'text-amber-500' : 'text-gray-800'}">${invQty(p.cant)}</span>`;
+            const qty      = `<span class="font-semibold ${isPending ? 'text-amber-500' : 'text-gray-800'}">${invQty(p.cant)}</span>`;
             const lote     = p.lote || p.caduca
-                ? `<p class="text-[10px] text-gray-400 leading-tight mt-0.5">${p.lote ? 'Lote ' + esc(p.lote) : ''}${p.lote && p.caduca ? ' · ' : ''}${p.caduca ? 'Caduca ' + esc(moment(p.caduca).format('DD/MM/YYYY')) : ''}</p>`
+                ? `<p class="text-[11px] text-gray-400 leading-tight mt-0.5">${p.lote ? 'Lote ' + esc(p.lote) : ''}${p.lote && p.caduca ? ' · ' : ''}${p.caduca ? 'Caduca ' + esc(moment(p.caduca).format('DD/MM/YYYY')) : ''}</p>`
                 : '';
 
             return `
                 <tr class="border-b border-gray-100 last:border-b-0 align-top">
-                    <td class="!py-1 !pl-2 !pr-2">
-                        <p class="text-[11px] font-medium text-gray-700 leading-tight">${esc(p.nombre)}${p.sku ? ` <span class="text-[10px] font-normal text-gray-400">${esc(p.sku)}</span>` : ''}</p>
+                    <td class="!py-1.5 !pl-2 !pr-2">
+                        <p class="text-[12px] font-medium text-gray-700 leading-tight">${esc(p.nombre)}${p.sku ? ` <span class="text-[11px] font-normal text-gray-400">${esc(p.sku)}</span>` : ''}</p>
+                        ${costs || precio ? `<p class="inv-prod-junto text-[11px] text-gray-500 leading-tight mt-0.5">${fmtMoney(precio ? p.precio : p.costo)} / ${esc(p.unidad || '-')}</p>` : ''}
                         ${lote}
                     </td>
-                    ${costs || precio ? `<td class="!py-1 !px-1 text-right text-[11px] text-gray-500 whitespace-nowrap">${fmtMoney(precio ? p.precio : p.costo)}</td>` : ''}
-                    <td class="!py-1 !px-1 text-center text-[11px]">${qty}</td>
-                    ${costs ? `<td class="!py-1 !px-1 text-right text-[11px] font-semibold text-gray-700 whitespace-nowrap" id="${opts.id}_sub_${p.detailId}">${fmtMoney(subtotal)}</td>` : ''}
-                    <td class="!py-1 !pl-1 !pr-2 text-center text-[11px] text-gray-500">${esc(p.unidad || '-')}</td>
+                    ${costs || precio ? `<td class="inv-prod-aparte !py-1.5 !px-1 text-right text-[12px] text-gray-500 whitespace-nowrap">${fmtMoney(precio ? p.precio : p.costo)}</td>` : ''}
+                    <td class="!py-1.5 !px-1 text-center text-[12px]">${qty}</td>
+                    ${costs ? `<td class="!py-1.5 !px-1 text-right text-[12px] font-semibold text-gray-700 whitespace-nowrap">${fmtMoney(subtotal)}</td>` : ''}
+                    <td class="inv-prod-aparte !py-1.5 !pl-1 !pr-2 text-center text-[12px] text-gray-500">${esc(p.unidad || '-')}</td>
                 </tr>
             `;
         }).join('');
@@ -1236,7 +1230,7 @@ class EntradasView extends Templates {
 
             if (!e.comprobante) {
                 return voucherEditable
-                    ? `${input}<button type="button" id="${opts.id}_voucherUpload" class="flex items-center gap-1 text-[11px] text-gray-500 hover:text-blue-600 transition-colors" title="${esc(opts.labels.arrastrarComp)}"><i data-lucide="upload" class="w-3 h-3"></i>${esc(opts.labels.subirComp)}</button>`
+                    ? `${input}<button type="button" id="${opts.id}_voucherUpload" class="flex items-center gap-1 text-[12px] text-gray-500 hover:text-blue-600 transition-colors" title="${esc(opts.labels.arrastrarComp)}"><i data-lucide="upload" class="w-3.5 h-3.5"></i>${esc(opts.labels.subirComp)}</button>`
                     : `<span class="text-gray-400">${esc(opts.labels.sinComp)}</span>`;
             }
 
@@ -1255,22 +1249,22 @@ class EntradasView extends Templates {
         const totUds   = (e.productos || []).reduce((s, p) => s + Number(p.cant || 0), 0);
         const totCosto = (e.productos || []).reduce((s, p) => s + Number(p.cant || 0) * Number(p.costo || 0), 0);
         const showBar  = !isCancelled && ((isPending && opts.actions.confirm) || opts.actions.cancel || opts.actions.edit);
-        const row      = (label, html, wide = false) => `<div class="flex items-${wide ? 'start' : 'center'} justify-between gap-2 text-xs"><span class="text-gray-500 w-24 flex-shrink-0">${esc(label)}</span><span class="text-gray-700 text-right">${html}</span></div>`;
+        const row      = (label, html, wide = false) => `<div class="flex items-${wide ? 'start' : 'center'} justify-between gap-2 text-[12px]"><span class="text-gray-500 w-32 flex-shrink-0">${esc(label)}</span><span class="text-gray-700 text-right">${html}</span></div>`;
 
         $parent.html(`
             <div class="relative flex-1 flex flex-col overflow-hidden">
                 ${voucherEditable ? `
                 <div id="${opts.id}_drop" class="hidden absolute inset-2 z-20 rounded-lg border-2 border-dashed border-blue-400 bg-blue-50/90 flex-col items-center justify-center gap-2 text-center px-6 pointer-events-none">
                     <i data-lucide="paperclip" class="w-7 h-7 text-blue-600"></i>
-                    <p class="text-xs font-semibold text-blue-700">${esc(opts.labels.soltarComp)}</p>
+                    <p class="text-[12px] font-semibold text-blue-700">${esc(opts.labels.soltarComp)}</p>
                 </div>` : ''}
                 <div class="px-4 py-3 bg-gray-50 border-b border-gray-200 dark:!border-0 flex items-center justify-between flex-shrink-0">
                     <div>
-                        <p class="text-xs text-gray-500 uppercase tracking-wider">${esc(opts.labels.subtitleLbl)}</p>
-                        <p class="text-base font-bold text-gray-800">${esc(e.folio || '-')}</p>
+                        <p class="text-[11px] text-gray-500 uppercase tracking-wider">${esc(opts.labels.subtitleLbl)}</p>
+                        <p class="text-[15px] font-bold text-gray-800 whitespace-nowrap">${esc(e.folio || '-')}</p>
                     </div>
                     <div class="flex items-center gap-2">
-                        <span class="px-2 py-0.5 rounded text-xs font-bold" style="background:${eP.bg};color:${eP.fg};">${esc(e.estado || '')}</span>
+                        <span class="px-2 py-0.5 rounded text-[11px] font-bold" style="background:${eP.bg};color:${eP.fg};">${esc(e.estado || '')}</span>
                         ${opts.actions.print ? `
                         <button id="${opts.id}_print" class="w-7 h-7 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-gray-700 transition-colors" title="Imprimir">
                             <i data-lucide="printer" class="w-3.5 h-3.5"></i>
@@ -1290,17 +1284,16 @@ class EntradasView extends Templates {
                 </div>
 
                 <div class="flex-1 overflow-y-auto px-4 py-2">
-                    <p class="text-xs uppercase tracking-wider text-gray-500 mb-1">Productos (${(e.productos || []).length})</p>
-                    ${editQty ? '<p class="text-[11px] text-amber-600 mb-1.5">Escribe cuánto salió de verdad de cada producto y confirma.</p>' : ''}
-                    <div class="rounded-lg overflow-hidden border border-gray-200 dark:!border-0">
+                    <p class="text-[11px] uppercase tracking-wider text-gray-500 mb-1">Productos (${(e.productos || []).length})</p>
+                    <div class="${costs ? 'inv-prod-importes ' : precio ? 'inv-prod-precio ' : ''}rounded-lg overflow-hidden border border-gray-200 dark:!border-0">
                         <table class="w-full border-collapse">
                             <thead>
-                                <tr class="text-[10px] uppercase tracking-wider text-gray-400 bg-gray-50 border-b border-gray-200">
-                                    <th class="text-left font-semibold text-[10px] !py-1.5 !pl-2 !pr-2">Producto</th>
-                                    ${costs || precio ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Precio</th>' : ''}
-                                    <th class="text-center font-semibold text-[10px] !py-1.5 !px-1">Cant</th>
-                                    ${costs ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Importe</th>' : ''}
-                                    <th class="text-center font-semibold text-[10px] !py-1.5 !pl-1 !pr-2">Unidad</th>
+                                <tr class="text-[11px] uppercase tracking-wider text-gray-400 bg-gray-50 border-b border-gray-200">
+                                    <th class="text-left font-semibold text-[11px] !py-1.5 !pl-2 !pr-2">Producto</th>
+                                    ${costs || precio ? '<th class="inv-prod-aparte text-right font-semibold text-[11px] !py-1.5 !px-1">Precio</th>' : ''}
+                                    <th class="text-center font-semibold text-[11px] !py-1.5 !px-1">Cant</th>
+                                    ${costs ? '<th class="text-right font-semibold text-[11px] !py-1.5 !px-1">Importe</th>' : ''}
+                                    <th class="inv-prod-aparte text-center font-semibold text-[11px] !py-1.5 !pl-1 !pr-2">Unidad</th>
                                 </tr>
                             </thead>
                             <tbody>${productosHtml}</tbody>
@@ -1309,14 +1302,14 @@ class EntradasView extends Templates {
                 </div>
 
                 <div class="cs-visor-totals px-4 py-2.5 border-t border-gray-200 dark:!border-0 bg-gray-50 flex-shrink-0">
-                    <div class="flex items-center justify-between ${costs ? 'text-xs text-gray-500 mb-1' : ''}">
-                        <span class="${costs ? '' : 'text-sm font-semibold text-gray-700'}">Unidades</span>
-                        <span class="${costs ? 'font-semibold text-gray-700' : 'text-lg font-bold text-gray-800'}" id="${opts.id}_totUds">${fmtUds(totUds)}</span>
+                    <div class="flex items-center justify-between ${costs ? 'text-[12px] text-gray-500 mb-1' : ''}">
+                        <span class="${costs ? '' : 'text-[13px] font-semibold text-gray-700'}">Unidades</span>
+                        <span class="${costs ? 'font-semibold text-gray-700' : 'text-[16px] font-bold text-gray-800'}" id="${opts.id}_totUds">${fmtUds(totUds)}</span>
                     </div>
                     ${costs ? `
                     <div class="flex items-center justify-between">
-                        <span class="text-sm font-semibold text-gray-700">Total general</span>
-                        <span class="text-lg font-bold text-gray-800" id="${opts.id}_totCosto">${fmtMoney(totCosto)}</span>
+                        <span class="text-[13px] font-semibold text-gray-700">Total general</span>
+                        <span class="text-[16px] font-bold text-gray-800" id="${opts.id}_totCosto">${fmtMoney(totCosto)}</span>
                     </div>` : ''}
                 </div>
 
@@ -1327,21 +1320,21 @@ class EntradasView extends Templates {
                     ${e.canceladoPor ? row('Cancelado', esc(e.canceladoPor)) : ''}
                     ${e.motivo ? row('Motivo', esc(e.motivo), true) : ''}
                     ${e.nota ? row('Nota', esc(e.nota), true) : ''}
-                    <div class="flex items-center justify-between gap-2 text-xs"><span class="text-gray-500 w-24 flex-shrink-0">${esc(opts.labels.comprobante)}</span>${voucherHtml}</div>
+                    <div class="flex items-center justify-between gap-2 text-[12px]"><span class="text-gray-500 w-32 flex-shrink-0">${esc(opts.labels.comprobante)}</span>${voucherHtml}</div>
                 </div>
 
                 ${showBar ? `
-                <div class="px-4 py-3 border-t border-gray-200 dark:!border-0 flex gap-2 flex-shrink-0">
+                <div class="px-4 py-3 border-t border-gray-200 dark:!border-0 flex flex-wrap gap-2 flex-shrink-0">
                     ${isPending && opts.actions.confirm ? `
-                        <button id="${opts.id}_confirm" class="flex-1 px-3 py-1.5 text-xs font-semibold text-white rounded-lg bg-green-600 hover:bg-green-500 flex items-center justify-center gap-1.5">
+                        <button id="${opts.id}_confirm" class="flex-1 basis-full px-3 py-1.5 text-[12px] font-semibold text-white rounded-lg bg-green-600 hover:bg-green-500 flex items-center justify-center gap-1.5">
                             <i data-lucide="check" class="w-3.5 h-3.5"></i>${esc(opts.labels.confirmar)}
                         </button>` : ''}
                     ${opts.actions.edit ? `
-                        <button id="${opts.id}_edit" class="flex-1 px-3 py-1.5 text-xs font-semibold text-gray-700 rounded-lg border-[1px] border-gray-300 bg-white hover:bg-gray-50 flex items-center justify-center gap-1.5">
+                        <button id="${opts.id}_edit" class="flex-1 px-3 py-1.5 text-[12px] font-semibold text-gray-700 rounded-lg border-[1px] border-gray-300 bg-white hover:bg-gray-50 flex items-center justify-center gap-1.5">
                             <i data-lucide="pencil" class="w-3.5 h-3.5"></i>Editar
                         </button>` : ''}
                     ${opts.actions.cancel ? `
-                        <button id="${opts.id}_reverse" class="flex-1 px-3 py-1.5 text-xs font-semibold text-white rounded-lg bg-rose-600 hover:bg-rose-500 flex items-center justify-center gap-1.5">
+                        <button id="${opts.id}_reverse" class="flex-1 px-3 py-1.5 text-[12px] font-semibold text-white rounded-lg bg-rose-600 hover:bg-rose-500 flex items-center justify-center gap-1.5">
                             <i data-lucide="ban" class="w-3.5 h-3.5"></i>${esc(opts.labels.reversar)}
                         </button>` : ''}
                 </div>` : ''}
@@ -1387,31 +1380,6 @@ class EntradasView extends Templates {
                 $drop.removeClass('flex').addClass('hidden');
                 const files = ev.originalEvent.dataTransfer && ev.originalEvent.dataTransfer.files;
                 if (files && files[0]) opts.onUploadVoucher(e, files[0]);
-            });
-        }
-
-        // Al escribir lo que salió, el total sigue en vivo.
-        if (editQty) {
-            const costMap = {};
-            (e.productos || []).forEach((p) => { costMap[String(p.detailId)] = Number(p.costo || 0); });
-
-            $parent.find('.entrada-real-qty').on('input', () => {
-                let uds = 0;
-                let costo = 0;
-
-                $parent.find('.entrada-real-qty').each(function () {
-                    const did = $(this).attr('data-detail-id');
-                    const v   = parseFloat($(this).val());
-                    const q   = isNaN(v) || v < 0 ? 0 : v;
-                    const sub = q * (costMap[did] || 0);
-
-                    uds   += q;
-                    costo += sub;
-                    $parent.find(`#${opts.id}_sub_${did}`).text(fmtMoney(sub));
-                });
-
-                $parent.find(`#${opts.id}_totUds`).text(fmtUds(uds));
-                $parent.find(`#${opts.id}_totCosto`).text(fmtMoney(costo));
             });
         }
     }

@@ -353,6 +353,25 @@ class mdl extends CRUD {
         ", [$companyId, $branchId, $sku, $exceptId]);
     }
 
+    /*  El número más alto de los SKU «HAR-0001» de la empresa con ese prefijo.
+        Solo cuentan los de esa forma: uno escrito a mano («HAR-CAFE») no estorba. */
+    public function qLastSkuNumber($companyId, $prefix) {
+        return $this->qCount("
+            SELECT IFNULL(MAX(CAST(SUBSTRING(sku, ?) AS UNSIGNED)), 0)
+            FROM {$this->pos}product
+            WHERE company_id = ?
+                AND sku LIKE ?
+                AND sku REGEXP ?
+        ", [strlen($prefix) + 2, $companyId, $prefix . '-%', '^' . $prefix . '-[0-9]{4,6}$']);
+    }
+
+    /*  Aparta la numeración de los SKU de la empresa: si dos personas guardan a la
+        vez, la segunda espera su turno. Solo dentro de transaction(): se suelta al
+        cerrarse la conexión, que es justo después del commit o del rollback. */
+    public function qLockSku($companyId) {
+        return $this->qCount("SELECT GET_LOCK(?, 5)", ['huubie_pro_sku_' . $companyId]) === 1;
+    }
+
     public function qCreateItem($values, $data) {
         return $this->_Insert(['table' => $this->pos . 'product', 'values' => $values, 'data' => $data]);
     }
@@ -448,11 +467,11 @@ class mdl extends CRUD {
 
     // -- Ajustes de la empresa (inventory_setting) --
 
-    // ¿«Nueva entrada» pide el almacén? Sin fila (o sin la tabla) = sí.
+    // ¿«Nueva entrada» pide el almacén? Sin fila (o sin la tabla) = no.
     public function qInflowShowWarehouse($companyId) {
         $row = $this->qRow("SELECT inflow_show_warehouse FROM {$this->inv}inventory_setting WHERE company_id = ? LIMIT 1", [$companyId]);
 
-        return $row === null ? 1 : (int) $row['inflow_show_warehouse'];
+        return $row === null ? 0 : (int) $row['inflow_show_warehouse'];
     }
 
     public function qSaveInflowShowWarehouse($companyId, $value) {

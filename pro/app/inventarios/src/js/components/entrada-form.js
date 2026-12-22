@@ -66,6 +66,7 @@ class EntradaForm {
                 fecha:           '',
                 branch_id: '',
                 warehouse_id:    '',
+                verAlmacen:      true,
                 nota:            '',
                 impuestos: [
                     { id: '0',  valor: '0%'  },
@@ -261,7 +262,7 @@ class EntradaForm {
                             </select>
                         `, 'building-2')}
                     </div>
-                    <div>
+                    <div id="${o.id}_cellAlmacen" class="${o.data.verAlmacen ? '' : 'hidden'}">
                         <label class="${cls.label}">${this.esc(o.labels.almacen)}</label>
                         ${this.selectWrap(`
                             <select id="${o.id}_selAlmacen" class="${cls.select} !pl-10">
@@ -341,21 +342,22 @@ class EntradaForm {
     }
 
     // Proveedor solo si el tipo lo pide; Folio factura, en todos menos Producción.
-    // La rejilla lleva una columna por celda visible (5 fijas + esas dos).
+    // Almacén se oculta con `data.verAlmacen: false`: el select sigue ahí con el de la sucursal
+    // y es el que se registra. La rejilla lleva una columna por celda visible (4 fijas + esas tres).
     syncProveedorVisibility() {
         const o       = this.opts;
         const origen  = $(`#${o.id}_selOrigen`).val();
         const show    = this.requiresSupplier(origen);
         const produce = this.isProduccion(origen);
         const factura = !produce;
-        const cols    = 5 + (show ? 1 : 0) + (factura ? 1 : 0);
+        const cols    = 4 + (o.data.verAlmacen ? 1 : 0) + (show ? 1 : 0) + (factura ? 1 : 0);
 
         $(`#${o.id}_cellProveedor`).toggleClass('hidden', !show);
         $(`#${o.id}_cellFactura`).toggleClass('hidden', !factura);
         if (!factura) $(`#${o.id}_inpFactura`).val('');
 
         $(`#${o.id}_configGrid`)
-            .removeClass('grid-cols-5 grid-cols-6 grid-cols-7')
+            .removeClass('grid-cols-4 grid-cols-5 grid-cols-6 grid-cols-7')
             .addClass(`grid-cols-${cols}`);
         this.syncOrigenIcon();
         this.syncCostos(produce);
@@ -396,7 +398,7 @@ class EntradaForm {
             </div>`;
 
         const html = `
-            <div id="${modalId}" class="fixed inset-0 ${zCls} flex items-center justify-center p-4">
+            <div id="${modalId}" class="inv-modal fixed inset-0 ${zCls} flex items-center justify-center p-4">
                 <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" data-sup-backdrop></div>
                 <div class="relative w-full max-w-xs bg-white border border-gray-200 rounded-xl shadow-2xl shadow-black/30 overflow-hidden">
                     <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gray-50">
@@ -501,7 +503,7 @@ class EntradaForm {
         const options = (list, ph) => `<option value="">${this.esc(ph)}</option>` + (list || []).map(it => this.optionTag(it)).join('');
 
         const html = `
-            <div id="${modalId}" class="fixed inset-0 z-[120] flex items-center justify-center p-4">
+            <div id="${modalId}" class="inv-modal fixed inset-0 z-[120] flex items-center justify-center p-4">
                 <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" data-prod-backdrop></div>
                 <div class="relative w-full max-w-md bg-white border border-gray-200 rounded-xl shadow-2xl shadow-black/30 overflow-hidden">
                     <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gray-50">
@@ -809,7 +811,7 @@ class EntradaForm {
     // izquierda, Cancelar y Registrar a la derecha. Los formatos van al inicio.
     renderFooter() {
         return `
-            <div class="flex items-center justify-between gap-3 px-[18px] py-3 border-t border-gray-200 bg-gray-50 flex-shrink-0">
+            <div id="${this.opts.id}_pie" class="flex items-center justify-between gap-3 px-[18px] py-3 border-t border-gray-200 bg-gray-50 flex-shrink-0">
                 <div class="flex items-center gap-1.5 flex-1 min-w-0">
                     ${this.renderFormatosControls()}
                     ${this.renderNotaInput()}
@@ -989,7 +991,7 @@ class EntradaForm {
                             <div class="flex items-center gap-2 min-w-0">
                                 ${this.renderProductName(p)}
                             </div>
-                            ${(p.categoria || this.unitOf(p)) ? `<p class="text-[10px] text-gray-400 truncate mt-0.5">${[p.categoria, this.unitOf(p)].filter(Boolean).map(x => this.esc(x)).join(' &middot; ')}</p>` : ''}
+                            ${(p.categoria || this.unitOf(p)) ? `<p class="text-[10px] text-gray-400 truncate mt-0.5">${p.sku ? `<span class="ef-sku-junto">${this.esc(p.sku)} &middot; </span>` : ''}${[p.categoria, this.unitOf(p)].filter(Boolean).map(x => this.esc(x)).join(' &middot; ')}</p>` : ''}
                             ${this.equivaleHtml(p)}
                         </div>
                     </div>
@@ -1271,11 +1273,10 @@ class EntradaForm {
             return;
         }
 
-        const disponibles = this.productosDisponibles();
-        const exactos     = this.matchCatalogo(term);
+        const exactos   = this.matchCatalogo(term);
         // Sin resultados se ofrecen los parecidos en vez de "Sin resultados".
-        const parecidos   = exactos.length ? [] : this.sugerirCatalogo(term);
-        const items       = exactos.length ? exactos : parecidos;
+        const parecidos = exactos.length ? [] : this.sugerirCatalogo(term);
+        const items     = exactos.length ? exactos : parecidos;
 
         // this.catalogItems debe seguir el MISMO orden en que se pintan los
         // .ef-cat-item: highlightActive() y la navegacion con flechas indexan
@@ -1300,7 +1301,7 @@ class EntradaForm {
         const foot = `
             <div class="flex items-center justify-between px-3 py-1.5 bg-gray-50 border-t border-gray-200 text-[10px] text-gray-400">
                 <span class="flex items-center gap-1"><span class="ef-kbd">&crarr;</span>agregar<span class="ef-kbd ml-1.5">esc</span>cerrar</span>
-                <span>Mostrando ${items.length} de ${disponibles.length}</span>
+                <span>Mostrando ${items.length} de ${(o.json || []).length}</span>
             </div>`;
 
         // Debajo de los parecidos sigue "Crear producto": puede que de verdad sea nuevo.
@@ -1318,16 +1319,107 @@ class EntradaForm {
         this.highlightActive();
     }
 
-    // Catalogo que aun no esta en el lote.
-    productosDisponibles() {
-        return (this.opts.json || []).filter(p => !this.lote.some(x => String(x.id) === String(p.id)));
+    // -- Coincidencias --
+
+    // Palabras que no sirven para buscar: «aceite de oliva» busca por aceite y oliva.
+    static get VACIAS() {
+        return ['de', 'del', 'la', 'las', 'el', 'los', 'con', 'sin', 'para', 'por', 'y', 'a', 'al', 'en', 'un', 'una'];
     }
 
-    // Nombre, SKU y sobrenombres (la descripción del Catálogo), sin acentos ni mayúsculas.
+    // Palabras para comparar: sin acentos ni mayúsculas y con números y letras separados
+    // («355ml» = 355 ml, «3lt» = 3 lt).
+    palabras(texto) {
+        return this.normTxt(texto).replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').split(' ').filter(Boolean);
+    }
+
+    // Productos que traen todas las palabras escritas, en cualquier orden («tortuga
+    // cheesecake» = Cheesecake Tortuga); primero los que más se parecen. Busca en todo el
+    // Catálogo: un producto que ya está en el lote acumula su cantidad (addOrIncrement).
     matchCatalogo(term) {
-        const t = this.normTxt(term);
-        if (!t) return [];
-        return this.productosDisponibles().filter(p => this.textoProducto(p).includes(t));
+        const frase = this.normTxt(term);
+        if (!frase) return [];
+
+        const buscadas = this.palabras(term).filter(w => !EntradaForm.VACIAS.includes(w));
+        const filas    = (this.opts.json || []).map(p => this.puntuarProducto(p, frase, buscadas)).filter(Boolean);
+        const seguras  = filas.filter(x => !x.dudosa);
+
+        return (seguras.length ? seguras : filas)
+            .sort((a, b) => b.puntos - a.puntos || String(a.p.nombre).length - String(b.p.nombre).length)
+            .map(x => x.p);
+    }
+
+    // Puntos del producto para lo buscado, o null si le falta alguna palabra. El nombre vale
+    // más que el SKU y los sobrenombres (la descripción), y estos más que la categoría. Suma
+    // aparte lo escrito tal cual, seguido. `dudosa` = solo se enseña si no hay nada mejor.
+    puntuarProducto(p, frase, buscadas) {
+        const nombre = this.normTxt(p.nombre);
+        if (nombre === frase || (p.sku && this.normTxt(p.sku) === frase)) return { p, puntos: 1000, dudosa: false };
+
+        const seguida = ` ${this.textoProducto(p)}`.includes(` ${frase}`);
+        if (!buscadas.length && !seguida) return null;
+
+        const fuentes = [
+            { palabras: this.palabras(p.nombre), peso: 4 },
+            { palabras: this.palabras(`${p.sku || ''} ${p.descripcion || ''} ${p.equivale || ''}`), peso: 2 },
+            { palabras: this.palabras(p.categoria), peso: 1 }
+        ];
+        let puntos = 0;
+        let dudosa = false;
+
+        for (const w of buscadas) {
+            const niveles = fuentes.map(f => this.nivelPalabra(w, f.palabras));
+            if (niveles[2] < 3) niveles[2] = 0;   // la categoría, solo con la palabra bien escrita
+            const nivel = Math.max(...niveles);
+            if (!nivel && !seguida) return null;
+            if (this.esDudosa(w, nivel)) dudosa = true;
+            puntos += Math.max(...niveles.map((n, k) => n * fuentes[k].peso));
+        }
+
+        if (` ${nombre}`.includes(` ${frase}`)) puntos += nombre.startsWith(frase) ? 16 : 8;
+        return { p, puntos, dudosa };
+    }
+
+    // Cuánto se parece una palabra buscada a las del producto: 4 tal cual (o su plural), 3 al
+    // inicio, 2 en medio, 1 con un error de dedo («cheescake»), 0 nada.
+    nivelPalabra(w, palabras) {
+        const plural = (a, b) => a === `${b}s` || a === `${b}es`;
+        if (palabras.some(x => x === w || plural(w, x) || plural(x, w))) return 4;
+        if (palabras.some(x => x.startsWith(w))) return 3;
+        if (w.length >= 3 && palabras.some(x => x.includes(w))) return 2;
+
+        const tope = this.toleranciaPalabra(w);
+        return tope && palabras.some(x => !/^\d+$/.test(x) && Math.abs(x.length - w.length) <= tope && this.distanciaLetras(w, x) <= tope) ? 1 : 0;
+    }
+
+    // Un número a medio escribir (1 de 12), tres letras en medio de otra palabra («pan» en
+    // empanada) o un error de dedo en una palabra corta (rosca ~ rosa) estorban más de lo
+    // que ayudan cuando ya hay coincidencias buenas.
+    esDudosa(w, nivel) {
+        if (/^\d+$/.test(w)) return nivel > 0 && nivel < 4;
+        return (nivel === 2 && w.length < 4) || (nivel === 1 && w.length < 6);
+    }
+
+    // Errores de dedo que se le perdonan a una palabra según su largo: ninguno con menos de
+    // 4 letras ni en los números, uno hasta 7 letras y dos desde 8.
+    toleranciaPalabra(w) {
+        if (w.length < 4 || /^\d+$/.test(w)) return 0;
+        return w.length >= 8 ? 2 : 1;
+    }
+
+    // Letras que hay que cambiar, poner, quitar o voltear (dos juntas) para pasar de una
+    // palabra a otra: «mermlada» → mermelada = 1, «ligth» → light = 1.
+    distanciaLetras(a, b) {
+        const d = [];
+        for (let i = 0; i <= a.length; i++) d[i] = [i];
+        for (let j = 0; j <= b.length; j++) d[0][j] = j;
+
+        for (let i = 1; i <= a.length; i++) {
+            for (let j = 1; j <= b.length; j++) {
+                d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+                if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+            }
+        }
+        return d[a.length][b.length];
     }
 
     // Con el nombre del base también salen sus presentaciones (en `equivale`).
@@ -1343,12 +1435,13 @@ class EntradaForm {
     // "Tal vez quisiste decir": sin coincidencia exacta, los productos con una palabra
     // (del nombre o de los sobrenombres) escrita casi igual a cada palabra buscada.
     // Se compara contra el inicio de cada palabra para que sirva mientras se escribe:
-    // "Bimbuñuelos" encuentra "Bimbueñuelos 6pzs". Las 5 más parecidas.
+    // "Bimbuñuelos" encuentra "Bimbueñuelos 6pzs". Las 5 más parecidas; si ninguna trae todas
+    // las palabras, las que traen más.
     sugerirCatalogo(term) {
         const buscadas = this.normTxt(term).split(' ').filter(w => w.length >= 3);
         if (!buscadas.length) return [];
 
-        return this.productosDisponibles()
+        const parecidos = (this.opts.json || [])
             .map((p) => {
                 const palabras = this.normTxt(`${p.nombre || ''} ${p.descripcion || ''}`).split(' ').filter(Boolean);
                 let total = 0;
@@ -1363,6 +1456,27 @@ class EntradaForm {
             })
             .filter(Boolean)
             .sort((a, b) => a.total - b.total)
+            .slice(0, 5)
+            .map(x => x.p);
+
+        return parecidos.length ? parecidos : this.conMasPalabras(term);
+    }
+
+    // Con una palabra de más o que no está en el Catálogo («cheesecake tortuga azul»): los
+    // productos que traen más de las otras, siempre que sean al menos la mitad.
+    conMasPalabras(term) {
+        const buscadas = this.palabras(term).filter(w => !EntradaForm.VACIAS.includes(w));
+        const filas    = (this.opts.json || []).map((p) => {
+            const suyas   = this.palabras(`${p.nombre || ''} ${p.descripcion || ''}`);
+            const niveles = buscadas.map(w => this.nivelPalabra(w, suyas)).filter(n => n >= 3 || n === 1);
+            return { p, n: niveles.length, puntos: niveles.reduce((s, n) => s + n, 0) };
+        });
+        const mejor = Math.max(0, ...filas.map(x => x.n));
+        if (!mejor || mejor < buscadas.length / 2) return [];
+
+        return filas
+            .filter(x => x.n === mejor)
+            .sort((a, b) => b.puntos - a.puntos || String(a.p.nombre).length - String(b.p.nombre).length)
             .slice(0, 5)
             .map(x => x.p);
     }
@@ -1562,8 +1676,8 @@ class EntradaForm {
         return t > 0 ? b * (1 + t / 100) : b;
     }
 
-    // Enter en el buscador: prioriza SKU exacto (lector de codigo), luego el
-    // resultado resaltado, luego la primera coincidencia. Conserva el foco.
+    // Enter en el buscador: prioriza SKU exacto (lector de codigo) y luego el
+    // resultado resaltado. Conserva el foco.
     handleSearchEnter() {
         const all = this.opts.json || [];
         const q   = (this.searchTerm || '').toLowerCase();
@@ -1575,12 +1689,7 @@ class EntradaForm {
         }
         // Item resaltado (navegacion con flechas) o primera coincidencia del
         // texto: seleccion manual -> enfoca la cantidad para teclearla.
-        let prod = this.catalogItems.length ? (this.catalogItems[this.activeIdx] || this.catalogItems[0]) : null;
-        if (!prod && q) {
-            const t = this.normTxt(q);
-            prod = t ? all.find(p => this.textoProducto(p).includes(t)) : null;
-        }
-        this.commitProducto(prod, 1, true);
+        this.commitProducto(this.catalogItems[this.activeIdx] || this.catalogItems[0], 1, true);
     }
 
     resetSearchState() {
@@ -2232,7 +2341,7 @@ class EntradaForm {
             </label>`).join('');
 
         const html = `
-            <div id="${modalId}" class="fixed inset-0 z-[120] flex items-center justify-center p-4">
+            <div id="${modalId}" class="inv-modal fixed inset-0 z-[120] flex items-center justify-center p-4">
                 <div class="absolute inset-0 bg-black/50 backdrop-blur-sm" data-sf-backdrop></div>
                 <div class="relative w-full max-w-xs bg-white border border-gray-200 rounded-xl shadow-2xl shadow-black/30 overflow-hidden">
                     <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-gray-50">

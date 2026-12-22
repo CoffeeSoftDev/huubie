@@ -66,6 +66,10 @@ document.addEventListener('input', (e) => {
     el.setSelectionRange(caret, caret);
 }, true);
 
+// -- Letra de las tablas (f_size) --
+// El «texto» de la escala del módulo (inventarios.css › Tamaño de letra del módulo).
+const INV_F_SIZE = window.matchMedia('(min-width: 1600px)').matches ? 13 : 12;
+
 // Título «Entradas de Inventario · Reginas Cuarta» con la sucursal en el color del tema.
 function invTitleHtml(title, branch) {
     return branch
@@ -170,7 +174,7 @@ Templates.prototype.kpiDetailModal = function (options) {
     const modal = this.cfModal({ title: opts.title, size: opts.size, backdropClose: true });
 
     modal.footer.remove();
-    modal.body.attr('id', `${opts.id}${this.PROJECT_NAME}`);
+    modal.body.attr('id', `${opts.id}${this.PROJECT_NAME}`).addClass('inv-modal');
 
     this.createCoffeeTable3({
         parent:       `${opts.id}${this.PROJECT_NAME}`,
@@ -182,7 +186,7 @@ Templates.prototype.kpiDetailModal = function (options) {
         right:        opts.right,
         extends:      true,
         scrollable:   false,
-        f_size:       12,
+        f_size:       INV_F_SIZE,
         emptyMessage: 'Sin movimientos con los filtros aplicados',
         emptyIcon:    'icon-doc-text',
         data:         opts.data
@@ -192,9 +196,10 @@ Templates.prototype.kpiDetailModal = function (options) {
 };
 
 // -- Rango de fechas del filtro (el de inventory) --
-// onSelect(fi, ff) recibe YYYY-MM-DD. Devuelve el rango inicial.
+// onSelect(fi, ff) recibe YYYY-MM-DD. Devuelve el rango inicial. short: el campo
+// enseña «16/12/26 a 22/12/26», para que quepa en una columna col-2.
 
-Templates.prototype.invRangePicker = function ({ parent, days = 6, start = null, end = null, onSelect }) {
+Templates.prototype.invRangePicker = function ({ parent, days = 6, start = null, end = null, short = false, onSelect }) {
     const ini = start ? moment(start) : moment().subtract(days, 'days');
     const fin = end ? moment(end) : moment();
 
@@ -216,8 +221,8 @@ Templates.prototype.invRangePicker = function ({ parent, days = 6, start = null,
                 'Mes anterior':   [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')]
             },
             locale: {
-                format:           'DD-MM-YYYY',
-                separator:        '  a  ',
+                format:           short ? 'DD/MM/YY' : 'DD-MM-YYYY',
+                separator:        short ? ' a ' : '  a  ',
                 applyLabel:       'Aplicar',
                 cancelLabel:      'Cancelar',
                 customRangeLabel: 'Personalizado',
@@ -285,9 +290,11 @@ Templates.prototype.invAskReason = function ({ title, detail, okLabel = 'Sí, ca
 
 // -- Layout del visor: tabla a la izquierda y detalle a la derecha --
 // key: prefijo del ancho guardado (--<key>-detail-w). Lo usan Entradas, Salidas,
-// Traspasos y Movimientos.
+// Traspasos y Movimientos. lineal: el visor va recto (!rounded-none también le gana
+// al radio del modo oscuro) y con una sola línea, la que lo separa de la tabla; las
+// de adentro van suaves (inventarios.css › .inv-visor-lineal).
 
-Templates.prototype.invVisorLayout = function ({ id, key, kpisFirst = false }) {
+Templates.prototype.invVisorLayout = function ({ id, key, kpisFirst = false, lineal = false }) {
     const header  = { id: 'viewHeader', class: 'flex items-center justify-between gap-3 px-4 py-3 bg-white border-b border-gray-200 dark:!border-0 flex-shrink-0' };
     const filters = { id: 'filterBar',  class: 'px-3 py-3 bg-white border-b border-gray-200 dark:!border-0 flex-shrink-0' };
     const kpis    = { id: 'kpisRow',    class: 'px-3 py-3 bg-gray-50 border-b border-gray-200 dark:!border-0 flex-shrink-0' };
@@ -311,7 +318,7 @@ Templates.prototype.invVisorLayout = function ({ id, key, kpisFirst = false }) {
     const detailPanel = {
         type:  'aside',
         id:    'detailPanel',
-        class: `!hidden w-full md:w-[var(--${key}-detail-w,420px)] md:max-w-[60vw] flex-shrink-0 bg-white border-[1px] border-solid border-gray-200 rounded-lg dark:!border-0 flex flex-col overflow-hidden`,
+        class: `!hidden w-full md:w-[var(--${key}-detail-w,420px)] md:max-w-[60vw] flex-shrink-0 bg-white ${lineal ? 'inv-visor-lineal !rounded-none border-t-[1px] md:border-t-0 md:border-l-[1px]' : 'border-[1px] rounded-lg'} border-solid border-gray-200 dark:!border-0 flex flex-col overflow-hidden`,
         children: [
             { id: 'emptyDetail',   class: 'flex-1 flex flex-col items-center justify-center text-center px-6' },
             { id: 'detailContent', class: 'hidden flex-1 flex flex-col overflow-hidden' }

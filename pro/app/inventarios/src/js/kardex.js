@@ -154,7 +154,7 @@ class Movimientos extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No se encontraron movimientos con los filtros aplicados',
             emptyIcon:    'icon-activity',
             data:         { row: ok ? r.row : [] }

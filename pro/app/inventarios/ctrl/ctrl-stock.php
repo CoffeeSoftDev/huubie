@@ -935,7 +935,7 @@ class ctrl extends core {
     private function countProduct($name, $sku) {
         $skuTag = $sku ? "<div class='text-[9px] text-gray-400 font-mono'>" . h($sku) . '</div>' : '';
 
-        return "<div class='leading-tight'><div class='text-[11px] text-gray-800'>" . h($name) . "</div>{$skuTag}</div>";
+        return "<div class='leading-tight'><div class='text-[12px] text-gray-800'>" . h($name) . "</div>{$skuTag}</div>";
     }
 
     private function areaChip($name, $color) {
@@ -959,7 +959,7 @@ class ctrl extends core {
         return '<input type="number" min="0" step="any" inputmode="decimal" placeholder="' . ($editable ? '—' : 'Sin contar') . '"'
              . ' data-count="' . (int) $l['product_id'] . '" data-system="' . (float) $system . '" data-cost="' . (float) $cost . '"'
              . ' value="' . str_replace(',', '', $value) . '"' . ($editable ? '' : ' disabled')
-             . ' style="font-size:11px !important;height:28px !important;"'
+             . ' style="font-size:var(--inv-texto) !important;height:30px !important;"'
              . ' class="w-[84px] px-[8px] text-center font-semibold text-gray-800 placeholder:font-normal placeholder:text-gray-300 ' . $skin
              . ' [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none">';
     }

@@ -8,8 +8,8 @@ class TraspasoForm {
             select:  'w-full px-2.5 py-1.5 text-[11px] text-gray-800 bg-white border border-gray-300 rounded-md outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 hover:border-gray-400 transition-all cursor-pointer appearance-none pr-8',
             search:  'w-full pl-8 pr-2.5 py-1.5 text-[11px] text-gray-800 bg-white border border-gray-300 rounded-md outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 hover:border-gray-400 transition-all placeholder:text-gray-400',
             qtyInp:  'no-spin w-full px-3 py-1.5 text-[11px] font-bold text-center text-gray-800 bg-white border border-gray-300 rounded outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-all',
-            btnOut:  'px-3 py-1.5 text-[11px] font-medium text-gray-600 bg-white border border-gray-300 rounded-md hover:bg-gray-100 hover:text-gray-800 hover:border-gray-400 transition-all',
-            btnOk:   'px-3 py-1.5 text-[11px] font-bold text-white bg-blue-600 rounded-md hover:bg-blue-500 hover:shadow-lg transition-all flex items-center gap-1.5',
+            btnOut:  'px-3 py-1.5 text-[12px] font-medium text-gray-600 bg-white border border-gray-300 rounded-md hover:bg-gray-100 hover:text-gray-800 hover:border-gray-400 transition-all',
+            btnOk:   'px-3 py-1.5 text-[12px] font-bold text-white bg-blue-600 rounded-md hover:bg-blue-500 hover:shadow-lg transition-all flex items-center gap-1.5',
             badge:   'inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold leading-none'
         };
 
@@ -93,7 +93,7 @@ class TraspasoForm {
                         <i data-lucide="arrow-left-right" class="w-5 h-5 text-white"></i>
                     </div>
                     <div>
-                        <h3 class="text-sm font-bold text-gray-800">${this.esc(o.labels.title)}</h3>
+                        <h3 class="text-lg font-bold text-gray-800 leading-tight">${this.esc(o.labels.title)}</h3>
                         <p class="text-[11px] text-gray-500">${this.esc(o.labels.subtitle)}</p>
                     </div>
                 </div>
@@ -238,7 +238,7 @@ class TraspasoForm {
                     <div class="flex items-center gap-2 min-w-0">
                         ${this.prodThumb(p, 'w-8 h-8', 'w-3.5 h-3.5')}
                         <div class="min-w-0">
-                            <p class="text-[11px] font-semibold text-gray-800 truncate leading-tight">${this.esc(p.nombre)}</p>
+                            <p class="text-[12px] font-semibold text-gray-800 truncate leading-tight">${this.esc(p.nombre)}</p>
                             <div class="flex items-center gap-1.5 mt-0.5">
                                 <span class="text-[9px] text-gray-500 font-mono">${this.esc(p.sku)}</span>
                                 <span class="text-gray-300">.</span>
@@ -255,7 +255,7 @@ class TraspasoForm {
                         <span class="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none flex items-center">
                             <i data-lucide="dollar-sign" class="w-3 h-3"></i>
                         </span>
-                        <div class="w-full pl-6 pr-6 py-1.5 text-[11px] text-right text-gray-600 bg-gray-50 border border-gray-200 rounded select-none cursor-not-allowed">${costoFmt}</div>
+                        <div class="w-full pl-6 pr-6 py-1.5 text-[12px] text-right text-gray-600 bg-gray-50 border border-gray-200 rounded select-none cursor-not-allowed">${costoFmt}</div>
                         <span class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none flex items-center">
                             <i data-lucide="lock" class="w-2.5 h-2.5"></i>
                         </span>
@@ -323,7 +323,7 @@ class TraspasoForm {
             <div class="tf-cat-item rounded-md flex items-center gap-2.5 px-2.5 py-1.5 ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-blue-50/60'} border-b border-gray-100 last:border-b-0 transition-all group" data-add-id="${this.esc(p.id)}" data-cat-idx="${i}">
                 ${this.prodThumb(p, 'w-8 h-8', 'w-3.5 h-3.5')}
                 <div class="flex-1 min-w-0">
-                    <p class="text-[10px] font-semibold text-gray-800 truncate">${this.esc(p.nombre)}</p>
+                    <p class="text-[12px] font-semibold text-gray-800 truncate">${this.esc(p.nombre)}</p>
                     <div class="flex items-center gap-1.5 mt-0.5">
                         <span class="text-[8px] px-1.5 py-0.5 rounded ${stockBg} ${stockColor} font-bold">Stock ${stock}</span>
                         <span class="text-[8px] text-gray-500 font-mono">${this.esc(p.sku)}</span>
@@ -375,7 +375,7 @@ class TraspasoForm {
         this.wrap = $('<div>', { id: o.id, class: o.class });
         this.wrap.html(`
             <div class="absolute inset-0 bg-black/40" data-modal-close></div>
-            <div class="relative z-10 w-full max-w-[960px] h-[90vh] mx-3 bg-white rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.25)] overflow-hidden flex flex-col">
+            <div class="inv-modal relative z-10 w-full max-w-[960px] h-[90vh] mx-3 bg-white rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.25)] overflow-hidden flex flex-col">
                 ${this.renderHeader()}
                 <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
                     ${this.renderConfigRow()}

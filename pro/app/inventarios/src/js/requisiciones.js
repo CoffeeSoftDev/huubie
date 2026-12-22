@@ -166,7 +166,7 @@ class Requisiciones extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: REQ_LADO === 'entregas' ? 'No te han pedido nada en este periodo' : 'No hay requisiciones con los filtros aplicados',
             emptyIcon:    'icon-doc-text',
             data
@@ -726,14 +726,14 @@ class RequisicionesView extends Templates {
         $(`#${id}`).remove();
 
         const $modal = $(`
-            <div id="${id}" class="fixed inset-0 z-[9990] flex items-center justify-center">
+            <div id="${id}" class="inv-modal fixed inset-0 z-[9990] flex items-center justify-center">
                 <div class="absolute inset-0 bg-black/40" data-close></div>
                 <div class="relative z-10 w-full max-w-[960px] max-h-[90vh] mx-3 bg-white rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.25)] overflow-hidden flex flex-col">
                     <div class="flex items-center justify-between px-[18px] py-[14px] border-b border-gray-200 bg-gray-50 flex-shrink-0">
                         <div class="flex items-center gap-3">
                             <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:${brand}"><i data-lucide="truck" class="w-5 h-5 text-white"></i></div>
                             <div>
-                                <h3 class="text-sm font-bold text-gray-800">Surtiendo la requisición ${esc(h.folio)}</h3>
+                                <h3 class="text-lg font-bold text-gray-800 leading-tight">Surtiendo la requisición ${esc(h.folio)}</h3>
                                 <p class="text-[11px] text-gray-500">Pide <b class="text-gray-700">${esc(h.branch)}</b>${h.department ? ' · ' + esc(h.department) : ''} · Lo necesita ${h.needed_date ? esc(moment(h.needed_date).format('DD/MM/YYYY')) : '-'}</p>
                             </div>
                         </div>

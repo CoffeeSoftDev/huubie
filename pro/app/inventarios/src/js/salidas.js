@@ -2,8 +2,8 @@
 // La pantalla de inventory/operacion/almacen/salidas aplicada al Catálogo de
 // pro: visor con filtros, tarjetas KPI, tabla y el detalle a la derecha. La
 // captura es salida-form.js (la de inventory). Consumo, degustación y mermas;
-// arranca en Merma, la foto es opcional y se puede sacar más de lo que hay (el
-// almacén queda en negativo, como en inventory).
+// arranca en el primer motivo del Catálogo (Merma de fábrica), la foto es opcional y
+// se puede sacar más de lo que hay (el almacén queda en negativo, como en inventory).
 // Comunes (can, invEsc, viewHeader, kpisRow...) en inventarios.js.
 
 let apiSalidas = 'ctrl/ctrl-salidas.php';
@@ -211,13 +211,13 @@ class Salidas extends Templates {
             parent:       'tableWrap',
             id:           `tb${this.PROJECT_NAME}`,
             theme:        'light',
-            center:       costs ? [2, 3, 4, 7, 8] : [2, 3, 4, 6, 7],
+            center:       costs ? [1, 2, 3, 4, 7, 8] : [1, 2, 3, 4, 6, 7],
             right:        costs ? [6] : [],
             actionsAlign: 'left',
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No se encontraron salidas con los filtros aplicados',
             emptyIcon:    'icon-trash-empty',
             data
@@ -326,19 +326,17 @@ class Salidas extends Templates {
         };
     }
 
-    // Cada salida nueva arranca en Merma.
     openSalidaForm() {
         const form = this.salidaFormInstance();
         form.setData({ motivo: this.motivoInicial(), branch_id: app.subId, fecha: moment().format('YYYY-MM-DD') });
         form.open();
     }
 
-    // Merma (code MERMA); si la empresa la dio de baja, el primero de la lista.
+    // El primero de la lista: se acomoda en Catálogo de insumos › Motivos de salida.
     motivoInicial() {
-        const motivos = (app.dataInit.motivos || []).filter((m) => m.capture);
-        const merma   = motivos.find((m) => m.code === 'MERMA') || motivos[0];
+        const motivo = (app.dataInit.motivos || []).find((m) => m.capture);
 
-        return merma ? merma.id : '';
+        return motivo ? motivo.id : '';
     }
 
     salidaFormInstance() {
@@ -729,7 +727,7 @@ class SalidasView extends Templates {
             reader.readAsDataURL(file);
         };
 
-        const infoRow = (label, value) => `<div class="flex items-center justify-between gap-2 text-xs"><span class="text-gray-500 w-24 flex-shrink-0">${esc(label)}</span>${value}</div>`;
+        const infoRow = (label, value) => `<div class="flex items-center justify-between gap-2 text-xs"><span class="text-gray-500 w-28 flex-shrink-0">${esc(label)}</span>${value}</div>`;
         const text    = (value) => `<span class="text-gray-700 text-right">${esc(value)}</span>`;
 
         const emptyView = () => `
@@ -745,24 +743,25 @@ class SalidasView extends Templates {
                 <tr class="border-b border-gray-100 last:border-b-0 align-top">
                     <td class="!py-1 !pl-2 !pr-2">
                         <p class="text-[11px] font-medium text-gray-700 leading-tight">${esc(it.name)}${it.sku ? ` <span class="text-[10px] font-normal text-gray-400">${esc(it.sku)}</span>` : ''}</p>
+                        ${costs ? `<p class="inv-prod-junto text-[10px] text-gray-500 leading-tight mt-0.5">${fmtMoney(it.costo_unit)} / ${esc(it.unidad || '-')}</p>` : ''}
                         ${it.lote ? `<p class="text-[10px] text-gray-400 leading-tight mt-0.5">Lote ${esc(it.lote)}${it.caduca ? ' · Caduca ' + esc(moment(it.caduca).format('DD/MM/YYYY')) : ''}</p>` : ''}
                     </td>
-                    ${costs ? `<td class="!py-1 !px-1 text-right text-[11px] text-gray-500 whitespace-nowrap">${fmtMoney(it.costo_unit)}</td>` : ''}
+                    ${costs ? `<td class="inv-prod-aparte !py-1 !px-1 text-right text-[11px] text-gray-500 whitespace-nowrap">${fmtMoney(it.costo_unit)}</td>` : ''}
                     <td class="!py-1 !px-1 text-center text-[11px]"><span class="font-semibold text-gray-800">-${invQty(it.qty)}</span></td>
                     ${costs ? `<td class="!py-1 !px-1 text-right text-[11px] font-semibold text-gray-700 whitespace-nowrap">-${fmtMoney(it.costo_total)}</td>` : ''}
-                    <td class="!py-1 !pl-1 !pr-2 text-center text-[11px] text-gray-500">${esc(it.unidad || '-')}</td>
+                    <td class="inv-prod-aparte !py-1 !pl-1 !pr-2 text-center text-[11px] text-gray-500">${esc(it.unidad || '-')}</td>
                 </tr>`).join('');
 
             return `
-                <div class="rounded-lg overflow-hidden border border-gray-200 dark:!border-0">
+                <div class="${costs ? 'inv-prod-importes ' : ''}rounded-lg overflow-hidden border border-gray-200 dark:!border-0">
                     <table class="w-full border-collapse">
                         <thead>
                             <tr class="text-[10px] uppercase tracking-wider text-gray-400 bg-gray-50 border-b border-gray-200">
                                 <th class="text-left font-semibold text-[10px] !py-1.5 !pl-2 !pr-2">Producto</th>
-                                ${costs ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Precio</th>' : ''}
+                                ${costs ? '<th class="inv-prod-aparte text-right font-semibold text-[10px] !py-1.5 !px-1">Precio</th>' : ''}
                                 <th class="text-center font-semibold text-[10px] !py-1.5 !px-1">Cant</th>
                                 ${costs ? '<th class="text-right font-semibold text-[10px] !py-1.5 !px-1">Importe</th>' : ''}
-                                <th class="text-center font-semibold text-[10px] !py-1.5 !pl-1 !pr-2">Unidad</th>
+                                <th class="inv-prod-aparte text-center font-semibold text-[10px] !py-1.5 !pl-1 !pr-2">Unidad</th>
                             </tr>
                         </thead>
                         <tbody>${rows || `<tr><td colspan="${costs ? 5 : 3}" class="py-2 text-center text-xs text-gray-400">Sin productos</td></tr>`}</tbody>

@@ -23,8 +23,6 @@ class TiposEntrada extends Templates {
             <div id="filterBarTiposEntrada" class="mb-[8px]"></div>
             <div id="containerTiposEntrada"></div>
         `);
-
-        lucideOnDraw('container-tiposEntrada');
     }
 
     filterBar() {
@@ -47,10 +45,13 @@ class TiposEntrada extends Templates {
             idFilterBar: 'filterBarTiposEntrada',
             data: { opc: 'lsTipos' },
             coffeesoft: true,
-            conf: { datatable: true, pag: 10 },
+            conf: { datatable: false },
             attr: tableAttr('tbTiposEntrada', [2, 3, 4, 5, 6]),
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
+
+                // createTable llama success antes de pintar la tabla: el arrastre va después.
+                setTimeout(() => sortableTab(this, 'tbTiposEntrada', 'orderTipos'), 0);
             }
         });
     }

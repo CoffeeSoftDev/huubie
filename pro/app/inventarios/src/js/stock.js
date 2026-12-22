@@ -304,7 +304,7 @@ class Stock extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No se encontraron productos con los filtros aplicados',
             emptyIcon:    'icon-cube',
             data
@@ -416,7 +416,7 @@ class Lots extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'Ningún lote vence en ese plazo',
             emptyIcon:    'icon-calendar-1',
             data
@@ -762,7 +762,7 @@ class StockView extends Templates {
                 ${a.icon ? `<i data-lucide="${esc(a.icon)}" class="w-4 h-4"></i>` : ''}${esc(a.text)}
             </button>`).join('');
 
-        const modal = $('<div>', { id: opts.id, class: 'fixed inset-0 z-[1050] bg-black/40 flex items-center justify-center p-[12px]' });
+        const modal = $('<div>', { id: opts.id, class: 'inv-modal fixed inset-0 z-[1050] bg-black/40 flex items-center justify-center p-[12px]' });
 
         modal.html(`
             <div class="bg-white rounded-xl shadow-2xl w-[1024px] max-w-full h-[88vh] flex flex-col overflow-hidden">
@@ -782,7 +782,7 @@ class StockView extends Templates {
                         <div class="relative">
                             <i data-lucide="search" class="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
                             <input id="${opts.id}Search" type="text" autocomplete="off" placeholder="Buscar producto o SKU"
-                                style="font-size:11px !important;height:32px !important;"
+                                style="font-size:var(--inv-texto) !important;height:32px !important;"
                                 class="w-[220px] pl-8 pr-2 rounded-md border-[1px] border-gray-300 bg-white text-gray-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none">
                         </div>
                         <label class="inline-flex items-center gap-2 text-[11px] ${opts.blind.disabled ? 'text-gray-400 cursor-not-allowed' : 'text-gray-600 cursor-pointer'} select-none mb-0">
@@ -933,7 +933,7 @@ class StockView extends Templates {
                         <span class="text-[9px] text-gray-400">Sin movimientos en los últimos 7 días</span>
                     </div>`;
             } else {
-                const w = 280, h = 70, padL = 6, padR = 6, padT = 6, padB = 14;
+                const w = 280, h = 70, padL = 6, padR = 6, padT = 6, padB = 18;
                 const innerW = w - padL - padR, innerH = h - padT - padB;
                 const all = [...hist.map((p) => p.stock), ...proy.map((p) => Number(p.stock) || 0)];
                 let yMin = Math.min(...all), yMax = Math.max(...all);
@@ -956,16 +956,16 @@ class StockView extends Templates {
                 if (Number(opts.stockMin) > 0 && Number(opts.stockMin) >= yMin && Number(opts.stockMin) <= yMax) {
                     const minY = toY(Number(opts.stockMin));
                     minLine = `<line x1="${padL}" y1="${minY.toFixed(1)}" x2="${(w - padR).toFixed(1)}" y2="${minY.toFixed(1)}" stroke="${opts.minLineColor}" stroke-width="0.8" stroke-dasharray="2,2" />`
-                            + `<text x="${(w - padR - 2).toFixed(1)}" y="${(minY - 2).toFixed(1)}" font-size="6" fill="${opts.minLineColor}" text-anchor="end" font-family="ui-sans-serif, system-ui">mín</text>`;
+                            + `<text x="${(w - padR - 2).toFixed(1)}" y="${(minY - 2).toFixed(1)}" font-size="10" fill="${opts.minLineColor}" text-anchor="end" font-family="ui-sans-serif, system-ui">mín</text>`;
                 }
 
                 const xAxisY  = (h - padB + 4).toFixed(1);
-                const xLabels = hist.map((p, i) => `<text x="${toX(i).toFixed(1)}" y="${(h - 2).toFixed(1)}" font-size="6" fill="#94A3B8" text-anchor="middle" font-family="ui-sans-serif, system-ui">${esc(i === hist.length - 1 ? 'Hoy' : p.dia)}</text>`).join('')
-                              + proy.map((p, j) => `<text x="${toX(7 + j).toFixed(1)}" y="${(h - 2).toFixed(1)}" font-size="6" fill="${opts.proyeccionColor}" text-anchor="middle" font-weight="600" font-family="ui-sans-serif, system-ui">+${esc(p.offset)}</text>`).join('');
+                const xLabels = hist.map((p, i) => `<text x="${toX(i).toFixed(1)}" y="${(h - 2).toFixed(1)}" font-size="10" fill="#94A3B8" text-anchor="middle" font-family="ui-sans-serif, system-ui">${esc(i === hist.length - 1 ? 'Hoy' : p.dia)}</text>`).join('')
+                              + proy.map((p, j) => `<text x="${toX(7 + j).toFixed(1)}" y="${(h - 2).toFixed(1)}" font-size="10" fill="${opts.proyeccionColor}" text-anchor="middle" font-weight="600" font-family="ui-sans-serif, system-ui">+${esc(p.offset)}</text>`).join('');
 
                 bodyHtml = `
                     <div class="mt-1">
-                        <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="w-full h-16 block" xmlns="http://www.w3.org/2000/svg">
+                        <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" class="w-full h-20 block" xmlns="http://www.w3.org/2000/svg">
                             ${minLine}
                             <line x1="${padL}" y1="${xAxisY}" x2="${(w - padR).toFixed(1)}" y2="${xAxisY}" stroke="#E2E8F0" stroke-width="0.6" />
                             <polyline points="${histPts}" fill="none" stroke="${opts.historicoColor}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -1134,7 +1134,7 @@ class StockCount extends Templates {
             parent:       'mdlConteoTable',
             id:           `tb${this.PROJECT_NAME}`,
             theme:        'light',
-            f_size:       11,
+            f_size:       INV_F_SIZE,
             class:        'w-full table-fixed text-[11px]',
             color_th:     'sticky top-0 z-10 bg-white border-b border-gray-200',
             color_group:  'bg-gray-200 text-gray-700',
@@ -1541,7 +1541,7 @@ class Ajustes extends Templates {
                 id:           `tb${this.PROJECT_NAME}`,
                 theme:        'light',
                 striped:      true,
-                f_size:       12,
+                f_size:       INV_F_SIZE,
                 center:       [4, 5, 6],
                 right:        app.dataInit.costs ? [7] : [],
                 emptyMessage: 'Aún no hay conteos en la sucursal',

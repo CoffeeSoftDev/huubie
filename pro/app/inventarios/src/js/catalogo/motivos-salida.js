@@ -24,8 +24,6 @@ class MotivosSalida extends Templates {
             <div id="filterBarMotivosSalida" class="mb-[8px]"></div>
             <div id="containerMotivosSalida"></div>
         `);
-
-        lucideOnDraw('container-motivosSalida');
     }
 
     filterBar() {
@@ -48,10 +46,13 @@ class MotivosSalida extends Templates {
             idFilterBar: 'filterBarMotivosSalida',
             data: { opc: 'lsMotivos' },
             coffeesoft: true,
-            conf: { datatable: true, pag: 10 },
+            conf: { datatable: false },
             attr: tableAttr('tbMotivosSalida', [2, 3, 4]),
             success: (data) => {
                 if (data && data.count !== undefined) this.csTabCount(this.tab, data.count);
+
+                // createTable llama success antes de pintar la tabla: el arrastre va después.
+                setTimeout(() => sortableTab(this, 'tbMotivosSalida', 'orderMotivos'), 0);
             }
         });
     }

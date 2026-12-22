@@ -2,9 +2,518 @@
     ya viven en las hojas de pro (general.css, table.css, dark-mode.css). Aquí
     solo lo que esas hojas no traen. */
 
+/* -- Tamaño de letra del módulo --
+   Un solo lugar para todas las pantallas, capturas y ventanas de Inventarios. Las clases
+   de siempre (text-xs, text-[10px]...) toman uno de estos tamaños:
+     apoyo   encabezados de las capturas, subtextos, insignias y atajos
+     texto   lo que se lee: datos, renglones, botones y filtros
+     fuerte  totales y títulos chicos
+   En monitor sube un paso. Las capturas (.cs-captura) y las ventanas del módulo
+   (.inv-modal) van siempre en el tamaño de monitor: ahí se trabaja. Los campos, a 1rem
+   (compact.css). La letra de las tablas la pone el JS con INV_F_SIZE (inventarios.js),
+   que es este mismo «texto». */
+:root {
+    --inv-apoyo: 11px;
+    --inv-texto: 12px;
+    --inv-fuerte: 13px;
+    --inv-titulo: 15px;
+    --inv-total: 16px;
+}
+
+.cs-captura,
+.inv-modal {
+    --inv-apoyo: 12px;
+    --inv-texto: 13px;
+    --inv-fuerte: 14px;
+    --inv-titulo: 17px;
+    --inv-total: 18px;
+}
+
+@media (min-width: 1600px) {
+    :root {
+        --inv-apoyo: 12px;
+        --inv-texto: 13px;
+        --inv-fuerte: 14px;
+        --inv-titulo: 17px;
+        --inv-total: 18px;
+    }
+}
+
+:is(#root, .cs-captura, .inv-modal) :is(.text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\]) {
+    font-size: var(--inv-apoyo);
+}
+
+/* Con !important porque compact.css baja .text-xs a 9.8px y .text-sm a 11.2px así. El :where
+   no suma peso: en el Catálogo de insumos sigue ganando catalogo.css (1rem). */
+:is(#root, .cs-captura, .inv-modal) :is(.text-xs, .text-\[12px\]):where(:not(input, select, textarea)) {
+    font-size: var(--inv-texto) !important;
+}
+
+:is(#root, .cs-captura, .inv-modal) :is(.text-sm, .text-\[13px\]):where(:not(input, select, textarea)) {
+    font-size: var(--inv-fuerte) !important;
+}
+
+:is(#root, .cs-captura, .inv-modal) .text-\[15px\] {
+    font-size: var(--inv-titulo);
+}
+
+:is(#root, .cs-captura, .inv-modal) .text-\[16px\] {
+    font-size: var(--inv-total);
+}
+
+/* text-xs trae el interlineado de su letra chica (14px) y a esta le cortaba la g y la p. */
+:is(#root, .cs-captura, .inv-modal) .text-xs:not([class*="leading-"]) {
+    line-height: 1.4;
+}
+
+.cs-captura textarea,
+.inv-modal :is(input, select, textarea) {
+    font-size: 1rem !important;
+}
+
+/* Las teclas de los atajos (↑↓, Enter) de las capturas. */
+:is(.cs-captura, .inv-modal) :is(.ef-kbd, .sf-kbd, .tf-kbd) {
+    height: 17px;
+    font-size: 11px;
+}
+
+/* El contador, el buscador y las páginas de las tablas. */
+#root .dataTables_wrapper :is(.dataTables_length, .dataTables_filter, .dataTables_info, .dataTables_paginate),
+#root .dataTables_wrapper :is(.dataTables_length select, .dataTables_filter input, .paginate_button, label) {
+    font-size: var(--inv-texto) !important;
+}
+
+/* Las ventanas con formulario (Nuevo conteo, la ficha), como en el Catálogo de insumos. */
+.cs-modal-panel :is(.text-xs, .text-sm, label) {
+    font-size: 1rem !important;
+}
+
+/* Catálogo de insumos: sus tablas, con la misma letra (catalogo.css las comparte con el
+   Catálogo de venta, que no cambia). */
+#tabbarCatalogo.cp-tabs-juntas .cs-tabs-panels table td {
+    font-size: var(--inv-texto) !important;
+}
+
+#tabbarCatalogo.cp-tabs-juntas .cs-tabs-panels table :is(th, .cp-chip, .py-1) {
+    font-size: var(--inv-apoyo) !important;
+}
+
+/* Stock en laptop con el visor abierto: su botón quedaba en dos renglones. */
+@media (min-width: 1024px) {
+    #root #btnConteoFisico {
+        padding-left: 4px !important;
+        padding-right: 4px !important;
+        white-space: nowrap;
+    }
+}
+
 /* La tabla del visor no parte el folio (ENT-CUA-0001, TRA-CUA-0001) en renglones. */
 .cs-visor #tableWrap td:first-child a {
     white-space: nowrap;
+}
+
+/* Entradas: los filtros van en col-2. Con el visor abierto la barra se angosta y se
+   cortaban: ahí van tres por renglón. Se decide por el ancho de la barra, no de la ventana. */
+#entradas #filterBar {
+    container-type: inline-size;
+}
+
+/* En los anchos justos, el ícono del calendario tapaba el final del rango. */
+@container ((min-width: 1001px) and (max-width: 1290px)) or (max-width: 400px) {
+    #entradas #fRango {
+        padding-left: 10px !important;
+        font-size: 12.5px !important;
+    }
+
+    #entradas #fRango + div {
+        padding: 0 8px 0 2px !important;
+    }
+}
+
+@media (min-width: 768px) {
+    @container (max-width: 1000px) {
+        #entradas #filterBar .grid > * {
+            grid-column: span 4 / span 4;
+        }
+    }
+
+    @container (max-width: 520px) {
+        #entradas #filterBar .grid > * {
+            grid-column: span 6 / span 6;
+        }
+    }
+}
+
+/* Las cuatro tarjetas, de dos en dos cuando no caben (tablet con el visor abierto). */
+#entradas #mainPanel > #kpisRow {
+    container-type: inline-size;
+}
+
+@container (max-width: 480px) {
+    #entradas #kpisRow .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* Visor recto (invVisorLayout con lineal: Entradas). Las divisiones de adentro van en
+   gray-100, un tono abajo de la línea que lo separa de la tabla. La variable es la del
+   .border de Bootstrap (el marco de Productos). En oscuro ya no llevan línea (dark-mode.css). */
+body:not(.dark-mode) .cs-visor #detailPanel.inv-visor-lineal {
+    --bs-border-color: rgb(var(--gray-100, 243 244 246));
+}
+
+body:not(.dark-mode) .cs-visor #detailPanel.inv-visor-lineal .border-gray-200 {
+    border-color: rgb(var(--gray-100, 243 244 246));
+}
+
+/* Lo más que ocupa el visor de Entradas en laptop, aunque se haya guardado más ancho en un
+   monitor. El de tablet va abajo; en teléfono es a todo lo ancho. */
+@media (min-width: 768px) and (max-width: 1599px) {
+    #entradas #detailPanel {
+        max-width: 380px;
+    }
+}
+
+/* Productos del visor: en el angosto no caben todas las columnas y se cortaba la última. El
+   precio y la unidad pasan debajo del nombre. Sin importes (Producción) caben hasta 290 px. */
+.inv-prod-importes,
+.inv-prod-precio {
+    container-type: inline-size;
+}
+
+.inv-prod-junto {
+    display: none;
+}
+
+@container (max-width: 350px) {
+    .inv-prod-importes .inv-prod-junto {
+        display: block;
+    }
+
+    .inv-prod-importes .inv-prod-aparte {
+        display: none;
+    }
+}
+
+@container (max-width: 290px) {
+    .inv-prod-precio .inv-prod-junto {
+        display: block;
+    }
+
+    .inv-prod-precio .inv-prod-aparte {
+        display: none;
+    }
+}
+
+/* -- Entradas en tablet (744 a 1199 px) --
+   De pie o acostada, con el visor abierto o cerrado. Cada parte se acomoda al ancho que le
+   queda (@container), no al de la pantalla. Empieza en 744, el iPad mini de pie: ahí el visor
+   sigue siendo a todo lo ancho, como en teléfono. */
+@media (min-width: 744px) and (max-width: 1199.98px) {
+    main > #main__content:has(#entradas) {
+        padding: 10px;
+    }
+
+    main > #main__content > #root:has(> #entradas) {
+        padding: 8px;
+    }
+
+    /* Los filtros, en un renglón. La sucursal ya se lee en el título: donde no cabe, se quita. */
+    #entradas #filterBar .grid {
+        column-gap: 8px;
+    }
+
+    #entradas #filterBar .grid > * {
+        grid-column: auto;
+    }
+
+    #entradas #filterBar select {
+        padding-left: 10px !important;
+        padding-right: 24px !important;
+        text-overflow: ellipsis;
+    }
+
+    #entradas #filterBar #fRango {
+        padding-left: 10px !important;
+        padding-right: 2px !important;
+    }
+
+    #entradas #filterBar #btnNuevaEntrada {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+        white-space: nowrap;
+    }
+
+    @container (min-width: 841px) {
+        #entradas #filterBar .grid {
+            grid-template-columns: 18fr 17fr 15fr 20fr 14fr;
+        }
+    }
+
+    @container (max-width: 840px) {
+        #entradas #filterBar .grid {
+            grid-template-columns: 19fr 12fr 20fr 13fr;
+        }
+
+        #entradas #filterBar .grid > :has(#branch_id) {
+            display: none;
+        }
+    }
+
+    @container (max-width: 640px) {
+        #entradas #filterBar :is(select, #fRango) {
+            font-size: 13px !important;
+        }
+
+        #entradas #filterBar #fRango + div {
+            padding: 0 8px 0 2px !important;
+        }
+    }
+
+    @container (max-width: 580px) {
+        #entradas #filterBar .grid {
+            grid-template-columns: 7fr 5fr;
+        }
+    }
+
+    /* Las tarjetas, más bajas; con el visor abierto, el nombre y el número en el mismo renglón. */
+    #entradas #kpisRow .grid {
+        gap: 8px;
+    }
+
+    #entradas #kpisRow [data-kpi-idx] {
+        padding: 8px 12px !important;
+    }
+
+    @container (max-width: 480px) {
+        #entradas #kpisRow [data-kpi-idx] {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 6px 10px !important;
+        }
+
+        #entradas #kpisRow [data-kpi-idx] p {
+            margin: 0 !important;
+            white-space: nowrap;
+        }
+
+        #entradas #kpisRow [data-kpi-idx] p:first-child {
+            font-size: var(--inv-apoyo) !important;
+            letter-spacing: 0;
+        }
+
+        #entradas #kpisRow [data-kpi-idx] p:last-child {
+            font-size: var(--inv-total);
+            line-height: 1.4;
+        }
+    }
+
+    /* La tabla suelta columnas en vez de cortarse: primero Sucursal, luego Registrado y al
+       final Tipo y Costo. Todas se leen en el visor. Se cuentan desde el final porque Costo
+       solo está con «ver costos». */
+    #entradas #tableWrap {
+        container-type: inline-size;
+    }
+
+    @container (max-width: 760px) {
+        #tbentradas :is(th, td):nth-child(4) {
+            display: none;
+        }
+
+        #tbentradas th.sorting::before,
+        #tbentradas th.sorting::after {
+            display: none;
+        }
+
+        /* La fecha arriba y la hora abajo; a medias, el «pm» se quedaba solo en el renglón. */
+        #tbentradas :is(th, td):nth-child(2) {
+            width: 1% !important;
+        }
+    }
+
+    @container (max-width: 560px) {
+        #tbentradas :is(th, td):nth-last-child(2) {
+            display: none;
+        }
+    }
+
+    @container (max-width: 480px) {
+        #tbentradas :is(th, td):is(:nth-child(3), :nth-last-child(4)) {
+            display: none;
+        }
+
+        /* El buscador, en lo que mide su mitad del renglón. */
+        #entradas #tableWrap .dataTables_filter label {
+            display: flex;
+            align-items: center;
+        }
+
+        #entradas #tableWrap .dataTables_filter input {
+            flex: 1;
+            width: auto;
+            min-width: 0;
+        }
+    }
+}
+
+/* De pie: el visor en su medida, y el título sin su segunda línea cuando está abierto. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+    #entradas #detailPanel {
+        max-width: min(310px, 37.8vw);
+    }
+
+    #entradas #detailPanel .px-4 {
+        padding-left: 12px !important;
+        padding-right: 12px !important;
+    }
+
+    #entradas #mainPanel > #viewHeader {
+        container-type: inline-size;
+        padding-left: 14px !important;
+        padding-right: 14px !important;
+    }
+
+    @container (max-width: 480px) {
+        #entradas #viewHeader h1 {
+            font-size: var(--inv-titulo) !important;
+        }
+
+        #entradas #viewHeader h1 + p {
+            display: none;
+        }
+    }
+}
+
+/* La captura de Entradas en tablet. Los totales de una compra bajan de renglón si no caben. */
+@media (min-width: 744px) and (max-width: 1199.98px) {
+    #entradaFormModal_panel > .px-5 {
+        padding-left: 18px !important;
+        padding-right: 18px !important;
+    }
+
+    #entradaFormModal_configGrid select {
+        padding-right: 21px !important;
+    }
+
+    #entradaFormModal_panel > .cs-captura-resumen {
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        white-space: nowrap;
+    }
+
+    #entradaFormModal_resCostos {
+        margin-left: auto;
+    }
+
+    /* Los costos del renglón, con lugar para «1,234.50». */
+    #entradaFormModal_listaProductos input[type="number"] {
+        padding-left: 19px !important;
+        padding-right: 6px !important;
+    }
+}
+
+/* Acostada: los datos en un renglón, cada uno con lo que pide su texto. Con Almacén a la vista
+   son más y van en dos. */
+@media (min-width: 1024px) and (max-width: 1199.98px) {
+    #entradaFormModal_configGrid {
+        column-gap: 8px !important;
+    }
+
+    #entradaFormModal_configGrid:is(.grid-cols-5, .grid-cols-6) :is(select, input) {
+        font-size: 13px !important;
+        text-overflow: ellipsis;
+    }
+
+    #entradaFormModal_configGrid label {
+        white-space: nowrap;
+    }
+
+    #entradaFormModal_configGrid.grid-cols-5 {
+        grid-template-columns: 19fr 18fr 12fr 12fr 12fr;
+    }
+
+    #entradaFormModal_configGrid.grid-cols-6 {
+        grid-template-columns: 196fr 190fr 96fr 126fr 202fr 110fr;
+    }
+
+    /* Sin esto la fecha no baja de su ancho natural y se lo quita a los demás. */
+    #entradaFormModal_configGrid > * {
+        min-width: 0;
+    }
+
+    #entradaFormModal_configGrid input[type="date"] {
+        padding-left: 10px !important;
+        padding-right: 8px !important;
+    }
+
+    #entradaFormModal_configGrid:has(> #entradaFormModal_cellAlmacen:not(.hidden)) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    #entradaFormModal_configGrid.grid-cols-7:has(> #entradaFormModal_cellAlmacen:not(.hidden)) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+/* De pie: los datos en renglones de tres cuando son más de cuatro, la lista sin la columna SKU
+   (pasa debajo del nombre) y la nota en su propio renglón. */
+.ef-sku-junto {
+    display: none;
+}
+
+@media (min-width: 744px) and (max-width: 1023.98px) {
+    #entradaFormModal_configGrid.grid-cols-4 {
+        grid-template-columns: 10fr 13fr 10fr 9fr;
+    }
+
+    #entradaFormModal_configGrid:is(.grid-cols-5, .grid-cols-6, .grid-cols-7) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    #entradaFormModal_listaProductos :is(th, td):first-child {
+        display: none;
+    }
+
+    #entradaFormModal_listaProductos .ef-sku-junto {
+        display: inline;
+    }
+
+    #entradaFormModal_listaProductos :is(th, td).px-5 {
+        padding-left: 7px !important;
+        padding-right: 7px !important;
+    }
+
+    #entradaFormModal_listaProductos .truncate {
+        white-space: normal;
+    }
+
+    /* Las columnas de números, a su medida: lo que sobra es para el nombre del producto. */
+    #entradaFormModal_listaProductos th {
+        letter-spacing: 0;
+    }
+
+    #entradaFormModal_listaProductos :is(th, td).w-32 {
+        width: 84px;
+    }
+
+    #entradaFormModal_listaProductos :is(th, td).w-28 {
+        width: 94px;
+    }
+
+    #entradaFormModal_listaProductos :is(th, td).w-24 {
+        width: 78px;
+    }
+
+    #entradaFormModal_pie {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    #entradaFormModal_pie > :first-child {
+        flex: 1 0 100%;
+    }
 }
 
 /* Un dato resaltado con el color del tema (Entradas: el folio del aviso y el tipo del

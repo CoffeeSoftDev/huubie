@@ -213,12 +213,12 @@ class Products extends Templates {
 
     /*  Arriba, siempre a la vista, qué es el producto (layoutIdentity). Debajo
         dos pestañas (layoutTabs): Venta, de secPrice a la descripción, e
-        Inventario, de «Lleva inventario» al final. El orden del json manda. */
+        Inventario, de «Unidad» al final. El orden del json manda. */
     jsonForm(options, row = {}) {
-        // Uno nuevo arranca en «Todas las sucursales», como venían los de la Matriz.
+        // Uno nuevo arranca en «Todas las sucursales», como venían los de la Matriz, y llevando inventario (21/12/2026).
         const data = {
             name: '', scope: 'company', kind: 'product', sku: '', barcode: '', category_id: '', subcategory_id: '',
-            price: '', cost: '', description: '', sell_pos: 1, in_catalog: 0, is_inventoriable: 0,
+            price: '', cost: '', description: '', sell_pos: 1, in_catalog: 0, is_inventoriable: 1,
             unit_id: '', shelf_life_days: '', warehouse_area_id: '', stock_min: '', stock_max: '', track_lots: 0,
             ...row
         };
@@ -251,21 +251,21 @@ class Products extends Templates {
             { id: 'cost', lbl: 'Costo', tipo: 'number', icon: 'dollar-sign', min: 0, step: '0.01', ph: '0.00', class: half, value: data.cost },
 
             // cp-choice: el apagador se pinta como tarjeta con ícono, explicación y palomita (layoutChoices).
-            this.formSection('secChannels', 'Se vende en'),
-            { id: 'sell_pos', lbl: 'POS', tipo: 'switch', class: `${half} cp-switch cp-choice`, value: data.sell_pos },
-            { id: 'in_catalog', lbl: 'Catálogo en línea', tipo: 'switch', class: `${half} cp-switch cp-choice`, value: data.in_catalog },
+            // «Lleva inventario» va aquí y no en su pestaña: ahí se pasaba de largo.
+            this.formSection('secChannels', 'Venta e inventario'),
+            { id: 'sell_pos', lbl: 'POS', tipo: 'switch', class: `${third} cp-switch cp-choice`, value: data.sell_pos },
+            { id: 'in_catalog', lbl: 'Catálogo en línea', tipo: 'switch', class: `${third} cp-switch cp-choice`, value: data.in_catalog },
+            { id: 'is_inventoriable', lbl: 'Lleva inventario', tipo: 'switch', class: `${third} cp-switch cp-choice`, value: data.is_inventoriable },
             { id: 'description', lbl: 'Descripción', tipo: 'textarea', rows: 2, maxlength: 1000, class: 'w-full', value: data.description },
 
             // -- Pestaña Inventario --
             // Todo lo que usa Inventarios. Sin «Lleva inventario» el área, el mínimo,
             // el máximo y los lotes se guardan pero no se usan (bindInventory los apaga).
-            // «Lleva inventario» va abajo, junto a «Lote y caducidad».
             { id: 'unit_id', lbl: 'Unidad', tipo: 'select', empty: 'Sin unidad', class: half, data: options.units, value: data.unit_id },
             { id: 'warehouse_area_id', lbl: 'Dónde se guarda', tipo: 'select', empty: 'Sin área', class: half, data: options.areas, value: data.warehouse_area_id },
             { id: 'shelf_life_days', lbl: 'Vida útil (días)', tipo: 'number', min: 0, step: '1', ph: 'Opcional', class: third, value: data.shelf_life_days },
             { id: 'stock_min', lbl: 'Mínimo', tipo: 'number', min: 0, step: '0.001', ph: '0', class: third, value: data.stock_min },
             { id: 'stock_max', lbl: 'Máximo', tipo: 'number', min: 0, step: '0.001', ph: 'Sin máximo', class: third, value: data.stock_max },
-            { id: 'is_inventoriable', lbl: 'Lleva inventario', tipo: 'switch', class: `${half} cp-switch cp-choice`, value: data.is_inventoriable },
             { id: 'track_lots', lbl: 'Lote y caducidad', tipo: 'switch', class: `${half} cp-switch cp-choice`, value: data.track_lots }
         ];
     }
@@ -371,22 +371,31 @@ class Products extends Templates {
     }
 
     /*  Un servicio no se cuenta: se apaga «Lleva inventario» y no se deja
-        prender. Sin inventario, el área, el mínimo, el máximo y los lotes se
-        ven tenues y no se tocan (el ctrl tampoco los guarda). */
+        prender; al volver a Producto regresa como estaba. Sin inventario, el
+        área, el mínimo, el máximo y los lotes se ven tenues y no se tocan (el
+        ctrl tampoco los guarda): el apagador está en la pestaña Venta y al
+        pasar el ratón lo dicen. */
     bindInventory() {
         const modal  = $('#modalProduct');
         const fields = '#warehouse_area_id, #stock_min, #stock_max, #track_lots';
+        const stock  = modal.find('#is_inventoriable');
+
+        let before = stock.is(':checked');
 
         const sync = () => {
             const service = modal.find('#kind').val() === 'service';
+            const locked  = stock.prop('disabled');
 
-            if (service) modal.find('#is_inventoriable').prop('checked', false);
+            if (service && !locked) before = stock.is(':checked');
+            if (service !== locked) stock.prop('checked', service ? false : before);
 
-            modal.find('#is_inventoriable').prop('disabled', service);
+            stock.prop('disabled', service);
 
-            const on = modal.find('#is_inventoriable').is(':checked');
+            const on   = stock.is(':checked');
+            const rows = modal.find(fields).prop('disabled', !on).closest('.flex-wrap > div').toggleClass('cp-off', !on);
 
-            modal.find(fields).prop('disabled', !on).closest('.flex-wrap > div').toggleClass('cp-off', !on);
+            if (on) rows.removeAttr('title');
+            else rows.attr('title', service ? 'Un servicio no lleva inventario.' : 'Enciende «Lleva inventario» en la pestaña Venta.');
         };
 
         modal.on('change', '#kind, #is_inventoriable', sync);

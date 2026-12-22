@@ -21,7 +21,7 @@ class ctrl extends coreCatalogo {
 
             return [
                 'id'              => $id,
-                'Tipo'            => $this->badge($o['name'], $o['color_hex'], null, $o['icon']),
+                'Tipo'            => $this->sortCell($id, $o['active'], $this->badge($o['name'], $o['color_hex'], null, $o['icon'])),
                 'Código'          => $this->codeCell($o['code']),
                 'Pide proveedor'  => $this->yesNo($o['requires_supplier']),
                 'Nace pendiente'  => $this->yesNo($o['starts_pending']),
@@ -99,6 +99,11 @@ class ctrl extends coreCatalogo {
 
             return $this->ok($active === 1 ? 'Tipo de entrada activado.' : 'Tipo de entrada dado de baja. Lo reactivas desde «Inactivos».');
         }, 'No se pudo cambiar el tipo de entrada.');
+    }
+
+    // El orden de los selects de Entradas; «Nueva entrada» abre con el primero.
+    public function orderTipos() {
+        return $this->saveOrder('inflow_origin');
     }
 
     // Uno del sistema solo cambia nombre, descripción, ícono y color.

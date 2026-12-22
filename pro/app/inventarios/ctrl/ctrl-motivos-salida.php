@@ -21,7 +21,7 @@ class ctrl extends coreCatalogo {
 
             return [
                 'id'        => $id,
-                'Motivo'    => $this->badge($r['name'], $r['color_hex'], null, $r['icon']),
+                'Motivo'    => $this->sortCell($id, $r['active'], $this->badge($r['name'], $r['color_hex'], null, $r['icon'])),
                 'Código'    => $this->codeCell($r['code']),
                 'Es merma'  => $this->yesNo($r['is_loss']),
                 'Estado'    =>$system ? $this->systemCell() : $this->activeCell($r['active']),
@@ -98,6 +98,11 @@ class ctrl extends coreCatalogo {
 
             return $this->ok($active === 1 ? 'Motivo activado.' : 'Motivo dado de baja. Lo reactivas desde «Inactivos».');
         }, 'No se pudo cambiar el motivo.');
+    }
+
+    // El orden de los selects de Salidas; «Nueva Salida» abre con el primero.
+    public function orderMotivos() {
+        return $this->saveOrder('outflow_reason');
     }
 
     // Uno del sistema solo cambia nombre, descripción, ícono y color.

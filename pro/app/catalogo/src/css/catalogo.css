@@ -117,7 +117,8 @@ a.cp-btn-icon--danger:hover {
 /* -- Orden manual (primera columna de Métodos de pago) --
    La agarradera (seis puntos) va antes del distintivo del método. Se
    arrastra la fila tomándola de ahí (PaymentMethods.bindSort, SortableJS).
-   Las plantillas llevan un hueco del mismo ancho. */
+   Las plantillas llevan un hueco del mismo ancho. La usan también Tipos de
+   entrada y Motivos de salida del Catálogo de insumos (sortableTab). */
 .cp-orden-hueco {
     flex: 0 0 26px;
 }
@@ -152,12 +153,16 @@ a.cp-btn-icon--danger:hover {
 }
 
 /* La fila que se arrastra deja su hueco marcado con el color de la marca. */
-#tbPaymentMethods tr.cp-orden-fantasma > td {
+#tbPaymentMethods tr.cp-orden-fantasma > td,
+#tbTiposEntrada tr.cp-orden-fantasma > td,
+#tbMotivosSalida tr.cp-orden-fantasma > td {
     background: rgb(var(--brand-600, 192 90 64) / .08) !important;
 }
 
 /* Mientras se guarda el orden la tabla no se toca. */
-#tbPaymentMethods.cp-orden-guardando {
+#tbPaymentMethods.cp-orden-guardando,
+#tbTiposEntrada.cp-orden-guardando,
+#tbMotivosSalida.cp-orden-guardando {
     opacity: .6;
     pointer-events: none;
 }

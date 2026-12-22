@@ -137,7 +137,10 @@ class Insumos extends Templates {
                 id: 'supply_group_id', lbl: 'Grupo de insumos', tipo: 'select', empty: 'Sin grupo', class: half, data: options.groups, value: d.supply_group_id,
                 help: options.groups.length ? '' : 'Los grupos se dan de alta en la pestaña «Grupos».'
             },
-            { id: 'sku', lbl: 'SKU', tipo: 'text', icon: 'hash', maxlength: 80, ph: 'Opcional', class: half, value: d.sku },
+            {
+                id: 'sku', lbl: 'SKU', tipo: 'text', icon: 'hash', maxlength: 80, ph: 'Automático', class: half, value: d.sku,
+                help: d.sku ? '' : 'Vacío, se genera al guardar: HAR-0001.'
+            },
             { id: 'photoField', tipo: 'html', class: 'w-full', html: photoFieldHtml() },
             { id: 'description', lbl: 'Descripción', tipo: 'textarea', rows: 2, maxlength: 1000, ph: 'Opcional', class: 'w-full', value: d.description },
 

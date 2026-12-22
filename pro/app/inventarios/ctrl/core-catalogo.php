@@ -65,13 +65,17 @@ class coreCatalogo extends core {
 
     // COMPRA_SP a partir de «Compra sin proveedor», sin repetirse en la empresa.
     protected function codeFrom($table, $name) {
-        $base = strtr(mb_strtoupper($name, 'UTF-8'), ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N']);
-        $base = substr(trim(preg_replace('/[^A-Z0-9]+/', '_', $base), '_'), 0, 24) ?: 'TIPO';
+        $base = substr(trim(preg_replace('/[^A-Z0-9]+/', '_', $this->plainUpper($name)), '_'), 0, 24) ?: 'TIPO';
         $code = $base;
 
         for ($n = 2; $this->qCatalogTaken($table, 'code', $code, $this->companyId(), 0); $n++) $code = $base . '_' . $n;
 
         return $code;
+    }
+
+    // «Lácteos» -> «LACTEOS».
+    protected function plainUpper($text) {
+        return strtr(mb_strtoupper($text, 'UTF-8'), ['Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N']);
     }
 
     // -- Almacenes --
@@ -85,6 +89,36 @@ class coreCatalogo extends core {
         );
 
         return array_map('intval', array_column($rows, 'id'));
+    }
+
+    // -- Orden manual (Tipos de entrada y Motivos de salida) --
+
+    /*  Guarda el orden de los activos (sortableTab en catalogo.js), renumerados
+        1, 2, 3… ids: los de la tabla, separados por coma. Los que no son de la
+        empresa se ignoran y los que falten quedan al final. */
+    protected function saveOrder($table) {
+        $fail = $this->needSave(1);
+        if ($fail) return $fail;
+
+        $sort  = array_map('intval', array_column($this->qCatalogRows($table, $this->companyId(), 1), 'sort_order', 'id'));
+        $given = array_map('intval', explode(',', $this->post('ids')));
+        $order = array_values(array_unique(array_intersect($given, array_keys($sort))));
+
+        if (!$order) return $this->fail(400, 'El orden no es válido. Recarga la tabla e inténtalo de nuevo.');
+
+        $order = array_merge($order, array_values(array_diff(array_keys($sort), $order)));
+
+        return $this->attempt(function () use ($table, $sort, $order) {
+            $this->transaction(function () use ($table, $sort, $order) {
+                foreach ($order as $i => $id) {
+                    if ($sort[$id] === $i + 1) continue;
+
+                    $this->must($this->qCatalogUpdate($table, ['sort_order'], [$i + 1, $id]), 'saveOrder');
+                }
+            });
+
+            return $this->ok('Orden actualizado.');
+        }, 'No se pudo cambiar el orden.');
     }
 
     // -- Contadores de las pestañas --
@@ -188,7 +222,8 @@ class coreCatalogo extends core {
         $paths = [
             'pencil'       => '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
             'toggle-right' => '<rect width="20" height="12" x="2" y="6" rx="6" ry="6"/><circle cx="16" cy="12" r="2"/>',
-            'toggle-left'  => '<rect width="20" height="12" x="2" y="6" rx="6" ry="6"/><circle cx="8" cy="12" r="2"/>'
+            'toggle-left'  => '<rect width="20" height="12" x="2" y="6" rx="6" ry="6"/><circle cx="8" cy="12" r="2"/>',
+            'grip-vertical' => '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>'
         ];
 
         return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
@@ -228,6 +263,16 @@ class coreCatalogo extends core {
         columna menos y DataTables la rechaza. */
     protected function noActions() {
         return [['class' => 'inline-block w-[30px] h-[30px]', 'aria-hidden' => 'true']];
+    }
+
+    // La agarradera para arrastrar la fila antes de $html: solo en los activos y con la casilla editar.
+    protected function sortCell($id, $active, $html) {
+        if ((int) $active !== 1 || !$this->can('update')) return $html;
+
+        return '<div class="flex items-center gap-2">'
+             . '<span class="cp-orden-grip" data-id="' . (int) $id . '" role="button" aria-label="Arrastra para cambiar el orden">' . $this->lucideSvg('grip-vertical') . '</span>'
+             . $html
+             . '</div>';
     }
 
     protected function activeCell($active) {

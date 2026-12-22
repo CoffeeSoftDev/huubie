@@ -204,7 +204,7 @@ class App extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No hay movimientos con los filtros aplicados',
             emptyIcon:    'icon-history',
             data

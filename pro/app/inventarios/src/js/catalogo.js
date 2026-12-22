@@ -233,7 +233,7 @@ function newButtonField(id, text, onClick) {
 
 // La tabla de cada pestaña, como las del Catálogo de venta.
 function tableAttr(id, center = [], right = []) {
-    return { id, theme: 'light', f_size: 12, design: 'flowbite', striped: true, center, right };
+    return { id, theme: 'light', f_size: INV_F_SIZE, design: 'flowbite', striped: true, center, right };
 }
 
 /*  Las insignias traen su ícono como <i data-lucide>: DataTables saca del
@@ -243,6 +243,39 @@ function lucideOnDraw(containerId) {
     $(`#${containerId}`)
         .off('draw.dt.lucide')
         .on('draw.dt.lucide', () => { if (window.lucide) lucide.createIcons(); });
+}
+
+// -- Orden manual (Tipos de entrada y Motivos de salida) --
+/*  Se arrastra la fila por su agarradera, como en Métodos de pago del Catálogo
+    de venta. El ctrl la pinta solo en los activos y con la casilla editar. Ese
+    orden es el de los selects de Entradas y Salidas: el primero abre elegido.
+    Estas tablas van sin DataTable (como en inventory): se ve la lista completa,
+    sin páginas ni orden por columna que se confunda con el guardado. */
+function sortableTab(tab, tableId, opc) {
+    const body = $(`#${tableId} tbody`);
+
+    if (!body.find('.cp-orden-grip').length || typeof Sortable === 'undefined') return;
+
+    Sortable.create(body[0], {
+        handle: '.cp-orden-grip',
+        animation: 150,
+        ghostClass: 'cp-orden-fantasma',
+        onEnd: (e) => {
+            if (e.oldIndex !== e.newIndex) saveOrder(tab, tableId, opc);
+        }
+    });
+}
+
+// Sin aviso de éxito: la tabla recargada ya enseña el orden nuevo.
+async function saveOrder(tab, tableId, opc) {
+    const table = $(`#${tableId}`).addClass('cp-orden-guardando');
+    const ids   = table.find('.cp-orden-grip').map((_, el) => $(el).data('id')).get().join(',');
+
+    const response = await useFetch({ url: tab._link, data: { opc, ids } });
+
+    if (!response || response.status != 200) notify(response);
+
+    tab.ls();
 }
 
 // Título de sección dentro de un csModal: un bloque 'html', no viaja en los values.

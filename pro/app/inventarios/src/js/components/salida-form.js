@@ -118,7 +118,7 @@ class SalidaForm {
                         <i data-lucide="package-minus" class="w-5 h-5 text-white"></i>
                     </div>
                     <div>
-                        <h3 id="${o.id}_title" class="text-sm font-bold text-gray-800">${this.esc(o.labels.title)}</h3>
+                        <h3 id="${o.id}_title" class="text-lg font-bold text-gray-800 leading-tight">${this.esc(o.labels.title)}</h3>
                         <p class="text-[11px] text-gray-500">${this.esc(o.labels.subtitle)}</p>
                     </div>
                 </div>

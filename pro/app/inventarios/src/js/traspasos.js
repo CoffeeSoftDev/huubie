@@ -201,7 +201,7 @@ class Traspasos extends Templates {
             extends:      true,
             scrollable:   false,
             striped:      true,
-            f_size:       12,
+            f_size:       INV_F_SIZE,
             emptyMessage: 'No se encontraron traspasos con los filtros aplicados',
             emptyIcon:    'icon-arrow-left-right',
             data

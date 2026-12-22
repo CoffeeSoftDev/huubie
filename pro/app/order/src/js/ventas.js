@@ -3111,7 +3111,7 @@ class SalePay extends OrderPay {
     paidLabel()    { return 'Venta pagada completamente'; }
     paidShort()    { return 'Venta pagada.'; }
     keyOnSettled() { return false; }
-    fillsBalance() { return true; }    // Abre con Efectivo cubriendo el total: el caso común cobra sin escribir.
+    fillsBalance() { return false; }   // Abre vacía (21/12/2026): el importe se escribe o se toca una forma. Ctrl + Enter sigue cobrando efectivo exacto.
     originLabel()  { return 'Origen de la venta'; }
 
     // -- Cuentas --
@@ -3192,6 +3192,8 @@ class SalePay extends OrderPay {
         if (c.mode === 'credit' && c.dueDate !== '' && c.dueDate < today)         return 'La fecha de pago no puede ser de un día pasado.';
 
         if (!c.mode && c.short > 0.005) {
+            if (c.applied <= 0) return `Escribe cuánto paga el cliente${this.account ? ' o elige cómo queda el saldo' : ''}.`;
+
             return `Faltan ${money(c.short)} por cobrar. Escríbelos en otra forma de pago${this.account ? ' o elige cómo queda el saldo' : ''}.`;
         }
 
@@ -3240,6 +3242,7 @@ class SalePay extends OrderPay {
         else if (c.layawayShort > 0.005)                    st = ['is-bad', 'Anticipo mínimo', money(c.layawayMin), `Faltan ${money(c.layawayShort)}`];
         else if (c.credit > 0.005)                          st = ['is-info', 'A crédito', money(c.credit), c.dueDate ? `Paga antes del ${this.dayText(c.dueDate)}` : `Lo debe ${this.o.customer}`];
         else if (c.mode === 'layaway')                      st = ['is-info', 'Apartado · resta', money(c.rest), this.validDay(c.pickup) ? `Se entrega al liquidar · recoger antes del ${this.dayText(c.pickup)}` : 'Elige hasta qué día se aparta'];
+        else if (c.short > 0.005 && c.applied <= 0)         st = ['', 'Sin monto', '', this.account ? 'Escribe cuánto paga o elige cómo queda el saldo' : 'Escribe cuánto paga el cliente'];
         else if (c.short > 0.005)                           st = ['is-bad', 'Faltan', money(c.short), this.account ? 'Agrega otra forma o elige cómo queda el saldo' : 'Agrega otra forma de pago'];
         else if (c.change > 0.005)                          st = ['is-ok', 'Cambio', money(c.change), tail];
         else if (c.payments.length === 1 && c.cashPaid > 0) st = ['is-ok', 'Efectivo exacto', '', tail];

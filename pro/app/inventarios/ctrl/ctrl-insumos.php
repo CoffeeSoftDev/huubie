@@ -118,11 +118,13 @@ class ctrl extends coreCatalogo {
 
         // La foto se nombra con el id: primero el insumo y luego la foto, todo o nada.
         return $this->attempt(function () use ($in, $ficha, $photo) {
-            $this->transaction(function () use ($in, $ficha, $photo) {
+            $sku = $this->transaction(function () use ($in, $ficha, $photo) {
+                $sku = $in['sku'] ?? $this->nextSku($ficha['supply_group_id']);
+
                 $this->must($this->qCreateItem(
                     ['name', 'description', 'sku', 'kind', 'unit_id', 'price', 'cost', 'shelf_life_days',
                      'is_custom', 'is_inventoriable', 'sell_pos', 'in_catalog', 'company_id', 'branch_id', 'active'],
-                    [$in['name'], $in['description'], $in['sku'], 'supply', $in['unit_id'], 0, $in['cost'], $in['shelf_life_days'],
+                    [$in['name'], $in['description'], $sku, 'supply', $in['unit_id'], 0, $in['cost'], $in['shelf_life_days'],
                      0, 1, 0, 0, $this->companyId(), $this->branchId(), 1]
                 ), 'addInsumo');
 
@@ -131,9 +133,11 @@ class ctrl extends coreCatalogo {
                 $this->fichaSave($id, $this->companyId(), $ficha);
 
                 if ($photo['b64'] !== '') $this->must($this->qUpdateItem(['image'], [$this->writePhoto($id, $photo['b64'], 'insumos'), $id]), 'addInsumo/image');
+
+                return $sku;
             });
 
-            return $this->ok('Insumo dado de alta. Ya sale en Entradas, Salidas, Traspasos y Stock.');
+            return $this->ok("Insumo dado de alta con el SKU {$sku}. Ya sale en Entradas, Salidas, Traspasos y Stock.");
         }, 'No se pudo guardar el insumo.');
     }
 
@@ -156,22 +160,23 @@ class ctrl extends coreCatalogo {
         if (isset($photo['status'])) return $photo;
 
         return $this->attempt(function () use ($id, $in, $ficha, $photo, $current) {
-            $image = $this->transaction(function () use ($id, $in, $ficha, $photo, $current) {
+            [$image, $sku] = $this->transaction(function () use ($id, $in, $ficha, $photo, $current) {
+                $sku   = $in['sku'] ?? $this->nextSku($ficha['supply_group_id']);
                 $image = $this->nextPhoto($id, $photo, $current['image'], 'insumos');
 
                 $this->must($this->qUpdateItem(
                     ['name', 'description', 'image', 'sku', 'unit_id', 'cost', 'shelf_life_days', 'updated_at = NOW()'],
-                    [$in['name'], $in['description'], $image, $in['sku'], $in['unit_id'], $in['cost'], $in['shelf_life_days'], $id]
+                    [$in['name'], $in['description'], $image, $sku, $in['unit_id'], $in['cost'], $in['shelf_life_days'], $id]
                 ), 'editInsumo');
 
                 $this->fichaSave($id, $this->companyId(), $ficha);
 
-                return $image;
+                return [$image, $sku];
             });
 
             if ($image !== $current['image']) $this->dropPhoto($current['image'], $id);
 
-            return $this->ok('Cambios guardados.');
+            return $this->ok($in['sku'] === null ? "Cambios guardados. Su SKU es {$sku}." : 'Cambios guardados.');
         }, 'No se pudo guardar el insumo.');
     }
 
@@ -200,6 +205,27 @@ class ctrl extends coreCatalogo {
 
             return $this->ok($active === 1 ? 'Insumo activado.' : 'Insumo dado de baja. Lo reactivas desde «Inactivos».');
         }, 'No se pudo cambiar el insumo.');
+    }
+
+    // -- SKU automático --
+
+    /*  Sin SKU escrito se le pone el que sigue: tres letras del grupo y un
+        consecutivo de la empresa (Harinas -> HAR-0001). Sin grupo, INS-0001.
+        Cambiarlo de grupo después no cambia su SKU: puede ir ya en etiquetas.
+        Dentro de transaction() y antes de leer nada más en ella. */
+    private function nextSku($groupId) {
+        if (!$this->qLockSku($this->companyId())) throw new RuntimeException('nextSku: la numeración sigue ocupada');
+
+        $prefix = $this->skuPrefix($groupId);
+
+        return $prefix . '-' . str_pad((string) ($this->qLastSkuNumber($this->companyId(), $prefix) + 1), 4, '0', STR_PAD_LEFT);
+    }
+
+    private function skuPrefix($groupId) {
+        $groups  = array_column($this->fichaGroups($this->companyId(), (int) $groupId), 'valor', 'id');
+        $letters = preg_replace('/[^A-Z]/', '', $this->plainUpper($groups[(int) $groupId] ?? ''));
+
+        return $letters === '' ? 'INS' : substr(str_pad($letters, 3, 'X'), 0, 3);
     }
 
     // -- Auxiliares --

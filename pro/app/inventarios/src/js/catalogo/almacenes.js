@@ -62,7 +62,7 @@ class Almacenes extends Templates {
         notify(res);
 
         if (res && res.status == 200) this.inflowWarehouse = value;
-        else $sel.val(this.inflowWarehouse || '1');
+        else $sel.val(this.inflowWarehouse || '0');
     }
 
     // Columnas: Almacén, Sucursal, Por defecto, Principal, Mueve inventario, Existencia, Estado.

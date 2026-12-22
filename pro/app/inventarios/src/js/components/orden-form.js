@@ -96,8 +96,8 @@ class OrdenForm extends EntradaForm {
         const style = document.createElement('style');
         style.id          = 'ordenFormStyles';
         style.textContent = `
-            #${id} :is(div, span):has(> .ef-kbd) { font-size: 11px; color: #6B7280; }
-            #${id} .ef-kbd { height: 17px; padding: 0 5px; font-size: 10px; font-weight: 500; color: #6B7280; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; }
+            #${id} :is(div, span):has(> .ef-kbd) { font-size: var(--inv-apoyo); color: #6B7280; }
+            #${id} .ef-kbd { height: 17px; padding: 0 5px; font-size: 11px; font-weight: 500; color: #6B7280; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; }
             #${id}_buscarProducto { padding-right: 0.75rem; }
             #${id}_panel :is(.px-5, .px-\\[18px\\]) { padding-left: 12px !important; padding-right: 12px !important; }
             @media (min-width: 640px) { #${id}_buscarProducto { padding-right: 12rem; } }
@@ -265,7 +265,7 @@ class OrdenForm extends EntradaForm {
 
     // Sin stock. Ancho fijo para que las columnas no se muevan al teclear una cantidad.
     // La requisición es una hoja de cálculo con el formato de las tablas de CoffeeSoft en
-    // tema claro (createCoffeeTable3): letra de 12 px y borde redondeado, sin sombra ni
+    // tema claro (createCoffeeTable3): letra del módulo (--inv-texto) y borde redondeado, sin sombra ni
     // filas sombreadas, con el encabezado en el color del tema (terracota); como en Excel,
     // lleva líneas entre columnas y el número de fila. Columnas: #, Producto (se escribe),
     // Cantidad y Unidad al centro (la unidad se elige) y Observación. Siempre termina en una
@@ -277,11 +277,11 @@ class OrdenForm extends EntradaForm {
     renderProductsTable() {
         const m = this.conMontos();
         if (!m) {
-            const th = 'px-2 py-2 bg-blue-600 text-white font-semibold text-center border-r border-white/20 last:border-r-0';
+            const th = 'px-2 py-2 text-xs bg-blue-600 text-white font-semibold text-center border-r border-white/20 last:border-r-0';
             return `
             <div class="px-5 pt-[12px]">
                 <div class="rounded-lg border border-gray-200 overflow-clip">
-                    <table class="w-full table-fixed border-separate border-spacing-0 [&>tbody>tr:last-child>td]:border-b-0" style="font-size:12px">
+                    <table class="w-full table-fixed border-separate border-spacing-0 [&>tbody>tr:last-child>td]:border-b-0" style="font-size:var(--inv-texto)">
                         <thead class="sticky top-0 z-10">
                             <tr>
                                 <th class="${th} w-10">#</th>
@@ -525,7 +525,7 @@ class OrdenForm extends EntradaForm {
         return {
             td:    'p-0 align-middle border-b border-r border-gray-200 focus-within:outline focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-blue-600',
             campo: 'block w-full px-2 py-2 leading-[18px] bg-transparent border-0 rounded-none outline-none shadow-none focus:ring-0',
-            letra: 'font-size:12px !important'
+            letra: 'font-size:var(--inv-texto) !important'
         };
     }
 
@@ -806,18 +806,7 @@ class OrdenForm extends EntradaForm {
 
     // -- Coincidencias --
 
-    // Palabras que no sirven para buscar: «aceite de oliva» busca por aceite y oliva.
-    static get VACIAS() {
-        return ['de', 'del', 'la', 'las', 'el', 'los', 'con', 'sin', 'para', 'por', 'y', 'a', 'al', 'en', 'un', 'una'];
-    }
-
-    // Palabras para comparar: sin acentos ni mayúsculas y con números y letras separados
-    // («355ml» = 355 ml, «3lt» = 3 lt).
-    palabras(texto) {
-        return this.normTxt(texto).replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').split(' ').filter(Boolean);
-    }
-
-    // Las que buscan: sin «de», «la»... y de al menos dos letras (los números siempre).
+    // Las palabras que buscan (`palabras`, `VACIAS` y `distanciaLetras` son de EntradaForm): sin «de», «la»... y de al menos dos letras (los números siempre).
     palabrasClave(texto) {
         return this.palabras(texto).filter(w => !OrdenForm.VACIAS.includes(w) && (w.length >= 2 || /^\d+$/.test(w)));
     }
@@ -833,39 +822,16 @@ class OrdenForm extends EntradaForm {
 
     // La palabra tal cual o su plural (3), lo escrito completo al inicio de una palabra del
     // producto (2: «acei» → aceite) o la palabra completa con un error de dedo (1:
-    // «mermlada» → mermelada; ver toleranciaHoja). Se compara contra la palabra entera y no
+    // «mermlada» → mermelada; ver toleranciaPalabra). Se compara contra la palabra entera y no
     // contra su inicio: así «bimbo» no encuentra BIMBUEÑUELOS.
     puntosPalabra(w, palabras) {
         const plural = (a, b) => a === `${b}s` || a === `${b}es`;
         if (palabras.some(x => x === w || plural(w, x) || plural(x, w))) return 3;
         if (w.length >= 3 && !/^\d+$/.test(w) && palabras.some(x => x.startsWith(w))) return 2;
 
-        const tope = this.toleranciaHoja(w);
+        const tope = this.toleranciaPalabra(w);
         if (tope && palabras.some(x => !/^\d+$/.test(x) && Math.abs(x.length - w.length) <= tope && this.distanciaLetras(w, x) <= tope)) return 1;
         return 0;
-    }
-
-    // Errores de dedo que se le perdonan a una palabra según su largo: ninguno con menos de
-    // 4 letras ni en los números, uno hasta 7 letras y dos desde 8.
-    toleranciaHoja(w) {
-        if (w.length < 4 || /^\d+$/.test(w)) return 0;
-        return w.length >= 8 ? 2 : 1;
-    }
-
-    // Letras que hay que cambiar, poner, quitar o voltear (dos juntas) para pasar de una
-    // palabra a otra: «mermlada» → mermelada = 1, «ligth» → light = 1.
-    distanciaLetras(a, b) {
-        const d = [];
-        for (let i = 0; i <= a.length; i++) d[i] = [i];
-        for (let j = 0; j <= b.length; j++) d[0][j] = j;
-
-        for (let i = 1; i <= a.length; i++) {
-            for (let j = 1; j <= b.length; j++) {
-                d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-                if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-            }
-        }
-        return d[a.length][b.length];
     }
 
     // Los productos del Catálogo que encuentran más palabras de lo escrito (los que

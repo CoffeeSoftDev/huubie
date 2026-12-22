@@ -11,7 +11,7 @@ require_once __DIR__ . '/core-inventarios.php';
     nombres de inventory (lsEntradas, showEntradas, getEntrada, saveEntrada...).
 
     Suma al almacén al guardarse; la Producción nace Pendiente y suma cuando
-    alguien con «Editar» la confirma (con lo que de verdad salió).
+    alguien con «Editar» la confirma (si salió otra cantidad, antes se edita).
 
     Casillas: show (ver), create (capturar), producir (capturar producción),
     update (confirmar producción), cancel (cancelar, pide contraseña),
@@ -33,7 +33,7 @@ class ctrl extends core {
             // De quién es el borrador de la captura (se guarda en el navegador).
             'user_id'          => $this->userId(),
             'sucursales'       => $this->branchOptions(),
-            // «Nueva entrada» › Sucursal destino: elegir otra cambia la sucursal de la barra.
+            // «Nueva entrada» › Destino: elegir otra cambia la sucursal de la barra.
             'destinos'         => $this->allowedBranchOptions(),
             // 0 = «Nueva entrada» no pide almacén (Catálogo de insumos › Almacenes).
             'ver_almacen'      => $this->qInflowShowWarehouse($this->companyId()),
@@ -132,8 +132,7 @@ class ctrl extends core {
                 'Folio'           => ['html' => $this->folioLink($r['folio'], $open)],
                 'Fecha'           => $this->dateTime($r['operation_date'], $r['created_at']),
                 'Tipo de entrada' => $this->badge($r['origin'] ?: 'Sin tipo', $r['origin_color'], null, $r['origin_icon']),
-                'Sucursal'        => h($r['branch'] ?: '-'),
-                'Origen'          => $this->placeCell($r['warehouse'], $r['area'])
+                'Sucursal'        => h($r['branch'] ?: '-')
             ];
 
             // Producción no enseña costos (ni aquí, ni en la captura, ni en el detalle).
@@ -147,11 +146,6 @@ class ctrl extends core {
         }
 
         return ['status' => 200, 'row' => $rows];
-    }
-
-    // Almacén y, en gris, el área: «Almacén Cuarta / Refrigerador».
-    private function placeCell($warehouse, $area) {
-        return h($warehouse ?: '-') . ($area ? ' <span class="text-gray-400">/ ' . h($area) . '</span>' : '');
     }
 
     // Las tarjetas: entradas, costo, unidades y aplicadas (las canceladas no suman).

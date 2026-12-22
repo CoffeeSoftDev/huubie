@@ -393,11 +393,11 @@ class OrderPay extends Templates {
         return '';
     }
 
-    /*  auto = la fila que cubre lo que falta. fillsBalance() = true (Ventas e
-        historial, desde el 17/12/2026) la arranca en Efectivo con todo el saldo;
-        para un anticipo se escribe encima (la primera tecla reemplaza). Pedidos
-        arranca vacío (19/12/2026): nuevo, editado o cobrado desde la lista, el
-        importe se escribe o se toca una forma para que cubra lo que falta.
+    /*  auto = la fila que cubre lo que falta. fillsBalance() = true (el abono de
+        una venta desde su lista, historial.js) la arranca en Efectivo con todo el
+        saldo; para un anticipo se escribe encima (la primera tecla reemplaza).
+        Pedidos (19/12/2026) y Ventas (21/12/2026) arrancan vacíos: el importe se
+        escribe o se toca una forma para que cubra lo que falta.
         Sin importe, un borrador pregunta si queda Cotización o Pendiente (askDraft).
         active = donde escribe el teclado: id de la forma, 'received' o 'disc'.
         fresh = la siguiente tecla reemplaza lo escrito. busy = candado contra el doble cobro. */
@@ -441,7 +441,7 @@ class OrderPay extends Templates {
     paidShort()    { return 'Pedido pagado.'; }
     canDiscount()  { return true; }
     keyOnSettled() { return true; }
-    fillsBalance() { return false; }   // Pedidos abre sin importe (resetForm); Ventas e historial lo cambian a true
+    fillsBalance() { return false; }   // Pedidos y Ventas abren sin importe (resetForm); historial lo cambia a true
     originLabel()  { return 'Origen del pedido'; }
 
     // -- Cuentas --
